@@ -601,11 +601,6 @@ deserialisation. Never load an owner or archive pickle.
   independent digest. Keep clean parsing in every recipe. No persistent
   reuse, production changes or dependency additions.
 
-The [Windows Quick journey](../../README.md#b2b-windows-readiness-check)
-and owner review remain outstanding. Check the setup breakdown, each
-readiness range, the full interaction and reset evidence and any
-exclusions. Physical Windows focus recovery remains unverified.
-
 ## Working checkout
 
 **1 January 2027.** The unchanged control rejected
@@ -659,5 +654,54 @@ cover working bytes versus index state, deletion and addition, drift
 during capture, missing and invalid baselines, duplicate inputs, focus
 exclusion and incompatible conditions. Isolated Python 3.12 and 3.13
 replays agreed. The [Windows B2A archive](#accepted-windows-b2a-quick)
-retained its original replay digest. The Windows journey on current files
-and owner review remain open.
+retained its original replay digest.
+
+## Accepted Windows B2B Quick
+
+The owner accepted B2B on 1 January 2027 after one [Windows Quick
+journey](../../README.md#b2b-windows-readiness-check) on working files.
+Keep the ZIP outside Git. The original command used schema 6 on
+`4122c5b60e3ea92370a4e11484531a012015d6d3` with local game changes.
+The 14,786-file SHA-256 matched at both boundaries. The ZIP records
+the fingerprint, not the local edits.
+
+- `benchmark-work-quick-journey-20270101-201555-869744.zip`
+- ZIP SHA-256 `1e274e9ca7d3d7940e078a32b9a443e0861815499f321e9bed7dad2e625152be`
+- Working SHA-256 `6faf9cf3a500e64976680db551969275f7ca3cf3977b5ed81a210c61edf2d6e6`
+- Replay stdout SHA-256 with LF endings `751203c5f947ef24caf4c2a04b1bb26ec7b5c6fe61ab0b4340925806828c2182`
+
+All eight CRCs and seven payload hashes passed. All 22 driver hashes
+matched HEAD and the published working driver at `1c920303`. Each
+visit's 466 normalised browser sources matched the recorded checkout.
+The 25 packed cache files from OpenRS2 2796 reproduced the cache pin.
+Linux Python 3.12.16 and 3.13.5 with `-E -S -B -m tools.benchmark replay`
+both reproduced the saved report exactly and exited zero.
+
+Windows 11, Edge 159.0.4402.78, RTX 3060 Ti, Python 3.15.2 free-threaded
+with GIL off and four automatic world workers. One shared world, one
+valid pair, no flags, pauses, retries, exclusions or focus loss. Physical
+focus recovery remains untested. No previous result, baseline selection
+or performance verdict. The [calibration exclusion](#windows-b2-calibration)
+still applies.
+
+| Visit | Duration (s) | Walks (s) | Deletion to return (s) | Settled p99 gap (ms) | Replacement proxy (ms) |
+|---|---:|---|---:|---:|---:|
+| 1 | 58.7505 | 3.728 / 3.617 | 10.939 | 7.075 | 571.065 |
+| 2 | 57.5407 | 3.717 / 3.174 | 10.292 | 7.085 | 568.245 |
+
+Both visits selected row zero twice, reached (3222,3218,0) without an
+NPC option, showed Examine 1187, deleted correctly, reconnected and
+rebound workers from epoch 4 to 5. Both fixtures reset. All 16 waits
+met their stability checks. Each travel stop held for at least 3.012 s.
+Subtract `checks.deleted.t` from `checks.travel-view.t` for the table.
+The mean was 10.616 s against 16 s of fixed waits. Three walks needed
+more than the old 3.6 s. The 3 s early and 10 s settled windows remained
+intact. Each settled window had 1,440 draws. The largest gaps of 4.028
+and 3.750 s occurred during reconnect.
+
+World ready took 123.6215 s, including 104.1876 s preflight. The other
+19.4339 s included 8.5942 s static world, 2.4814 s parsing and 2.4901 s
+plugin imports and binding. The journey took 116.4128 s after setup.
+[B2A](#accepted-windows-b2a-quick) recorded 2.2629 s preflight within
+101.2612 s setup under a different recipe. Neither archive splits
+preflight further. The difference cannot establish a cause.

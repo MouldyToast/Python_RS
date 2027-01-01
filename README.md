@@ -160,8 +160,8 @@ py -V:3.15t -m tools.benchmark replay "C:\path\to\benchmark-B1-result.zip"
 ### B2B Windows readiness check
 
 Use the [current code workflow](#benchmark-your-current-code) on the usual
-RTX 3060 Ti with the same power and display settings. For the outstanding
-Windows check run this once and share the printed ZIP.
+RTX 3060 Ti with the same power and display settings. To repeat the [accepted Windows
+journey](docs/evidence/benchmarks.md#accepted-windows-b2b-quick), run
 
 ```powershell
 py -V:3.15t -m tools.benchmark run quick --workload journey

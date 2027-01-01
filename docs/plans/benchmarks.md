@@ -1,6 +1,6 @@
 # Python_RS benchmarking roadmap
 
-**rev243_pure_python · B0–B1 complete · B2 open · B2A accepted · B2B awaiting Windows review**
+**rev243_pure_python · B0–B1 complete · B2 open · B2A accepted · B2B accepted · preflight under investigation**
 
 This plan owns delivery of the benchmarking tools. The
 [WebGL scene plan](webgl-scene.md) owns all scene investigations, changes
@@ -11,21 +11,20 @@ The first timed original baseline belongs to B2.
 
 ## Current checkpoint
 
-**B2B · Working checkout and Windows review.** Use the
-[Quick journey](../../README.md#b2b-windows-readiness-check) on current
-files. Share the ZIP. Review [replay](../../tools/benchmark_evidence.py)
-against the [readiness contract](../reference/benchmarks.md#b2b-readiness)
-and [Linux evidence](../evidence/benchmarks.md#working-checkout).
-Check setup phases, both walks, menu, travel, worker rebound, focus and
-reset. The [101.26 s Windows setup](../evidence/benchmarks.md#accepted-windows-b2a-quick)
-has no phase breakdown. Preserve [block 4's exclusion](../evidence/benchmarks.md#windows-b2-calibration).
-Use the [same command before and after edits](../../README.md#benchmark-your-current-code)
-for routine feedback. No checkout switch, commit or calibration is needed.
-Keep B2B open for owner review before B2C.
+**Preflight before B2C.** The owner [accepted B2B](../evidence/benchmarks.md#accepted-windows-b2b-quick).
+Start at [run_checked → preflight](../../tools/benchmark.py). Baseline selection
+precedes the timer. Cache validation and hashing, Git inventory, working
+bytes and driver checks precede world setup. Recheck working files, HEAD
+and driver after capture. Measure these steps separately against the
+accepted driver on identical inputs. Remove redundant work only where
+[identity and failure behaviour](../reference/benchmarks.md#working-comparisons)
+match. Verify both boundaries, old archives and a short Windows check.
+Keep clean parsing, production startup and B2C separate. Preserve
+[block 4's exclusion](../evidence/benchmarks.md#windows-b2-calibration).
 
 ## Joint checkpoint order
 
-Finish B2B → B2C and close B2, then [resume WebGL 0B](webgl-scene.md)
+Finish preflight → B2C and close B2, then [resume WebGL 0B](webgl-scene.md)
 from its existing evidence. Complete 0B before starting B3.
 For each later pairing, verify the relevant
 tools and use them in the scene investigation. Keep each row's authorisation,
@@ -33,7 +32,7 @@ evidence, commit and acceptance separate.
 
 | Order | Checkpoints | Work |
 |---|---|---|
-| 1 | B2B → B2C | Support everyday runs on working files and verify readiness. Validate formal measurements and fixed baselines separately in B2C. |
+| 1 | Preflight → B2C | Account for benchmark setup overhead. Validate formal measurements and fixed baselines separately in B2C. |
 | 2 | 0B | Review the five Windows reversals and resolve the [remaining checks](../evidence/webgl-measurements.md#evidence-limits-and-decision). |
 | 3 | B3 | Establish server controls and investigate the [100.29 s Windows startup wait](../evidence/benchmarks.md#accepted-windows-b1-control). |
 | 4 | B4 with 0C | Use the verified 0B edit traces to account for time and bytes. |
@@ -55,8 +54,9 @@ does not require finishing this entire roadmap.
 | B0 · Complete | Define identities, workloads, endpoints, comparison units, exclusions and acceptance. | [Contract](../reference/benchmarks.md) and [classified controls](../evidence/benchmarks.md) distinguish forced order, explicit walks, losses, effective settings and missing endpoints. No changes to diagnostics or promotion of historical results. |
 | B1 · Complete | Verified checkout, shared lock and world, isolated accounts and profiles, automatic Edge visits, manifest, ZIP and cleanup. | [Owner accepted](../evidence/benchmarks.md#accepted-windows-b1-control) all four controls and Linux replay. The runner removed per-visit exports and world starts for identical inputs. [Failure and reset checks](../evidence/benchmarks.md#controlled-title-setting) retained. |
 | B2A · Complete | Select modes and workloads, show progress and recover from external focus loss. | [Owner accepted](../evidence/benchmarks.md#accepted-windows-b2a-quick) the shared [schema 4 runner](../reference/benchmarks.md#b2a-modes). Quick completed both visits in 79.39 s after setup. [Recovery controls](../evidence/benchmarks.md#b2a-controls) remain separate. Historical recipes and readers retained. |
-| B2B · Windows review | Bound movement, menu and travel waits and measure benchmark setup separately. | [Schema 5](../reference/benchmarks.md#b2b-readiness) reuses the group and scene drivers. [Linux controls](../evidence/benchmarks.md#b2b-readiness-controls) cover fixed and readiness journeys, stale signals and failure. Clean parsing retained. Windows Quick journey and owner review outstanding. |
-| B2B · Working files | Make current files the default before B2C. | [Schema 6](../reference/benchmarks.md#working-comparisons) uses the existing capture, readiness and replay checks. Compare complete saved runs without changing Git state. [Development evidence](../evidence/benchmarks.md#working-checkout) stays separate from formal controls. |
+| B2B · Complete | Bound movement, menu and travel waits and measure benchmark setup separately. | [Schema 5](../reference/benchmarks.md#b2b-readiness) reuses the group and scene drivers. [Linux controls](../evidence/benchmarks.md#b2b-readiness-controls) cover fixed and readiness journeys, stale signals and failure. Clean parsing retained. [Owner accepted](../evidence/benchmarks.md#accepted-windows-b2b-quick) both Windows visits. |
+| B2B · Working files complete | Make current files the default before B2C. | [Schema 6](../reference/benchmarks.md#working-comparisons) uses the existing capture, readiness and replay checks. Compare complete saved runs without changing Git state. [Development evidence](../evidence/benchmarks.md#working-checkout) stays separate from formal controls. |
+| Preflight · Open | Investigate the 104.19 s Windows preflight before B2C. | Separate benchmark input checks from startup and preserve the working identity at both boundaries. |
 | B2C · Pending | Validate shortened runs against original controls and review Windows calibration. | Demonstrate comparable results for each claimed endpoint. Establish the first eligible dated F per supported condition and record the owner's decision before closing B2. |
 | B3 | Consolidate `gc_probe.py` under `tools.benchmark`. Preserve [server controls](../evidence/server-startup.md) for world preparation, gameplay, GC, asset service and packet delivery. | Investigate the [100.29 s Windows wait](../evidence/benchmarks.md#accepted-windows-b1-control) separately. Match coverage, digests, automatic workers, deadlines and zero static reads during play. Attribute delayed and coalesced requests once. Separate startup, login, tick and instance costs. |
 | B4 | Share browser capture and scene automation for edit lifecycles, geometry, lighting, animation and minimap measurements across initial, fallback and restored paths. | Reconcile publication, picks and known failures against clean rebuilds and reference behaviour. Distinguish duplicate installs from new revisions. Account for bytes, waits and residuals. Respect [0B before 0C](webgl-scene.md#stage-0). |
@@ -86,7 +86,7 @@ active work, pauses and retries separately.
 | Full | Exercise complete journeys at milestones, including both walks, travel, recovery, memory and pacing. Compare against A and F when distinct. | 8–12 min |
 | Calibration | Measure unchanged variation and observer cost in both orders when establishing or changing the measurement setup. Preserve the original control. | 15–25 min |
 
-Quick met its target in one Windows edit run. Validate costs by workload
+Quick met its target in the Windows edit and journey checks. Validate costs by workload
 in B2C. Keep the 3 s early and 10 s settled windows, required repetitions
 and [acceptance rules](../reference/benchmarks.md#comparison-and-acceptance)
 even when a run exceeds its target.
