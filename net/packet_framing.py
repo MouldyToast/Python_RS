@@ -174,6 +174,20 @@ class JagBuf:
         """RSProt pboolean: 1 if True, 0 if False."""
         self.p1(1 if value else 0)
 
+    def p_uleb128(self, value):
+        """Write a script array count or the unsigned bits of a ZigZag argument."""
+        if not 0 <= value <= 0xffffffff:
+            raise OverflowError("Packed integer outside unsigned 32-bit range")
+        while value >= 128:
+            self.p1((value & 127) | 128)
+            value >>= 7
+        self.p1(value)
+
+    def p_zigzag(self, value):
+        if not -(1 << 31) <= value < (1 << 31):
+            raise OverflowError("Script array element outside signed 32-bit range")
+        self.p_uleb128((value << 1) ^ (value >> 31))
+
     def p_smart_1or2(self, value):
         """RSProt pSmart1or2: 1 byte if 0..0x7F, else 2 bytes with 0x8000 flag."""
         if 0 <= value <= 0x7F:

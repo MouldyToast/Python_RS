@@ -105,12 +105,15 @@ def decode_locs(data):
     pos, end, loc_id = 0, len(data), -1
     limit = _PLANE_SIZE * LEVEL_COUNT
     while pos < end:
+        start = pos
         delta, pos = read_incr_short_smart(data, pos)
         if not delta:
             if pos != end:
                 raise ValueError("data after scenery terminator")
             return locs
         loc_id += delta
+        if loc_id > 0x7fffffff:
+            raise ValueError(f"scenery ID overflow at offset {start}")
         coord = 0
         while pos < end:
             # Most coordinate deltas fit in one byte. Keep the full reader

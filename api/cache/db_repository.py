@@ -8,7 +8,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from api.cache.cache_store import ArchiveIndex, CacheStore, read_group_files, read_short_smart
+from api.cache.cache_store import (
+    ArchiveIndex, CacheStore, read_group_files, read_short_smart, read_uleb128,
+)
 
 _STRING_TYPES = frozenset({36, 42})
 # TSPS ScriptVarType plus integer-backed types present in the packed 2796 groups.
@@ -50,7 +52,11 @@ class _DbBuffer:
         return value
 
     def byte(self) -> int:
-        return self.read(1)[0]
+        if not 0 <= self.offset < len(self.data):
+            raise self.error("unexpected end of file")
+        value = self.data[self.offset]
+        self.offset += 1
+        return value
 
     def smart(self) -> int:
         try:
@@ -61,15 +67,17 @@ class _DbBuffer:
 
     def packed_id(self) -> int:
         start = self.offset
-        value = 0
-        for shift in range(0, 32, 7):
-            byte = self.byte()
-            if shift == 28 and byte > 15:
-                break
-            value |= (byte & 127) << shift
-            if byte < 128:
-                return value
-        raise self.error("invalid packed table ID", start)
+        try:
+            value, self.offset = read_uleb128(self.data, start)
+        except IndexError as error:
+            # Packed fields consume the available prefix. Short smarts commit atomically.
+            if 0 <= start < len(self.data):
+                self.offset = len(self.data)
+            raise self.error("unexpected end of file") from error
+        except ValueError as error:
+            self.offset = start + 5
+            raise self.error("invalid packed table ID", start) from error
+        return value - 0x100000000 if value >= 0x80000000 else value
 
     def value(self, type_id: int) -> DbValue:
         if type_id in _STRING_TYPES:

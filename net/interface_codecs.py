@@ -1,4 +1,5 @@
 """Interface payloads for the active protocol."""
+from api.cache.cache_store import read_uleb128
 from net.packet_framing import JagBuf
 
 
@@ -106,17 +107,11 @@ def decode_if_script_trigger(data: bytes):
     combined = buf.g4_alt3()
     crc = buf.g4_alt2() & 0xffffffff
     args = []
-    value = shift = 0
-    for byte in data[buf.pos:]:
-        if shift == 28 and byte > 15:
-            return None
-        value |= (byte & 127) << shift
-        if byte & 128:
-            shift += 7
-            continue
-        args.append((value >> 1) ^ -(value & 1))
-        value = shift = 0
-    if shift:
+    try:
+        while buf.pos < len(data):
+            value, buf.pos = read_uleb128(data, buf.pos)
+            args.append((value >> 1) ^ -(value & 1))
+    except (IndexError, ValueError):
         return None
     return {
         "interface_id": combined >> 16,

@@ -3,8 +3,10 @@
 Controls for the [migration plan](../plans/cache-readers.md) on
 `rev243_pure_python`. The [Stage 1 replay](#stage-1-verification)
 supersedes the original disk findings. [Stage 2A](#stage-2a-verification)
-supersedes the large smart and NPC icon findings. Other definition comparisons
-are the Stage 0 audit of `ed7c04add5d256ae9dda3ef2cab7a28c0485560f`.
+supersedes the large smart and NPC icon findings. [Stage 2B](#stage-2b-verification)
+supersedes the short smart, packed integer and chat prefix findings.
+Other definition comparisons come from the Stage 0 audit of
+`ed7c04add5d256ae9dda3ef2cab7a28c0485560f`.
 Runtime dump migration remains open.
 
 ## Inputs and reproduction
@@ -537,16 +539,15 @@ passed all 32,768 possible short values and their wide encodings.
 
 ### Other primitive controls
 
-The following were reproduced before editing. They are open under the
+These controls predate Stage 2B. See the
 [remaining checkpoints](../plans/cache-readers.md#delivery-order).
 
 - `ffff` alone gives 32767/2 for the ordinary short smart and fails for
   incremental. Appending 00 gives 32767/3. With 65,539 repeats of ffff
   and a final 00, Python gave 2147516413 and injected `ze.dq(B)I` gave
   −2147450883, both ending at 131079. The bytecode uses integer IINC,
-  despite the decompiled short. Check overflow policy in scenery before
-  changing it. Bare 80 gave struct.error in cache helpers, IndexError
-  in Huffman and ValueError for the world sprite.
+  despite the decompiled short. See the [scenery decision](#short-values-and-scenery-overflow).
+  Bare 80 gave struct.error in cache helpers, IndexError in Huffman and ValueError for the world sprite.
 - Item `0d7f0e801bff00` gave 127, −128, −1. Item `2d800000000000`
   gave model 2147483648. Truncated loc `070180` produced model −128.
   Check provider selection, signed widths and skipped fields in 2C.
@@ -624,10 +625,280 @@ change or startup gain established.
   one account. Zero failures, errors or skips. No manual RuneLite or
   hardware GPU acceptance is implied.
 
+## Stage 2B verification
+
+Reproduce on the [same inputs](#inputs-and-reproduction) and compare with
+`d740272e894f4a9825ea43a8a7978f7699f987f6`. Its parent is Stage 1
+`261786de3cc1cfc6de7c5560a7c395c04cbc09c3`. Rechecked ZIP hashes, unique
+paths and CRCs, all 2,499 named entries against D2, packed files and the
+tracked Huffman bytes. The bundle verifier checked 4,611 digests, 32 JARs,
+14,184 current links and 744 class, 5,551 field and 8,633 method mappings.
+Start with named sources. Check the raw descriptor in methods.tsv,
+candidates, direct sources and injected javap -p -s -c output. Follow
+live revision 243 dispatch. Null-only alternatives such as `ze.dz(I)I`,
+`ze.cj(II)V` and `zd.ac/af/aa` do not establish the wire format.
+
+### Short values and scenery overflow
+
+Run a default-package Java probe against the injected JAR. Create a fresh
+`ze(byte[])` per operation, record the return or exception and read
+`ak * -836564043` as a Java int. Enumerate 00 through 7f and 8000 through
+ffff. All 32,896 encodings matched the following values and widths.
+
+| Operation and live dispatch | Result for low byte or big-endian high word |
+|---|---|
+| Buffer.readUShortSmartAlias (`ze.jb()I` → `ze.dy(I)I`, 79900994) | Peek unsigned. Consume one byte unchanged or two bytes minus 32768. Both widths represent 0 through 127. |
+| Buffer.readShortSmartAlias (`ze.jx()I` → `ze.dv(I)I`, 1382382763) | Subtract 64 or 49152. Ranges −64…63 and −16384…16383. Client model and frame deltas use this variant. No Python consumer requires it. |
+| Buffer.readSmartMinusOne (`ze.dl(I)I`, −2000755960) | Subtract 1 or 32769. Both 00 and 8000 give −1. NPCComposition (`pv`) opcode 102 reads a nullable large sprite then this index for each set bit. I2S at 2218 preserves the entire −1…32766 range. Keep [sparse slots](#population-replay) and subtract one at the caller. |
+| Buffer.readVarShort (`ze.sq()I` → `ze.dq(B)I`, −11) | Repeat the unsigned read for every 32767 and include the final smaller value. Bare ffff requires another read. Bytecode at 11 increments an int by 32767 and at 7 adds the tail. There is no short narrowing. |
+
+For example, ffff8000 yields 32767 at byte 4. On empty input, 80 and
+ffff80 the injected incremental reader threw `acb` at 0, 2 and 4. The
+peek leaves the cursor unchanged and a wide read advances before access.
+Python returns the next position only on success. Reject negative offsets
+that previously indexed from the end. Preserve IndexError at missing
+bytes, struct.error on half words and caller-specific errors below.
+
+| Repetitions of ffff | Tail | Previous Python | Injected int | End |
+|---:|---|---:|---:|---:|
+| 65,538 | 01 | 2147483647 | 2147483647 | 131077 |
+| 65,538 | 02 | 2147483648 | −2147483648 | 131077 |
+| 65,539 | 00 | 2147516413 | −2147450883 | 131079 |
+| 131,076 | 04 | 4294967296 | 0 | 262153 |
+
+Wrapping can terminate the whole group or select another valid ID.
+Unbounded addition previously let even an overflowing empty run reach
+world readiness in both worker modes because it required no definition.
+[Read the complete delta](../../api/cache/cache_store.py) before rejecting
+a value above INT_MAX. Truncation still wins. Independently check the
+cumulative ID from −1 in [decode_locs](../../engine/map/map_loader.py).
+Both errors identify the start of the offending delta. No saturation,
+partial success or signed wrap. The [fixtures](../../tests/test_short_smarts.py)
+cover the last valid ID, overflow to zero and a positive alias.
+
+RuneLiteMapLoader.load (`rl4.rg()Z`) reaches model checks
+(`rl4.zt([BII)Z`), region (`rl4.ru(Ldf;[BII[Lgj;)V`) and instance
+(`rl4.gl(Ldf;[BIIIIIII[Lgj;)V`) reads. Each ID run resets the coordinate,
+adds unsigned smart minus one until zero and consumes one shape/angle
+byte per placement. Keep the inlined low byte and delegate high words.
+The pinned [OpenRune decoder](https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/or-cache/src/main/kotlin/dev/openrune/map/loc/MapLocListDecoder.kt)
+also uses Int accumulation and readable-byte loops. Preserve Python's
+empty-file case, explicit terminators for nonempty groups, bounds and
+trailing-data checks. Apply bridge lowering before collision and indexing.
+Single-square loading and preparation share the decoder. Preparation
+owns reads and ordered publication, joins outstanding workers on failure
+and withholds readiness. Discard a failed loader since terrain may have
+already been applied. Startup unwinds resources on failure or cancellation.
+
+### Packed fields and packet ownership
+
+- DBRowConfig (`aaf.<init>(Lze;II)V`, file ID and −1) opcode 4 calls
+  Buffer.readVarIntLeb128 (`ze.mc(Lze;I)I`, 2095719133) at 103. OR seven
+  low bits at successive shifts of seven, least significant group first.
+  The field multiplier 1451271059 and getter inverse −1978338661 preserve
+  signed int bits. Constructor and getter returned −2147483648 for
+  04808080800800 and −1 for 04ffffffff0f00, matching absence for the latter.
+  Python previously returned 2147483648 and 4294967295. Keep unsigned bits
+  in `read_uleb128` and convert at [_DbBuffer.packed_id](../../api/cache/db_repository.py).
+  Non-minimal 8000 is zero. Java discards excess bits and masks shift counts,
+  giving 0 for 8080808010 and 8 for 808080808001. Retain the server bound
+  of five bytes with final byte at most 15. DB EOF consumes the available
+  prefix. An invalid fifth consumes five and reports the start. DB short
+  smarts report the field start and leave the cursor there on truncation.
+- DBRowConfig.decodeColumnValues (`hs.aj(Lze;[[Ljava/lang/Object;[[II)V`,
+  opcode 3) and DbTableType (`aas`, opcode 1, low seven column bits and
+  high default bit) read smart types. DbTableType.decodeTypedValues
+  (`jp.ax(Lze;[II)[Ljava/lang/Object;`) reads the smart tuple count before
+  typed values. Preserve type validation, the 255 column stop, final opcode
+  zero, row order and schema fallback. Row 03010001800080010000002aff040100
+  produced table 1 and one integer 42 at byte 16.
+- Buffer.readVarInt (`ze.di(I)I`, −818243789) consumes most significant
+  groups first, giving 128 for 8100 where the little-endian read gives 1.
+  Buffer.readVarIntZigZag (`ze.dn(I)I`, −1343843969) uses logical shift
+  right one XOR the negated low bit. Client.processServerPackets
+  (`client.jz(Ldo;B)Z`) uses the unsigned bits for script array counts and
+  ZigZag for integer elements. Client.sendWidgetScriptAction
+  (`df.fk(IIII[Ljava/lang/Object;B)V`) calls Buffer.writeVarIntZigZag
+  (`ze.cq(II)V`) at 57 then Buffer.writeVarIntLeb128 (`ze.no(Lze;II)V`)
+  with logical shifts. Typed widget strings and arrays have different
+  formats. Python's registered triggers take scalar integers.
+- [JagBuf](../../net/packet_framing.py) now owns the two script writes for
+  [native triggers](../../net/client_encoders.py) and
+  [script arrays](../../net/script_codecs.py). Reject out-of-range native
+  arguments before emitting an invalid field. On the parent, 2147483648
+  and −2147483649 emitted 8180808010 and 8080808010 respectively. Both
+  packets failed the existing decoder. Browser validation remains
+  separate. [IF_SCRIPT_TRIGGER](../../net/interface_codecs.py) reads from
+  byte 12 without copying the suffix. Invalid or unfinished arguments
+  discard the whole trigger. Keep opcode 52, VAR_SHORT, g2/g2Alt2,
+  combined ID Alt3 and CRC Alt2. Pinned rsprox leaves the body opaque.
+  Follow interface binding through PlayerInputProcess and
+  `script_dsl.on_if_script_trigger` to CRC, arity and active interface
+  checks, settings, click zones and shipyard actions. No callback moved.
+  [Wire fixtures](../../tests/test_packed_ints.py) use the executed client
+  field writers. Separately checked 10,000 seeded bit patterns through
+  unsigned, signed DB, trigger and script conversions.
+- Buffer.writeCompressedString (`gg.al(Lze;Ljava/lang/String;I)I`) writes
+  the smart length then compresses. Execute with the pinned 256 code
+  lengths in `kw` and read back via `sq.at(Lze;I)Ljava/lang/String;`
+  (provisional label excluded). This reads the unsigned length before
+  decompression and character conversion. Malformed input can return
+  Cabbage in the client. Preserve IndexError in [HuffmanCodec](../../net/huffman.py)
+  and the server's log-and-drop handling for public and private chat.
+  The shared PlayerInfoState codec still comes from startup, with missing
+  table handling unchanged. Keep the standalone prefix writer, packet
+  smart writers with their own output buffers, public pattern trailer,
+  private recipient, masks and browser path. Table acquisition stays in Stage 3.
+- [Chat and framing fixtures](../../tests/test_smart_chat.py) check the
+  injected bytes for hello (05838c70), CP1252, boundaries through 32767,
+  truncated prefixes, bit order and fragmented reads. Independently ran
+  injected packet peek, ISAAC byte consumption and bit access
+  (`zd.ie(Lzd;I)Z`, `zd.ab(I)I`, `zd.tx(Lzd;I)V`, `zd.ap(IB)I` and
+  `zd.en(Lzd;I)V`), plus 88 Python scalar and cursor cases covering
+  17 JagBuf and seven PacketBuffer operations. Cipher state and bit
+  positions remain local to the protocol.
+
+### Stage 2B population and runtime checks
+
+Repeat the [disk walk](#stage-1-verification) with an independent mmap
+reader and zero group budget. Check both sector header widths, lengths,
+next pointers, distinct sectors, CRCs, versions, independent inflation and
+chunk splits. Repeat the [index comparison](#stage-2a-verification) with
+CRCs on and off. Compare every smart start, value and end, group name hashes and
+ordered file IDs. Consume optional file hashes in the independent reader.
+Compare injected `vs.nz` group, CRC and file sequences.
+All previous disk, file, master and injected index digests matched.
+
+Feed each affected split file in index order to fresh injected constructors
+and a separate BytesIO decoder. Compare each result with Python on the
+parent and candidate. Require exact consumption for DB, NPC, world entity
+and scenery files. Record the final cursor inside the Python decoder as
+well as the constructor cursor. For maps, call the injected `sq/jb/pv`
+readers in the verified loops and compare each delta, end position,
+accumulated ID, coordinate and attribute before runtime filtering.
+The comparison uses the client field readers, without a running game scene.
+
+| Population and checks | Missing | Extra | Changed |
+|---|---:|---:|---:|
+| 23 references, 121,759 groups, 63,452 ordinary holes, two reference holes, 488,228 sectors and 779,097 files | 0 | 0 | 0 |
+| 1,022,633 short and five wide large-smart reads per index pass | 0 | 0 | 0 |
+| 2/9, all 17,005 NPCs and 77 icon slots against `pv`. 2/72, 14 entities against `oc` and sailing scene validation | 0 | 0 | 0 |
+| 2/38, 17,249 rows in 269 populated tables. 2/39, 274 schemas. 99,425 tuples and 129,949 values | 0 | 0 | 0 |
+| Catalogue and all 15 sailing content fields | 0 | 0 | 0 |
+| 5, all 2,964 groups including auxiliary 25287 (38 three-byte files), 2,963 maps, 427 empty scenery files | 0 | 0 | 0 |
+| 143,006 ID runs, 891 escapes and 5,069,551 ordered placements | 0 | 0 | 0 |
+| 4,997,782 applied placements, 4,997,024 packed keys, 833,276 distinct wall keys and 1,662 water bitsets | 0 | 0 | 0 |
+| 256,587 collision zones, 16,421,568 mask positions | 0 | 0 | 0 |
+| 10/1 code lengths and nine independent compressed string vectors | 0 | 0 | 0 |
+
+- Compare ordered columns and typed tuples, including defaults. The
+  injected row constructor retains values and table ID. Check discarded
+  type lists against independent reads, and schema types and defaults
+  against `aas`. One/two byte counts were 175,726/100 for type and tuple
+  smarts and 10,063/7,186 for packed IDs. Rebuild the repository from the
+  independent records. Apply `read_catalog_tables(39,40,41)` and
+  `load_sailing_content` to both with identical authored rules. Compare
+  fields, ordered mappings, sequences, sorted sets and ShopStock attributes
+  without object addresses. This tests downstream equivalence using the
+  same gameplay rules. The [DB inventory](#database-world-entities-and-music)
+  retains the wider schema and music work.
+- Coordinate reads including stops split 4,764,078/448,479 by width.
+  Independently read the 4 × 64 × 64 terrain loop (`rl4.to/os`) and compare
+  flags, last overlay water and exact cursor. The tile stream stops before
+  a zero byte on 2,962 maps and at 80,426 of 89,990 on 16457. Preserve the
+  tails and compare the entire file separately. Lower for bridges, exclude
+  71,769 below ground, apply scalar terrain masks and `toggle_loc` against
+  the same definitions. Rebuild first key order, latest shapes and wall
+  offsets, zone lists and water. Compare with both actual loader modes.
+  Their entire coverage dictionaries matched across builds. SHA-256 for
+  scenery was `6322405a9c9071c41430033dda2cfb6da185d0acae6585fbc980cf58ba753e6c`,
+  water `48472478e0012fe24c736d81a1a6a9b3294626bee826b2f3cf1263879d91ed96`
+  and collision `c165cb6ea62c61baa8be185859dcca5564f9f10300a9dd022b72cc9c7d17328c`.
+
+### Matched Stage 2B costs
+
+Linux CPython 3.12.16, GIL on, hash seed 42, same 2796 files and warm OS
+cache. Recheck the pre-edit baseline from the parent in separate processes
+in parent, candidate, candidate, parent order. Milliseconds below are the
+median of process medians, five timeit batches per process, three for DB
+and full scenery. Preload the scenery buffers for the decode-only run.
+
+| Work per batch | Parent | Candidate |
+|---|---:|---:|
+| 500k unsigned 01 / 8080 | 21.58 / 45.91 | 23.55 / 42.09 |
+| 500k incremental 01 / ffff01 | 41.86 / 98.99 | 36.27 / 96.64 |
+| 200k new DB cursors and ffff01 packed IDs | 93.36 | 51.79 |
+| 100k new DB cursors and a601 packed IDs | 33.59 | 19.95 |
+| 20k hello decodes / NPC 660101b80100 | 55.98 / 42.70 | 56.03 / 41.41 |
+| 100 scenery files of 4,096 placements, coordinate 01 / 8001, attribute 28 | 46.13 / 83.89 | 44.45 / 78.66 |
+| All map scenery buffers | 700.35 | 684.11 |
+| Full DbRepository, one store per process | 244.23 | 229.04 |
+| 100k trigger reads / writes, component 939.17, arguments 150 and −1 | 116.45 / 124.53 | 114.89 / 136.18 |
+| 100k script 1 writes with the same integer array | 205.27 | 211.12 |
+
+Keep bound wide unpacking, the first result on non-escape runs and direct
+DB bytes. The low-byte offset guard costs about 4 ns per isolated read.
+It stays outside the inlined scenery branch. Checked shared writes cost
+about 0.12 µs per trigger and 0.06 µs per script in these samples.
+Separate tracemalloc runs after collection, with the result live, gave
+unchanged current/peak bytes for DB (30,574,781/41,346,888), short scenery
+(393,616/393,900) and hello (270/940). For a trigger header plus 2, 1,000
+and 65,000 zero arguments, live bytes rose by 56 each. Peaks went from
+767/11,310/692,942 to 823/10,621/628,253 after removing the suffix copy.
+
+Run `gc_probe.world_trial` once per build and worker count in fresh
+processes. Times in seconds include publication. RSS and peak coincided.
+
+| Workers | Wall before / after | Terrain before / after | Scenery before / after | MiB before / after |
+|---:|---:|---:|---:|---:|
+| 0 | 15.290 / 15.589 | 9.378 / 9.668 | 5.571 / 5.613 | 271.76 / 271.78 |
+| 4 | 16.753 / 15.826 | 9.943 / 9.628 | 6.505 / 5.874 | 285.73 / 285.84 |
+
+For startup, time three fresh sequential OsrsServer constructions per
+build with the same prepared key, isolated saves, dump pickle load/save
+disabled and an empty process cache. Median ready time was 22.936 →
+23.017 s. Median /proc RSS at ready, high water and RSS after stop and
+two collections were 975.73 → 976.28, 978.41 → 978.63 and 606.45 →
+607.54 MiB. Each run had 2,975 misses, nine hits and 13,621,858 group
+cache bytes. All 2,964 map reads stayed unique on the coordinator. Handles
+closed and cache and game weak references cleared. These samples establish
+no general startup or worker speedup. Keep the existing worker policy.
+
+### Stage 2B acceptance checks
+
+- Repeat the [caller searches](#caller-recheck) and scan tracked Python
+  imports, aliases, calls, attributes and literals for smart, varint,
+  ULEB128, ZigZag, IF_SCRIPT_TRIGGER, packed IDs, Huffman, seven-bit
+  shifts, masks, bias constants and scenery entry points. No remaining
+  `_g_smart1or2`, `_varint`, parallel trigger loop or stale registration.
+  Keep large and short sentinels distinct. Fixed-width reads and string
+  scans remain at their current owners.
+- Substitute the download stream with the authenticated ZIP. All 25
+  installed files matched byte for byte. Default and explicit reuse needed
+  no second download. The generated browser manifest matched. Over a
+  native loopback listener with the game loop stubbed, independently
+  deframe 2,973 adjacent JS5 replies including every map group, references
+  2/5/10, groups 2/9, 38, 39, 72, 10/1 and 24/19. Check separators, XOR
+  on and off, and container bytes excluding disk trailers.
+- With the real game and four workers, NativeClientR243 reached
+  (3222,3218,0) twice on one isolated account. Wait for readiness and
+  send Play on return. The welcome gate ignores earlier chat. Send 80
+  then 05838c70 on both sessions. Only hello reached the chat handler.
+  JSON saved, no additional archive 5 reads occurred, and stop released
+  both owners.
+- Run `python -m tools.verify --full` with both cache variables and
+  [pinned protocol comparison](../reference/revision-upgrade.md#compare-pinned-protocol-revisions)
+  at `ff7f31d0ab2bb50f6d17955cbf714ef71923eafa`. Passed 2,757 Python
+  and 635 Node tests including disk corruption, sparse icons, cancellation,
+  startup failure, rollback, shutdown, native frames and browser ranges.
+  The isolated Chromium 149.0.7827.0 first, Play, Escape and mobile sequence
+  passed on one account. Zero failures, errors or skips. No manual
+  RuneLite session or Windows GPU acceptance.
+
 ## Binary and JS5 comparisons
 
 These are Stage 0 observations. See [the large smart replay](#stage-2a-verification)
-for current sentinel, cursor and icon behaviour.
+and [short and packed replay](#stage-2b-verification) for current behaviour.
 
 ### Reference tables, compression and splitting
 
@@ -688,7 +959,7 @@ is a proposed server contract, separate from exact JVM exception behaviour.
 | Reader or equivalent | Evidence and disposition |
 |---|---|
 | Buffer numeric operations | `ze.cv(I)I` u1, `ze.ex(I)B` signed byte, `ze.ce(B)I` u2, `ze.cg(I)I` signed short, `ze.ln(Lze;I)I` u3, `ze.cx(B)I` signed medium, `ze.cu(I)I` i4 and `ze.cf(B)J` i8. Cache fields use big-endian. Preserve distinct null conventions. Python duplicates byte, u2 and NUL scans in the NPC and item helpers, loc cursor, enum and DB code. Test value **and next offset** at both sign boundaries and each truncated prefix. A Python slice can silently shorten where `struct` raises. |
-| Unsigned and incremental smarts | `read_short_smart` matches `ze.jb()I` → `ze.dy(I)I`. `read_incr_short_smart` follows `ze.sq()I` → `ze.dq(B)I`. `7f` → 127/1, `8000` → 0/2, `ffff` → 32767/2, `ffff00` incremental → 32767/3. Bare `ffff` is incomplete for the latter. Keep the hot one-byte scenery branch. DB wraps errors with context. Huffman duplicates unsigned arithmetic, with different truncation errors. |
+| Unsigned and incremental smarts | `read_short_smart` matches `ze.jb()I` → `ze.dy(I)I`. `read_incr_short_smart` follows `ze.sq()I` → `ze.dq(B)I`. `7f` → 127/1, `8000` → 0/2, `ffff` → 32767/2, `ffff00` incremental → 32767/3. Bare `ffff` is incomplete for the latter. Keep the hot one-byte scenery branch. DB wraps errors with context. Huffman now shares the unsigned read and preserves its truncation errors. |
 | Large and nullable smarts | `read_smart2or4` follows `ze.dp(I)I`. `7fff` means 32767 here and −1 in `ze.df(B)I` and world `_Buffer.big_smart`. `80008000` and `ffffffff` give 32768 and 2147483647 in both. `80` raises `struct.error` in the cache helper, `ValueError` in the world buffer and `IndexError` in Huffman. NPC 102 also uses `ze.dl(I)I`, subtracting one from the small smart. See the sparse-slot failure below. |
 | Encoded IDs | `ze.dd(Lzi;B)I` dispatches by provider. From `yo.<clinit>()V` follow `yx.ao(I)Lzg;` to `zg.aj` (4, signed three bytes) and `yw.ao(I)Lzg;` to `zg.ab` (6, four bytes). These provider labels are provisional. Use the actual choices for loc and model references. A four-byte unsigned Python model read with a special −1 conversion needs separate high-bit controls. |
 | Text and group names | `ze.dr(B)Ljava/lang/String;` → `go.ac([BIIB)Ljava/lang/String;` maps undefined CP1252 extension bytes to `?`. Python CP1252 with replacement emits U+FFFD and the world reader uses Latin-1. Test 80, 81, 9f, embedded and missing terminators. `name_hash` wraps multiplication by 31 correctly for ASCII but uses Unicode ordinals where the client adds a signed CP1252 byte. No tracked runtime caller. Retire or correct before non-ASCII lookup. |
@@ -1096,7 +1367,8 @@ establish that every gameplay branch ran.
 ## Offline callers and verification
 
 These checks describe Stage 0. Implementation results are recorded under
-[Stage 1](#stage-1-verification) and [Stage 2A](#stage-2a-verification).
+[Stage 1](#stage-1-verification), [Stage 2A](#stage-2a-verification) and
+[Stage 2B](#stage-2b-verification).
 
 - `tools.cache_diff.Snapshot` independently requires dump files, uses
   symbol/varbit/interface loaders, parses inventory and selected scripts

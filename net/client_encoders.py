@@ -219,11 +219,7 @@ def if_script_trigger(uid, slot, crc, args):
     buf.p4_alt3(uid)
     buf.p4_alt2(crc)
     for value in args:
-        encoded = (value << 1) ^ (value >> 31)
-        while encoded >= 128:
-            buf.p1(128 | (encoded & 127))
-            encoded >>= 7
-        buf.p1(encoded)
+        buf.p_zigzag(value)
     return ClientProt.IF_SCRIPT_TRIGGER, buf.to_bytes()
 
 

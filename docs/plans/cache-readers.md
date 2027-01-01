@@ -1,6 +1,6 @@
 # Revision 243 Cache and Definition Reader Migration
 
-**rev243_pure_python · Stage 2A verified · Stage 2B next**
+**rev243_pure_python · Stage 2B verified · Stage 2C next**
 
 **End goal · Zero server dependency on `osrs-dumps`.** Keep
 [`data/osrs-dumps`](../../data/osrs-dumps) in Git for AI tracing, manual
@@ -16,24 +16,25 @@ benchmark tools, protocol redesign and revision upgrades outside this plan.
 
 ## Current checkpoint
 
-**Stage 2B · Short and incremental smarts.** Begin with
-[read_short_smart and read_incr_short_smart](../../api/cache/cache_store.py).
-Recheck the [D2 and cache pins](../evidence/cache-readers.md#inputs-and-reproduction)
-and [primitive controls](../evidence/cache-readers.md#other-primitive-controls).
-Keep the [2A contracts](../evidence/cache-readers.md#large-smart-dispatch).
+**Stage 2C · Fixed-width integers and provider dispatch.** Start in
+[obj_type_decoder.py](../../engine/game/obj_type_decoder.py) with
+`_read_u16`, `_read_u32`, `_read_s8`, `_read_s16`, `_read_s32` and
+`decode_obj`. Recheck [D2 and cache pins](../evidence/cache-readers.md#inputs-and-reproduction)
+and retain the [large smart](../evidence/cache-readers.md#stage-2a-verification)
+and [short and packed](../evidence/cache-readers.md#stage-2b-verification) contracts.
 
-1. Follow [scenery](../../engine/map/map_loader.py), NPC icon indices,
-   [DB](../../api/cache/db_repository.py) and [Huffman](../../net/huffman.py)
-   through their callers and failures. Compare Buffer readUShortSmartAlias
-   (`ze.dy(I)I`), readVarShort (`ze.dq(B)I`), signed variants and
-   readVarIntLeb128 (`ze.mc(Lze;I)I`) against live calls and injected code.
-2. Reproduce boundaries, overflow, non-minimal encodings and every truncated
-   prefix with cursor checks before editing. Measure the one-byte scenery
-   branch and the complete loaders. Consolidate equivalent arithmetic
-   while retaining contextual failures, packet framing and bit order.
-3. Independently replay affected groups, placements, DB rows, schemas,
-   sailing projections and chat vectors. Repeat the disk, world, startup,
-   cost and client gates below. Leave table acquisition to Stage 3.
+1. Trace fixed-width readers and independent equivalents from definition
+   loading to runtime state and cleanup. Verify Buffer.readEncodedInt
+   (`ze.dd(Lzi;B)I`) and each live provider against direct code, mappings
+   and injected bytecode. Follow the revision selection before choosing
+   a width or signedness.
+2. Reproduce the [item and loc controls](../evidence/cache-readers.md#other-primitive-controls)
+   and check signed limits, missing models, wear slots, transforms, skipped
+   fields, truncation and cursor errors. Establish costs before edits.
+3. Consolidate equivalent reads. Preserve packet transforms, bulk reads,
+   one-byte scenery coordinates and optimised loaders. Replay every
+   affected population and repeat the disk, world, startup, cost and
+   compatibility checks below. Keep string and hash work in 2D.
 
 ## Runtime boundary
 
@@ -71,7 +72,7 @@ satisfy a row without a rewrite. Keep one responsibility active at a time.
 | 0 | Audit complete. [Inventory and controls](../evidence/cache-readers.md) establish the disk failure and classify later work. | [Startup observations](../evidence/cache-readers.md#observed-startup-reads) identify repeated work. No reader retired. |
 | 1 | [Disk and sector chains verified](../evidence/cache-readers.md#stage-1-verification). CacheStore recovered 24/19 with every earlier success unchanged. | One validated walk covers both headers. Removed duplicate index counting and the unused master-slot wrapper. Raw HTTP ranges remain separate. Shutdown releases the world store. |
 | 2A | [Large smarts verified](../evidence/cache-readers.md#stage-2a-verification). All packed indexes and affected NPC and world fields matched the injected client. Synthetic sparse, repeated and nullable slots corrected. | One read_smart2or4 replaces NPC and world arithmetic. Keep contextual errors and separate packet writers. |
-| 2B | Short and incremental smarts, signed variants, DB smart types and counts, packed IDs and Huffman lengths. Replay archive 5, DB, sailing and chat. | Check overflow, malformed prefixes and cursor/error contracts. Preserve the fast scenery branch, separate packet framing and bit state. |
+| 2B | [Short and packed reads verified](../evidence/cache-readers.md#stage-2b-verification). Scenery rejects overflow and DB IDs preserve signed bits. All affected projections matched. | `cache_store` shares short smarts and bounded base-128 reads. JagBuf replaces duplicate script writes. Keep low-byte coordinates, checked bounds and separate cipher and bit state. |
 | 2C | Fixed-width integers and provider dispatch. Check signed and unsigned bytes, shorts, mediums, ints and longs, model IDs, wear slots, transforms and every skipped field. | Consolidate equivalent scalar reads. Verify byte order, cursor bounds, truncation and signedness against every affected projection. Preserve bulk, terrain and collision paths. |
 | 2D | NUL strings, signed CP1252 bytes and group hashing. Replay entities, enums, DB and chat, including malformed and absent terminators. | Consolidate equivalent scans and conversions. Check null, hidden, skipped and protocol strings separately. |
 | 2E | Close the binary inventory. Verify protocol and offline exceptions, startup, both clients and the combined population and cost controls. | Repeat repository and alias searches. Resolve remaining equivalent readers and bypasses before Stage 3. |

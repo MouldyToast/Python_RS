@@ -25,7 +25,10 @@ Usage:
 """
 
 import logging
+import struct
 from pathlib import Path
+
+from api.cache.cache_store import read_short_smart
 
 logger = logging.getLogger("rsprox.huffman")
 
@@ -166,14 +169,6 @@ class HuffmanCodec:
             return bytes([value])
         return bytes([((value >> 8) | 0x80) & 0xFF, value & 0xFF])
 
-    @staticmethod
-    def _g_smart1or2(data, pos):
-        if data[pos] < 0x80:
-            return data[pos], pos + 1
-        return ((data[pos] & 0x7F) << 8) | data[pos + 1], pos + 2
-
-    # ------------------------------------------------------------------
-
     def encode(self, text: str) -> bytes:
         """Encode text → smart1or2(len) + bit-packed codewords."""
         raw = text.encode("cp1252", errors="replace")
@@ -191,7 +186,10 @@ class HuffmanCodec:
 
     def decode(self, data: bytes, pos: int = 0) -> str:
         """Decode smart1or2(len) + bit-packed codewords → text."""
-        length, pos = self._g_smart1or2(data, pos)
+        try:
+            length, pos = read_short_smart(data, pos)
+        except struct.error as error:
+            raise IndexError("truncated Huffman length") from error
         out = bytearray(length)
         br = _BitReader(data, pos)
         node = 0

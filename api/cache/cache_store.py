@@ -328,24 +328,47 @@ def read_smart2or4(data, pos, nullable=False):
 
 
 def read_short_smart(data, pos):
-    """Read a 1-or-2 byte smart value (unsigned, 0-32767)."""
-    peek = data[pos] & 0xFF
-    if peek < 128:
-        return peek, pos + 1
-    else:
-        val = struct.unpack_from(">H", data, pos)[0] - 32768
-        return val, pos + 2
+    """Unsigned short smart (ze.dy). Both widths can encode 0 through 127."""
+    if pos < 0:
+        raise IndexError("negative smart offset")
+    first = data[pos] & 0xff
+    if first < 128:
+        return first, pos + 1
+    return _unpack_u16(data, pos)[0] - 32768, pos + 2
 
 
 def read_incr_short_smart(data, pos):
-    """Read an incrementing smart value (accumulates until < 32767)."""
-    total = 0
+    """Read a scenery delta (ze.dq), rejecting overflow before it can alias zero."""
+    first = read_short_smart(data, pos)
+    if first[0] != 32767:
+        return first
+
+    total, end = first
     while True:
-        val, pos = read_short_smart(data, pos)
-        total += val
-        if val < 32767:
+        value, end = read_short_smart(data, end)
+        total += value
+        if value != 32767:
             break
-    return total, pos
+    if total > 0x7fffffff:
+        raise ValueError(f"incremental smart overflow at offset {pos}")
+    return total, end
+
+
+def read_uleb128(data, pos):
+    """Read up to 32 unsigned bits (ze.mc). Callers own signed conversion."""
+    if pos < 0:
+        raise IndexError("negative packed integer offset")
+    byte = data[pos]
+    value = byte & 127
+    shift = 0
+    while byte >= 128:
+        pos += 1
+        shift += 7
+        byte = data[pos]
+        if shift == 28 and byte > 15:
+            raise ValueError(f"packed integer overflow at offset {pos}")
+        value |= (byte & 127) << shift
+    return value, pos + 1
 
 
 # ---------------------------------------------------------------------------

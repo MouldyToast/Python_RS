@@ -26,13 +26,6 @@ def _kind(value):
     raise TypeError("Expected a script integer, long, string or homogeneous array")
 
 
-def _varint(buf, value):
-    while value >= 128:
-        buf.p1((value & 127) | 128)
-        value >>= 7
-    buf.p1(value)
-
-
 def _string(buf, value):
     if "\0" in value:
         raise ValueError("Embedded null in script string")
@@ -52,13 +45,11 @@ def run_client_script(script_id, *args):
         elif kind == "Ï":
             buf.pdata(value.to_bytes(8, "big", signed=True))
         elif kind == "W":
-            _varint(buf, len(value))
+            buf.p_uleb128(len(value))
             for item in value:
-                if not -(1 << 31) <= item < (1 << 31):
-                    raise OverflowError("Script array element outside signed 32-bit range")
-                _varint(buf, (item << 1) ^ (item >> 31))
+                buf.p_zigzag(item)
         else:
-            _varint(buf, len(value))
+            buf.p_uleb128(len(value))
             for item in value:
                 _string(buf, item)
     buf.p4(script_id)
