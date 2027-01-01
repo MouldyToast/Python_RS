@@ -2,6 +2,7 @@
 import logging
 
 from api.config.refs import varps
+from api.stats.run_energy import finish_run_tick
 from api.player_output.output import _flush_varps
 from engine.game.player_queue import process_queues, process_timers
 from engine.game.varbits import epoch_minute
@@ -30,6 +31,7 @@ class PlayerMainProcess:
             f"packet_count_so_far={session.packet_writer.packet_count if session.packet_writer else '?'}"
         )
 
+        session.ran_this_tick = False
         process_queues(session)
         if not session.logged_in:
             return
@@ -51,3 +53,5 @@ class PlayerMainProcess:
 
         self.music.tick(session)
         process_player_areas(session)
+        if session.logged_in:
+            finish_run_tick(session)

@@ -169,6 +169,7 @@ class PlayerStatsTests(unittest.TestCase):
         player = self.player
         player.combat = CombatState()
         player.hp = 2
+        player.run_energy = 1.15
         player.varps = Mock()
         player.stats[STAT_PRAYER] = [2, xp_for_level(45) * 100 + 90]
         with patch("random.randint", return_value=10):
@@ -186,6 +187,8 @@ class PlayerStatsTests(unittest.TestCase):
                     for stat, (level, xp) in player.stats.items()]
         packets = [c.args for c in player.packet_writer.send_raw.call_args_list]
         self.assertEqual([pkt for pkt in packets if pkt[0] == expected[0][0]], expected)
+        self.assertEqual(player.run_energy_units, 10000)
+        self.assertEqual(packets.count(player_codecs.run_energy(10000)), 1)
 
     def test_blocked_hit_still_shows_zero_splat_without_repeating_hp(self):
         self.player.varps = Mock(get_varbit=lambda _: 1)

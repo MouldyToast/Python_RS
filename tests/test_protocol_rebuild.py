@@ -158,6 +158,7 @@ assert.throws(() => decodeServerPacket("rebuild_region", bytes.subarray(0, -1)),
         state = SimpleNamespace(tick_count=0, stage_tick=lambda: (b"actors", lambda: None),
                                 set_move_speed=Mock(), clear_pending=Mock())
         session = SimpleNamespace(player_index=1, username="test", ticks_sent=0, fully_ready=False,
+                                  running=False, run_energy=100,
                                   rebuild_sent=False, writer=Mock(drain=AsyncMock()),
                                   packet_writer=Mock(send_raw=record, packet_count=0),
                                   player_info_state=state)

@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from engine.game.movement import process_movement
 from engine.game.ground_obj import GroundObjRegistry
@@ -25,6 +25,7 @@ from net.packet_framing import JagBuf
 from net.huffman import HuffmanCodec
 from net.player_info import PlayerInfoState
 from net.player_registry import PlayerRegistry
+from net.player_session import PlayerSession
 from net.protocol_defs_r243 import ClientProt, ServerProt
 from net.worldentity_codecs import decode_world_entity_option
 
@@ -334,13 +335,14 @@ assert.ok(Math.abs(shot.currentY - (3220.5 * 128 + 128)) < .01, 'the shot follow
         collision.set(3223, 3217, 0, 0x20100)
         collision.set(3224, 3218, 0, 0)
         state = PlayerInfoState(1)
-        session = SimpleNamespace(
-            username="Runner", player_info_state=state, running=True, ctrl_run=None,
+        session = PlayerSession(
+            "Runner", 1, None, None, None, Mock(), packet_writer=Mock(),
+            player_info_state=state, running=True, ctrl_run=None,
             target_x=3224, target_z=3217, _route=deque([(3224, 3218), (3224, 3217)]),
             cur_x=3223, cur_z=3218, cur_level=0,
         )
-        with patch("engine.game.movement._sync_run_varp"):
-            process_movement(session, SimpleNamespace(collision=collision))
+        process_movement(session, SimpleNamespace(collision=collision))
+        self.assertEqual(session.run_energy_units, 9941)
         self.assertEqual((session.cur_x, session.cur_z), (3224, 3217))
         native = PlayerInfoState(1)
         native.set_walk(1, -1)
@@ -378,8 +380,8 @@ for (const snapshot of JSON.parse(process.argv[1])) {
         self.assertNotIn("traversal", browser_player_position(session, 0))
         session.target_x, session.target_z = 3225, 3217
         session._route = deque([(3225, 3217)])
-        with patch("engine.game.movement._sync_run_varp"):
-            process_movement(session, SimpleNamespace(collision=collision))
+        process_movement(session, SimpleNamespace(collision=collision))
+        self.assertEqual(session.run_energy_units, 9941)
         self.assertEqual(state.pending_temp_move_speed, 1)
         state.prepare_tick()
         self.assertEqual(browser_player_position(session, 0)["traversal"], 1)

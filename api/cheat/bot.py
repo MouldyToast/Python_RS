@@ -41,6 +41,7 @@ from api.inv_plugin.combat_equipment_ops import _update_appearance
 from api.player.player import Player
 from api.player_output.interfaces import InterfaceState
 from api.parsers.sym_resolve import load_sym_names
+from api.stats.run_energy import finish_run_tick
 from api.stats.stats import STAT_HITPOINTS, xp_for_level
 from engine.events.event_bus import PluginScript
 from engine.game.inv import INV_INVENTORY, INV_WORN, get_inv
@@ -264,7 +265,7 @@ def _wander(b):
     r = b.wander_radius
     b.target_x = b.spawn_x + random.randint(-r, r)
     b.target_z = b.spawn_z + random.randint(-r, r)
-    b.running = random.random() < 0.6
+    b.running = random.random() < 0.6 and b.run_energy > 0
     b.player_info_state.set_move_speed(2 if b.running else 1)
 
 
@@ -301,6 +302,7 @@ def _flavour(b, server):
 
 
 def _tick_bot(b, server, bus, tick):
+    b.ran_this_tick = False
     if b.idle > 0:
         b.idle -= 1
     elif not _busy(b):
@@ -315,6 +317,7 @@ def _tick_bot(b, server, bus, tick):
 
     server.combat_system.process_tick(b, tick)   # regen, poison, dying
 
+    finish_run_tick(b)
     _flavour(b, server)
 
     prepare_player_info(b, server.player_registry)

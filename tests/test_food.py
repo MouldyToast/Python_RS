@@ -99,14 +99,15 @@ class FoodTests(unittest.TestCase):
         self.enterContext(patch("engine.game.inv._STACKABLE", self.stackable))
         self.store = VarbitStore()
         self.store.defs.update({
-            25: (1575, 22, 22), 2450: (439, 6, 6), 3981: (277, 0, 5),
+            24: (277, 21, 28), 25: (1575, 22, 22), 2450: (439, 6, 6), 3981: (277, 0, 5),
             4103: (375, 0, 0), 4111: (83, 7, 7),
             14344: (3587, 2, 11), 14361: (3590, 1, 1),
             6101: (277, 15, 20), 4116: (83, 12, 12), 4118: (83, 14, 14),
         })
         bus = EventBus()
-        combat = Mock(inv_comp=(149, 0), worn_slot_comps={})
-        self.server = SimpleNamespace(tick=100, bus=bus, combat_system=combat, entity_defs=self.defs)
+        combat = Mock(inv_comp=(149, 0), worn_slot_comps={12: (387, 24)})
+        self.server = SimpleNamespace(tick=100, bus=bus, combat_system=combat, entity_defs=self.defs,
+                                      persistence_registry=PersistenceRegistry())
         combat.equip_ctx = SimpleNamespace(server=self.server)
         PluginScan(("api.inv_plugin", "api.stats", "content.consumables")).start(bus, self.server)
         SkillcapePlugin().startup(bus, self.server)
@@ -1181,7 +1182,7 @@ class FoodTests(unittest.TestCase):
         self.inv[:4] = [(385, 1), (3012, 1), (3144, 1), (3144, 1)]
         self.click((0, 385), (1, 3012), (2, 3144), (3, 3144))
         self.assertEqual(self.inv[:4], [None, (3014, 1), None, (3144, 1)])
-        self.assertEqual((self.player.hp, self.player.run_energy), (58, 60))
+        self.assertEqual((self.player.hp, self.player.run_energy), (58, 65))
         self.assertEqual(self.player.action_delay, 106)
         self.assertEqual(self.player.karambwan_delay_until, 102)
         self.assertEqual(self.player.potion_delay_until, 103)
@@ -1231,17 +1232,92 @@ class FoodTests(unittest.TestCase):
         packets = self.click((3, 3014))
         self.assertEqual(self.inv[3], (229, 1))
         self.assertNotIn(player_codecs.run_energy(10000), packets)
-        self.assertNotIn("run_energy", self.player.to_save_dict())
+        self.assertEqual(self.player.to_save_dict()["run_energy"], 100)
 
     def test_agility_cape_and_pool_keep_their_own_effects_at_full_energy(self):
         self.inv[2] = (9771, 1)
         self.send_inputs(self.player, client_encoders.if_buttonx(149 << 16, 4, 2, 9771))
         self.assertEqual(self.player.run_energy, 100)
-        self.assertEqual(tick_action_deadline(self.player, varbits.stamina_active), 300)
+        self.assertEqual(tick_action_deadline(self.player, varbits.stamina_active), 200)
         _pool_drink(self.player, info={"id": 29238})
         self.assertEqual(self.player.varps.get_varp(300), 1000)
         packets = [c.args for c in self.player.packet_writer.send_raw.call_args_list]
         self.assertEqual(packets.count(player_codecs.run_energy(10000)), 1)
+
+    def test_ring_charge_drink_swap_and_unequip_use_the_actual_items(self):
+        from api.stats.run_energy import drain_units
+        from engine.game.item import item_meta, item_stack
+
+        p = self.player
+        self.inv[0] = item_stack(24736, 1, {"ring-of-endurance": 498, "tag": 12})
+        self.inv[3] = (12625, 1)
+        use = client_encoders.if_buttont(149 << 16, 3, 0, 12625, 24736)
+        self.send_inputs(p, use, use)
+        self.assertIsNone(self.inv[3])
+        self.assertEqual(item_meta(self.inv[0]), {"ring-of-endurance": 502, "tag": 12})
+        p.worn[12], self.inv[0] = self.inv[0], None
+        p.ui.open_overlay(387, 161, 80)
+        packets = self.send_inputs(p, client_encoders.if_buttonx(387 << 16 | 24, 2))
+        self.assertIn(social_codecs.game_message("Your Ring of endurance is charged with 502 charges."), packets)
+        self.assertEqual(drain_units(p), 50)
+        self.inv[3] = (12625, 1)
+        self.click((3, 12625))
+        self.assertEqual((p.run_energy, drain_units(p)), (90, 17))
+        self.assertEqual(item_meta(p.worn[12])["ring-of-endurance"], 501)
+        self.assertEqual(tick_action_deadline(p, 25), 500)
+        self.server.tick = 120
+        self.inv[0], p.worn[12] = p.worn[12], item_stack(24736, 1, {"ring-of-endurance": 499})
+        for _ in range(2):
+            self.server.bus.publish_unbound("wearpos_change", session=p, wearpos=None)
+        self.assertEqual(tick_action_deadline(p, 25), 310)
+        self.server.bus.publish_unbound("player_tick", session=p, tick=310)
+        self.assertEqual(drain_units(p), 59)
+        self.send_inputs(p, client_encoders.if_buttonx(149 << 16, 6, 0, 24736))
+        self.assertEqual(self.inv[0], (24735, 1))
+        self.assertEqual(item_meta(self.inv[0]), {"tag": 12})
+
+    def test_extended_dose_last_charge_and_shared_daily_cape_survive_logout(self):
+        from engine.game.item import item_stack
+
+        p = self.player
+        p.worn[12] = item_stack(24736, 1, {"ring-of-endurance": 2})
+        p.run_energy = 0.29
+        self.inv[3] = (31638, 1)
+        self.click((3, 31638))
+        self.assertEqual((p.run_energy, p.worn[12], self.inv[3]), (80.29, (24735, 1), (31641, 1)))
+        self.assertEqual(tick_action_deadline(p, 25), 900)
+        repo = CharacterRepository(self.enterContext(TemporaryDirectory()))
+        registry = self.server.persistence_registry
+        saver = AccountSavingService(repo, registry)
+        loader = AccountLoader(repo, persistence_registry=registry)
+
+        def reconnect(player, tick):
+            self.assertTrue(saver.save(player))
+            self.server.tick = tick
+            restored = self.new_player("tester", 1)
+            save = loader.load("tester")
+            loader.apply_entity(restored, save)
+            loader.apply_varps(restored, save)
+            self.server.bus.publish_unbound("session_engine_login", session=restored)
+            return restored
+
+        self.server.tick = 120
+        p = reconnect(p, 4000)
+        self.assertEqual((p.run_energy, tick_action_deadline(p, 25)), (80.29, 4780))
+        self.assertEqual(p.varps.get_varbit(24), 78)
+        p.worn[12] = None
+        self.server.bus.publish_unbound("wearpos_change", session=p, wearpos=12)
+        self.assertEqual(tick_action_deadline(p, 25), 4390)
+        p.worn[12] = item_stack(24736, 1, {"ring-of-endurance": 500})
+        _get_inv(p)[2] = (9771, 1)
+        self.send_inputs(p, client_encoders.if_buttonx(149 << 16, 4, 2, 9771))
+        self.assertEqual((p.run_energy, tick_action_deadline(p, 25)), (100, 4100))
+        self.assertEqual(p.worn[12].meta["ring-of-endurance"], 500)
+        p = reconnect(p, 5000)
+        p.run_energy = 23
+        _get_inv(p)[3] = (13280, 1)
+        self.send_inputs(p, client_encoders.if_subop(149 << 16, 6, 3, 13280, 4))
+        self.assertEqual((p.run_energy, tick_action_deadline(p, 25)), (23, 5100))
 
     def test_stamina_refresh_at_full_energy_replaces_the_deadline_and_expires_once(self):
         player = self.player
@@ -1249,8 +1325,9 @@ class FoodTests(unittest.TestCase):
         packets = self.click((3, 12625))
         self.assertEqual(self.inv[3], (12627, 1))
         self.assertEqual(player.player_info_state.pending_seq, (829, 0))
-        self.assertEqual(packets[-3:], [
+        self.assertEqual(packets[-4:], [
             self.update(3), player_codecs.run_energy(7000), encode_varp(1575, 1 << 22, "")[:2],
+            encode_varp(277, 20 << 21, "")[:2],
         ])
         self.assertEqual(tick_action_deadline(player, varbits.stamina_active), 300)
         self.server.tick = 299
@@ -1259,22 +1336,25 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(player.run_energy, 100)
         self.assertEqual(player.player_info_state.pending_seq, (1376, 0))
         self.assertEqual(self.inv[2], (9772, 1))
-        self.assertEqual(tick_action_deadline(player, varbits.stamina_active), 499)
+        self.assertEqual(tick_action_deadline(player, varbits.stamina_active), 399)
         self.server.bus.publish_unbound("player_tick", session=player, tick=300)
         self.assertEqual(player.varps.get_varbit(25), 1)
-        self.server.tick = 498
+        self.server.tick = 398
         packets = self.click((3, 12627))
         self.assertEqual(self.inv[3], (12629, 1))
-        self.assertEqual(packets[3:], [self.update(3)])
-        self.assertEqual(tick_action_deadline(player, varbits.stamina_active), 698)
+        self.assertEqual(packets[3:], [self.update(3), encode_varp(277, 20 << 21, "")[:2]])
+        self.assertEqual(tick_action_deadline(player, varbits.stamina_active), 598)
         player.packet_writer.reset_mock()
-        for tick in (499, 697, 698, 699):
+        for tick in (399, 578, 597, 598, 599):
             self.server.bus.publish_unbound("player_tick", session=player, tick=tick)
-            self.assertEqual(player.varps.get_varbit(25), int(tick < 698))
+            self.assertEqual(player.varps.get_varbit(25), int(tick < 598))
         self.assertEqual(tick_action_deadline(player, varbits.stamina_active), 0)
-        self.assertEqual(player.varps.flush_changed(), [encode_varp(1575, 0, "")])
+        self.assertCountEqual(player.varps.flush_changed(), [encode_varp(1575, 0, ""), encode_varp(277, 0, "")])
         self.assertEqual([c.args for c in player.packet_writer.send_raw.call_args_list], [
-            social_codecs.game_message("Your stamina potion has expired."),
+            social_codecs.game_message("<col=8f4808>Your stamina enhancement is about to expire.</col>"),
+            effect_codecs.synth_sound(3120, 3),
+            social_codecs.game_message("<col=8f4808>Your stamina enhancement has expired.</col>"),
+            effect_codecs.synth_sound(3424),
         ])
 
     def test_max_cape_stamina_requires_the_current_inventory_option(self):
@@ -1294,14 +1374,14 @@ class FoodTests(unittest.TestCase):
         packets = self.send_inputs(player, client_encoders.if_subop(149 << 16, 6, 3, 13280, 4))
         self.assertEqual(packets, [
             player_codecs.run_energy(10000),
-            social_codecs.game_message("Your run energy has been fully restored and you feel invigorated."),
-            encode_varp(1575, 1 << 22, "")[:2],
+            social_codecs.game_message("You feel reinvigorated."),
+            encode_varp(1575, 1 << 22, "")[:2], encode_varp(277, 10 << 21, "")[:2],
         ])
         self.assertEqual(player.varps.flush_changed(), [])
         self.assertIsNone(player.interaction)
         self.assertFalse(has_action(player, "catch"))
         self.assertEqual(player.run_energy, 100)
-        self.assertEqual(tick_action_deadline(player, varbits.stamina_active), 300)
+        self.assertEqual(tick_action_deadline(player, varbits.stamina_active), 200)
         self.assertEqual(player.player_info_state.pending_seq, (1376, 0))
         self.assertEqual(self.inv[3], (13280, 1))
         self.assertEqual(player.varps.get_varbit(25), 1)
@@ -1328,7 +1408,7 @@ class FoodTests(unittest.TestCase):
             self.inv[3] = (item, 1)
             self.click((3, item))
             self.server.tick += 3
-        self.assertEqual(player.varps.get_varp(277), 256 | 40 | 30 << 15)
+        self.assertEqual(player.varps.get_varp(277), 256 | 40 | 30 << 15 | 20 << 21)
         self.assertEqual(resolve_max_hit(player, CHROMATIC, 65), 0)
         self.server.tick = 150
         for item in (12625, 2452):
@@ -1366,10 +1446,10 @@ class FoodTests(unittest.TestCase):
         observed = []
         self.player.packet_writer.send_raw.side_effect = lambda *_, **kwargs: observed.append(self.inv[3])
         for tick, item, result, energy, message in (
-            (100, 3008, 3010, 60, "You have 3 doses of potion left."),
-            (103, 3010, 3012, 70, "You have 2 doses of potion left."),
-            (106, 3012, 3014, 80, "You have 1 dose of potion left."),
-            (109, 3014, 229, 90, "You have finished your potion."),
+            (100, 3008, 3010, 65, "You have 3 doses of potion left."),
+            (103, 3010, 3012, 80, "You have 2 doses of potion left."),
+            (106, 3012, 3014, 95, "You have 1 dose of potion left."),
+            (109, 3014, 229, 100, "You have finished your potion."),
         ):
             self.server.tick = tick
             observed.clear()

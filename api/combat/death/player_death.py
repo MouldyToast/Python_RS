@@ -14,7 +14,7 @@ from api.instances.instance_manager import get_instance_manager
 from api.player_output.output import _msg, _play_player_anim, _send
 from api.player_output.ui_api import clear_chat_dialog, close_modals
 from api.skills.production_task import interrupt
-from api.stats.stats import send_stat
+from api.stats.stats import send_stat, set_run_energy
 from engine.interact.interaction_state import clear_interaction
 
 JINGLE_DEATH_2 = 90
@@ -69,6 +69,7 @@ def finish_death(server, session, st):
     override = st.death_override
     st.death_override = None
     st.dying_ticks = -1
+    set_run_energy(session, 100)
     if override:
         _, respawn = override
         respawn()

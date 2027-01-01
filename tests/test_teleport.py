@@ -278,6 +278,24 @@ class TeleportTests(unittest.TestCase):
                     self.send(player, click)
                     self.assertFalse(is_delayed(player))
 
+    def test_worn_agility_cape_stamina_uses_the_same_daily_charge_as_held(self):
+        for held, worn in ((9771, 13340), (9772, 13341)):
+            with self.subTest(cape=held):
+                player = self.player()
+                player.run_energy = 5
+                _get_inv(player)[2] = (held, 1)
+                self.send(player, client_encoders.if_buttonx(149 << 16, 3, 2, held))
+                self.assertEqual(player.worn[1], (worn, 1))
+                self.assertEqual(self.defs.objs[worn].params["param_452"], "Stamina Boost")
+                self.send(player, client_encoders.if_buttonx(387 << 16 | 16, 3))
+                self.assertEqual(player.run_energy, 100)
+                self.assertEqual(tick_action_deadline(player, varbits.stamina_active), 200)
+                self.send(player, client_encoders.if_buttonx(387 << 16 | 16, 1))
+                player.run_energy = 37
+                self.assertEqual(_get_inv(player)[0], (held, 1))
+                self.send(player, client_encoders.if_buttonx(149 << 16, 4, 0, held))
+                self.assertEqual(player.run_energy, 37)
+
     def test_worn_skillcape_boosts_from_equipment_menu(self):
         xp = xp_for_level(99) * 100 + 37
         for skill, first in (
@@ -625,7 +643,7 @@ class TeleportTests(unittest.TestCase):
                 select(8, 4)
                 self.assertEqual(player.run_energy, 100)
                 self.assertEqual(player.varps.get_varbit(varbits.stamina_active), 1)
-                self.assertEqual(tick_action_deadline(player, varbits.stamina_active), 300)
+                self.assertEqual(tick_action_deadline(player, varbits.stamina_active), 200)
                 select(8, 1)
                 self.assertIn((9174, 1), inv)
                 self.assertIn((9419, 1), inv)

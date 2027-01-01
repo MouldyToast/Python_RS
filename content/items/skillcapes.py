@@ -13,9 +13,9 @@ from api.script.script_dsl import on_op_held, on_op_held_subop, on_op_worn, on_o
 from api.spells_autocast.autocast_weapons import active_spellbook, set_spellbook
 from api.stats.stats import (
     STAT_CRAFTING, STAT_FARMING, STAT_HITPOINTS, STAT_IDS, STAT_PRAYER,
-    base_level, boost_stat, set_run_energy,
+    base_level, boost_stat,
 )
-from content.consumables.consumables import apply_stamina
+from content.consumables.stamina import cape_stamina
 from engine.events.event_bus import PluginScript
 from engine.game.inv import _get_inv, inv_has
 from engine.game.teleport import TELE_DELAY, standard_teleport
@@ -122,6 +122,7 @@ class SkillcapePlugin(PluginScript):
 
         for cape_id in CAPES["agility"]:
             on_op_held(bus, 3, cape_id, self._agility_stamina)
+            on_op_worn(bus, 3, WORN_FORMS[cape_id], self._agility_stamina)
 
         for cape_id in CAPES["magic"]:
             on_op_held(bus, 3, cape_id, self._magic_spellbook)
@@ -191,11 +192,8 @@ class SkillcapePlugin(PluginScript):
         mes(session, "You search the cape and find a vial of water.")
 
     def _agility_stamina(self, session, **_):
-        set_run_energy(session, 100)
-        apply_stamina(session, self.server.tick)
-        _play_player_anim(session, session.combat, SEARCH_ANIM, prio=0)
-        mes(session, "Your run energy has been fully restored and "
-                     "you feel invigorated.")
+        if cape_stamina(session, self.server.tick):
+            _play_player_anim(session, session.combat, SEARCH_ANIM, prio=0)
 
     def _cape_teleport(self, destination, session, obj_id, slot=None, wearpos=None, container=None, **_):
         if session.action_delay > self.server.tick:

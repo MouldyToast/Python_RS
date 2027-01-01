@@ -1,6 +1,6 @@
 """Food and potion handling adapted from Near Reality (Zenyte)."""
 
-__all__ = ["ConsumablesPlugin", "apply_stamina"]
+__all__ = ["ConsumablesPlugin"]
 
 import logging
 import math
@@ -24,12 +24,12 @@ from api.mechanics.toxins.player_poison import (
     HITMARK_POISON, apply_antidote, cure_poison, reduce_poison,
 )
 from engine.events.event_bus import PluginScript
-from engine.game.player_queue import cancel_action, process_tick_actions, queue_at_tick
 from engine.game.inv import (
     INV_WORN, _get_inv, _stackable_ids, get_inv, inv_add, inv_remove, inv_send,
 )
 
 from content.bosses.toa import toa_mechanics
+from content.consumables.stamina import Stamina, drink_stamina, tick_stamina
 from content.consumables.consumable_defs import (
     AGI, ATT, DEF, DEFAULT, FOODS, HP, INEDIBLE_FOODS, MAG, POTIONS,
     PRAY, RNG, STR, FoodDef,
@@ -48,8 +48,6 @@ ANTIFIRE_COUNTDOWNS = {
     VARBIT_ANTIFIRE: (30, "antifire"),
     VARBIT_SUPER_ANTIFIRE: (20, "super antifire"),
 }
-VARBIT_STAMINA = refs.varbits.stamina_active
-STAMINA_DURATION = 200
 
 HOLY_WRENCH = 6714
 PRAYER_RESTORE_CAPES = (*PRAYER_CAPES, MAX_CAPE, MAX_CAPE_WORN)
@@ -243,26 +241,9 @@ def _update_antifire(session, varbit, remaining):
 
 def _reset_potion_timers(session, **_):
     _clear_toa_effects(session)
-    cancel_action(session, VARBIT_STAMINA)
-    session.varps.set_varbit(VARBIT_STAMINA, 0)
     session.antifire_deadlines = dict.fromkeys(ANTIFIRE_COUNTDOWNS, 0)
     for varbit in ANTIFIRE_COUNTDOWNS:
         session.varps.set_varbit(varbit, 0)
-
-
-def apply_stamina(session, tick):
-    queue_at_tick(session, VARBIT_STAMINA, tick + STAMINA_DURATION, _expire_stamina)
-    session.varps.set_varbit(VARBIT_STAMINA, 1)
-
-
-def _expire_stamina(session):
-    session.varps.set_varbit(VARBIT_STAMINA, 0)
-    mes(session, "Your stamina potion has expired.")
-
-
-def _fx_stamina(session, tick):
-    add_run_energy(session, 20)
-    apply_stamina(session, tick)
 
 
 def _fx_guthix_rest(session, tick):
@@ -378,7 +359,9 @@ EFFECTS = {
     "poison_karambwan": _fx_poison_karambwan,
     "run_5": _fx_run(5),
     "run_10": _fx_run(10),
+    "run_15": _fx_run(15),
     "run_20": _fx_run(20),
+    "run_40": _fx_run(40),
     "run_50": _fx_run(50),
     "run_rnd_5_10": _fx_run_rnd_5_10,
     "run_30_cure": _fx_run_30_cure,
@@ -396,7 +379,8 @@ EFFECTS = {
     "antifire_1200": partial(_apply_antifire, VARBIT_ANTIFIRE, 1200),
     "super_antifire_300": partial(_apply_antifire, VARBIT_SUPER_ANTIFIRE, 300),
     "super_antifire_600": partial(_apply_antifire, VARBIT_SUPER_ANTIFIRE, 600),
-    "stamina": _fx_stamina,
+    "stamina": drink_stamina,
+    "extended_stamina": partial(drink_stamina, doses=2),
     "guthix_rest": _fx_guthix_rest,
     "toa_tears": _fx_toa_tears,
     "toa_ambrosia": _fx_toa_ambrosia,
@@ -441,6 +425,7 @@ class ConsumablesPlugin(PluginScript):
             for doses_left, obj_id in enumerate(potion.ids):
                 register(obj_id, partial(self._drink, potion, doses_left))
 
+        Stamina(server).register(bus)
         bus.subscribe_unbound("session_engine_login", _reset_potion_timers)
         bus.subscribe_unbound("player_tick", self._tick)
         bus.subscribe_unbound("special_attack_adjust_cost", self._adjust_special_cost)
@@ -601,7 +586,7 @@ class ConsumablesPlugin(PluginScript):
             if deadline:
                 _update_antifire(session, varbit, deadline - tick)
 
-        process_tick_actions(session, tick, keys=(VARBIT_STAMINA,))
+        tick_stamina(session, tick)
 
         if session.toa_restores and session.hp > 0:
             _tick_restores(session, tick)

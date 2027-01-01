@@ -5,7 +5,7 @@ Per-tick movement logic:
   1. Consume route waypoints from BFS pathfinder
   2. Walk toward each waypoint one tile at a time via validated_step()
   3. Track step count for walk/run opcode decision
-  4. forceWalk when running but only 1 step was possible
+  4. Mark a lone step as walking and charge energy for two actual steps
 
 This module owns the movement state machine. The tick loop calls
 process_movement() once per tick per player; it updates the player's
@@ -23,6 +23,8 @@ from engine.game.step_validator import can_travel
 from engine.interact.interaction_state import clear_interaction
 from engine.routefinder.collision_flags import BLOCK_NPCS, BLOCK_PLAYERS
 from api.config.refs import varbits, varps
+from api.stats.run_energy import drain_units
+from api.stats.stats import set_run_energy_units
 from api.player_output.output import _flush_varps
 
 logger = logging.getLogger("rsprox.movement")
@@ -261,16 +263,10 @@ def process_movement(session, map_loader):
 
     # Keep a click's choice until its walk ends, independently of the run orb.
     ctrl = getattr(session, 'ctrl_run', None)
-    if getattr(session, 'force_walk_only', False):
-        # Agility forced walk (Zenyte setRunSilent): WALK pace without
-        # touching the run toggle/varp.  Set by force_walk(), cleared
-        # by clear_route() when the route ends.
-        move_speed = MoveSpeed.WALK
-    elif ctrl is not None:
-        move_speed = MoveSpeed.RUN if ctrl else MoveSpeed.WALK
-    else:
-        move_speed = MoveSpeed.RUN if session.running else MoveSpeed.WALK
-    steps = 2 if move_speed == MoveSpeed.RUN else 1
+    running = session.running if ctrl is None else ctrl
+    # Course walks ignore the orb. Exhaustion never discards the remaining route.
+    steps = 2 if (running and not getattr(session, "force_walk_only", False)
+                  and getattr(session, "run_energy", 100) > 0) else 1
 
     # --- move() — ported from rsmod PlayerMovementProcessor.move() ---
     collision = collision_for(session, map_loader.collision)
@@ -344,7 +340,7 @@ def process_movement(session, map_loader):
     #   if (absX == 2 || absZ == 2) → pRun (opcode 2, 4-bit dual-cell)
     #   else                        → pWalk (opcode 1, 3-bit single-cell)
     # The opcode is determined by the DELTA MAGNITUDE, not by moveSpeed.
-    # moveSpeed only controls how many steps we attempt (1 or 2).
+    # The run setting only controls how many steps we attempt.
     total_dx = session.cur_x - start_x
     total_dz = session.cur_z - start_z
     abs_dx = abs(total_dx)
@@ -367,9 +363,10 @@ def process_movement(session, map_loader):
             session.player_info_state.set_temp_move_speed(MoveSpeed.WALK)
         session.player_info_state.set_traversal(step_count, session.running)
 
-    # Sync varp 173 so the client knows walk vs run animation state.
-    # Only sends a packet when the value actually changes.
-    _sync_run_varp(session)
+    if step_count == 2:
+        # Exhaustion changes the next step. Keep this tick's traversal intact.
+        session.ran_this_tick = True
+        set_run_energy_units(session, session.run_energy_units - drain_units(session))
 
     logger.debug(
         f"[{session.username}] movement: ({start_x},{start_z})→"
@@ -593,12 +590,17 @@ def force_walk(session, x, z, *, via=()):
 
 
 def sync_run_varp_login(session):
-    session.running = False
-    session.varps.set_varp(varps.option_run, 0, force=True)
+    session.running = bool(session.running and session.run_energy > 0)
+    session.varps.set_varp(varps.option_run, int(session.running), force=True)
     _flush_varps(session)
 
 
 def toggle_run(session):
+    if not session.running and getattr(session, "run_energy", 100) <= 0:
+        # The orb clientscript already flipped this locally.
+        session.varps.resync_varp(varps.option_run)
+        _sync_run_varp(session)
+        return
     session.running = not session.running
     _sync_run_varp(session)
     session.player_info_state.set_move_speed(MoveSpeed.RUN if session.running else MoveSpeed.WALK)

@@ -110,6 +110,17 @@ class AgilityRoutes(MapTestCase):
         self.assertEqual(state.pending_seq, (839, 0))
         self.assertFalse(is_delayed(player))
 
+    def test_rooftop_energy_pauses_in_transit_and_carries_half_after_success(self):
+        for carry in (False, True):
+            player = self.start_zipline()
+            player.run_energy = 50
+            player.rooftop_energy_half = carry
+            self.advance(13)
+            self.assertEqual(player.run_energy_units, 5000)
+            self.advance()
+            self.assertEqual(player.run_energy_units, 5222 if carry else 5122)
+            self.assertIs(player.rooftop_energy_half, not carry)
+
     def test_zipline_rewards_once_after_walk_off(self):
         player = self.start_zipline()
         awards = self.reward_tiles(player, 4800)
@@ -132,7 +143,9 @@ class AgilityRoutes(MapTestCase):
         self.advance(2)
         self.assertEqual(player.cur_level, 1)
         self.world.loc_add(3302, 3163, 3, 14403, 10, 3)
+        player.run_energy = 50
         self.advance(14)
+        self.assertFalse(getattr(player, "rooftop_energy_half", False))
         self.assertFalse(is_delayed(player))
         self.assertIsNone(player.player_info_state.bas_override)
         self.assertEqual(player.agility_stage, 3)

@@ -8,7 +8,7 @@ from api.parsers.sym_resolve import resolve_sym
 from api.player_output.ui_api import mes
 from api.skills.skill_plugin import SkillPlugin
 from api.skills.skill_xp import stat_advance
-from api.stats.stats import STAT_AGILITY
+from api.stats.stats import STAT_AGILITY, add_run_energy
 from engine.game.movement import exact_move, force_walk, run_movement, telejump
 from engine.world import current_world
 
@@ -203,6 +203,11 @@ class AgilityPlugin(SkillPlugin):
                 xp += course.lap_xp
         if xp > 0:
             stat_advance(session, self.STAT, xp)
+        if success and course and "Rooftop" in course.name:
+            # TSPS carries the half percent even when this landing hits the cap.
+            carry = getattr(session, "rooftop_energy_half", False)
+            session.rooftop_energy_half = not carry
+            add_run_energy(session, 2 if carry else 1)
         if lap:
             from content.pets.pet import try_skilling_pet
             try_skilling_pet(session, self.server, self.STAT, ob.course)

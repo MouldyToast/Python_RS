@@ -1168,8 +1168,8 @@ class varps:
     toa_temp_transmit_5 = 3592
 
 
-NON_PERSISTENT_VARPS = frozenset((varps.date_minutes, varps.musicplay, varps.music_current_track,
-                                  varps.ge_newoffer_price))
+NON_PERSISTENT_VARPS = frozenset((varps.option_run, varps.date_minutes, varps.musicplay,
+                                  varps.music_current_track, varps.ge_newoffer_price))
 
 
 class varbits:
@@ -1442,6 +1442,7 @@ class varbits:
     slayer_wilderness_tasks_completed = 5617
     smithing_bar_type = 3216
     spellbook = 4070
+    stamina_duration = 24
     stamina_active = 25
     super_antifire_potion = 6101
     toa_client_p0 = 14346

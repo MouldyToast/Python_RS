@@ -37,7 +37,7 @@ from api.account.character.character_data import (
 
 _CORE_FIELDS = ("spawn_x", "spawn_z", "spawn_level",
                 "cur_x", "cur_z", "cur_level",
-                "running", "hp", "max_hp", "music_mode")
+                "running", "run_energy", "hp", "max_hp", "music_mode")
 
 
 class CharacterApplier:

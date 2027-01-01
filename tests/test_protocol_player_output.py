@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
+from net.player_session import PlayerSession
 from api.stats.stats import add_run_energy, send_run_energy, send_stat, set_run_energy
 from content.grand_exchange.grand_exchange import _send_stockmarket_slot
 from api.music.music_system import MusicSystem
@@ -19,9 +20,9 @@ class PlayerOutputTests(unittest.TestCase):
             self.packets.append((packet, payload.hex()))
             return payload
 
-        self.session = SimpleNamespace(username="test", music_track=None, music_mode=0,
-                                       packet_writer=SimpleNamespace(send_raw=record), writer=Mock(),
-                                       varps=PlayerVarps(SimpleNamespace(defs={})))
+        self.session = PlayerSession("test", 1, None, None, None, Mock(), music_mode=0,
+                                     packet_writer=SimpleNamespace(send_raw=record),
+                                     varps=PlayerVarps(SimpleNamespace(defs={})))
 
     def test_stats_and_energy(self):
         self.session.stats = {3: [10, 115499]}

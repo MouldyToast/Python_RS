@@ -19,7 +19,8 @@ from api.account.character.quest_completion_varps import QUEST_COMPLETION_VARPS
 from api.player_output.ui_api import if_open_overlay
 from api.player_output.interfaces import InterfaceState, gameframe_flag_packets
 from engine.game.varbits import PlayerVarps, epoch_minute
-from engine.game.movement import _sync_run_varp, occupy_player_tile, release_player_tile, sync_run_varp_login
+from api.stats.run_energy import sync_run_weight
+from engine.game.movement import occupy_player_tile, release_player_tile, sync_run_varp_login
 
 from api.stats.stats import NUM_STATS, send_run_energy, send_stat
 
@@ -107,7 +108,7 @@ def send_login_packets(session, bus=None, *, write=None):
         (_v.varplayer_105,  0, "varplayer_105          — engine-internal (cc=15, unknown)"),
         (_v.option_mouse,   0, "option_mouse           — 0=two-button, 1=single-button"),
         (_v.option_chat,    0, "option_chat            — 0=show chat effects, 1=hide"),
-        # option_run (173) skipped — already sent by sync_run_varp_login()
+        # option_run (173) skipped — sent by sync_run_varp_login()
         (_v.option_pm,      0, "option_pm              — 0=PM in chatbox, 1=split above"),
         (_v.varplayer_364,  0, "varplayer_364          — engine-internal (cc=16, unknown)"),
         (_v.follower_npc,   0, "follower_npc           — pet NPC type id (0=no pet)"),
@@ -195,7 +196,7 @@ def send_login_packets(session, bus=None, *, write=None):
     for stat_id in range(NUM_STATS):
         send_stat(session, stat_id, write=write_packet)
 
-    _send(*player_packets.run_weight(0), "RUNWEIGHT(0)")
+    sync_run_weight(session, write=write_packet)
     send_run_energy(session, write=write_packet)
     _send(*player_packets.reset_animations(), "RESET_ANIMS")
     _send(*player_packets.minimap(0), "MINIMAP(0)")
@@ -379,8 +380,6 @@ class PlayerLoginProcess:
             welcome_screen.show_welcome_screen(session)
 
     async def _restore_settings(self, session, loaded_save):
-        session.running = bool(loaded_save.get("running", False))
-        _sync_run_varp(session)
         self.account_loader.apply_varps(session, loaded_save)
         for prot, payload, desc in session.varps.flush_changed():
             send_packet(session, prot, payload, desc)

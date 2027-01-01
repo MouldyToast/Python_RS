@@ -52,6 +52,8 @@ __all__ = [
     "set_current_level",
     "set_debug_level",
     "set_run_energy",
+    "set_run_energy_units",
+    "energy_units",
     "xp_for_level",
 ]
 
@@ -168,24 +170,38 @@ def heal_hitpoints(session, amount):
         set_current_level(session, STAT_HITPOINTS, min(session.hp + amount, session.max_hp))
 
 
+def energy_units(percent):
+    # Saved percentages such as 0.29 land just below a whole unit in binary.
+    return int(max(0, min(10000, percent * 100 + 1e-6)))
+
+
 def send_run_energy(session, *, write=None):
     from net.player_codecs import run_energy
     from net.session_output import send
 
-    units = max(0, min(10000, round(session.run_energy * 100)))
+    units = session.run_energy_units
     send(session, *run_energy(units), f"UPDATE_RUNENERGY({units})", write=write)
 
 
-def set_run_energy(session, percent):
-    percent = round(max(0.0, min(100.0, percent)), 2)
-    if session.run_energy != percent:
-        session.run_energy = percent
+def set_run_energy_units(session, units):
+    units = int(max(0, min(10000, units)))
+    if not units and (session.running or session.ctrl_run is not None):
+        from engine.game.movement import _sync_run_varp
+        session.ctrl_run = None
+        session.running = False
+        _sync_run_varp(session)
+    if session.run_energy_units != units:
+        session.run_energy_units = units
         send_run_energy(session)
+
+
+def set_run_energy(session, percent):
+    set_run_energy_units(session, energy_units(percent))
 
 
 def add_run_energy(session, percent):
     if percent > 0:
-        set_run_energy(session, session.run_energy + percent)
+        set_run_energy_units(session, session.run_energy_units + int(percent * 100 + .5))
 
 
 def _refresh_combat_level(session):

@@ -69,6 +69,7 @@ class SkillingPetTests(TestCase):
         player.stats[STAT_AGILITY][0] = 99
         player.cur_x = player.cur_z = 0
         player.player_info_state = Mock()
+        player.run_energy_units = 10000
         self.enterContext(patch.object(agility, "mes"))
         self.enterContext(patch.object(agility, "stat_advance"))
         movement = self.enterContext(patch.object(agility, "run_movement"))

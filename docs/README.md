@@ -7,6 +7,7 @@ reproducible observations and the limits of each comparison.
 
 | Requested work | Start here | Implementation and controls |
 |---|---|---|
+| Run energy | [Movement and recovery](reference/run-energy.md) | [Regression tests](../tests/test_run_energy.py) |
 | Follow another player | [Player Follow](reference/player-follow.md) | [Lifecycle and controls](reference/player-follow.md#interaction-lifecycle), [regression tests](../tests/test_player_follow.py) |
 | Continue skills or shared execution | [Skills roadmap](plans/Python_RS-Skills-Refactor.md) | [Gameplay comparison rules](../AGENTS.md#gameplay-review-for-every-item-affecting-gameplay) |
 | Review combat, NPCs or equipment | [Combat migration](plans/combat.md) | [Definitions](../data/definitions/README.md), [migration controls](evidence/combat-definitions.md), [boss content](../content/bosses/README.md) |

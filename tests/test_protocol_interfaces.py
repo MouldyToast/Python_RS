@@ -1845,8 +1845,17 @@ assert.deepEqual(decoded, [
     def test_login_sends_saved_health_in_the_stat_batch(self):
         from api.stats.stats import STAT_HITPOINTS, init_stats
 
-        session = self.session
-        session.username = "tester"
+        from engine.game.inv import get_inv
+        from engine.game.obj_type_decoder import ObjTypeData
+        from engine.world import WorldState, world_scope
+        from net.player_session import PlayerSession
+
+        world = WorldState()
+        world.obj_types = {1127: ObjTypeData(1127, weight=9979)}
+        self.enterContext(world_scope(world))
+        session = PlayerSession("tester", 1, None, None, None, self.session.writer,
+                                ui=self.session.ui, packet_writer=self.session.packet_writer)
+        get_inv(session, INV_INVENTORY)[0] = (1127, 1)
         session.varps = Mock(varps={}, dirty=set(), flush_changed=lambda: ())
         session._gameframe = SimpleNamespace(toplevel_id=161, overlays=[])
         session.stats = init_stats()
@@ -1854,6 +1863,7 @@ assert.deepEqual(decoded, [
         session.run_energy = 36.41
         send_login_packets(session)
         self.assertEqual(self.packets.count(player_codecs.run_energy(3641)), 1)
+        self.assertEqual(self.packets.count(player_codecs.run_weight(9)), 1)
         self.assertIn(player_codecs.update_stat(STAT_HITPOINTS, 4, 1154), self.packets)
         session.writer.write.assert_not_called()
 

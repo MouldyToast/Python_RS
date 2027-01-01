@@ -52,6 +52,7 @@ class CharacterCoreData(Segment):
     cur_z: object = None
     cur_level: object = None
     running: object = None
+    run_energy: float | None = None
     hp: object = None
     max_hp: object = None          # persisted BASE hitpoints slot
     music_mode: object = None
@@ -142,12 +143,13 @@ def parse_save_dict(d):
         spawn_level=d.get("spawn_level"),
         cur_x=d.get("cur_x"), cur_z=d.get("cur_z"),
         cur_level=d.get("cur_level"),
-        running=d.get("running"), hp=d.get("hp"), max_hp=d.get("max_hp"),
+        running=d.get("running"), run_energy=d.get("run_energy"),
+        hp=d.get("hp"), max_hp=d.get("max_hp"),
         music_mode=d.get("music_mode"),
     )
     if any(getattr(core, f) is not None for f in (
             "spawn_x", "spawn_z", "spawn_level", "cur_x", "cur_z",
-            "cur_level", "running", "hp", "max_hp", "music_mode")):
+            "cur_level", "running", "run_energy", "hp", "max_hp", "music_mode")):
         segments.append(core)
 
     if d.get("stats") is not None:

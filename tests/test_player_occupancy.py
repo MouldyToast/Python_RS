@@ -59,11 +59,13 @@ class PlayerOccupancyTests(unittest.TestCase):
         other = self.admit(2)
         telejump(other, 101, 100)
         p = self.player
+        p.packet_writer = Mock()
         p.running = True
         p.target_x, p.target_z = 103, 100
         p._route = deque([(103, 100)])
         process_movement(p, self.loader)
         self.assertEqual(p.cur_x, 102)
+        self.assertEqual(p.run_energy_units, 9941)
         self.assertEqual(self.collision.get(100, 100, 0), 0)
         release_player_tile(other)
         self.assertEqual(self.collision.get(101, 100, 0), 0)

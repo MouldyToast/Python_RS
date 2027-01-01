@@ -150,8 +150,8 @@ Ctrl through the native revision 243 encoder.
 stores varbit 13132 in varp 3075, bits 17–18. [Settings login](../../content/interfaces/settings_plugin.py)
 starts at Always (3) before saved varps load. Bit 0 permits walking to run,
 bit 1 permits running to walk. Zero disables both. A Ctrl request to run
-at zero energy walks. This check uses existing energy and leaves the orb
-unchanged. No run-energy drain or recovery system is added here.
+at zero energy walks. [Exhaustion](run-energy.md) clears the override and
+turns off the orb while the follower continues walking toward its target.
 
 [click_run_override](../../engine/game/movement.py) also handles replacement
 walks and interaction routes. A fresh plain click returns to the orb.

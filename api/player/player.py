@@ -23,7 +23,10 @@ class Player:
     target_x: int = -1
     target_z: int = -1
     running: bool = False
-    run_energy: float = 100.0
+    run_energy_units: int = 10000
+    ran_this_tick: bool = False
+    run_weight: int = 0
+    _run_load: tuple | None = None
     ctrl_run: bool | None = None
     teleport_serial: int = 0
     follow_target: "Player | None" = None
@@ -59,6 +62,15 @@ class Player:
     obj_charges: object = None
     debug_inv: object = None
     saved_autocast: object = None
+
+    @property
+    def run_energy(self):
+        return self.run_energy_units / 100
+
+    @run_energy.setter
+    def run_energy(self, percent):
+        from api.stats.stats import energy_units
+        self.run_energy_units = energy_units(percent)
 
     def to_save_dict(self):
         from engine.game.item import save_item
@@ -102,6 +114,7 @@ class Player:
             "cur_z": position[1],
             "cur_level": position[2],
             "running": self.running,
+            "run_energy": self.run_energy,
             "hp": self.hp,
             "max_hp": self.max_hp,
             "music_mode": self.music_mode,
