@@ -96,6 +96,10 @@ class InteractionState:
 def clear_follow(session):
     if getattr(session, "follow_target", None) is not None:
         session.player_info_state.clear_face_player()
+        session.followed_teleport_serial = None
+        # Inventory actions can release the target but keep the walk in progress.
+        if getattr(session, "target_x", -1) < 0:
+            session.ctrl_run = None
     session.follow_target = None
 
 

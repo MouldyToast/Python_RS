@@ -153,6 +153,24 @@ class EquipmentTests(BankEquipmentFixture, BankPacketTestCase):
                              for packet, payload in self.output), 2)
         self.assertEqual(self.player.open_modal_ifaces, [84, 85])
 
+    def test_inventory_and_equip_release_follow_without_clearing_the_walk(self):
+        HeldOpScript().startup(self.bus, self.server)
+        self.player.ui.open_overlay(149, 161, 79)
+        self.backpack[4] = (11866, 1)
+        for op in (3, 2):
+            self.player.follow_target = object()
+            self.player.followed_teleport_serial = 1
+            self.player.player_info_state.set_face_player(2)
+            self.player.target_x = 3224
+            self.player.ctrl_run = True
+            self.button((149, 0), op, 4, 11866)
+            self.assertIsNone(self.player.follow_target)
+            self.assertIsNone(self.player.followed_teleport_serial)
+            self.assertIsNone(self.player.player_info_state.active_face_entity)
+            self.assertEqual(self.player.target_x, 3224)
+            self.assertTrue(self.player.ctrl_run)
+        self.assertEqual(self.worn[12], (11866, 1))
+
     def test_backpack_rub_does_not_equip_a_ring_with_wear_on_op_one(self):
         HeldOpScript().startup(self.bus, self.server)
         self.player.ui.open_overlay(149, 161, 79)

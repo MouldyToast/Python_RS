@@ -37,7 +37,7 @@ Pass `--asset-workers 1` for serial delivery and `--profile-assets` to log Pytho
 Open [http://localhost:8080](http://localhost:8080) and sign in with a test account.
 Returning desktop players can click Play or the banner, or press Escape on
 [Welcome](../docs/reference/webgl-interfaces.md#login-and-restoration). Mobile and first
-logins go straight to the game. Click the ground to move. Ctrl-click sends the native movement modifier, which temporarily inverts the server’s run mode. The browser sends a tile and the avatar only moves when Python_RS reports a new position. Close or reload the page to end the browser session.
+logins go straight to the game. Click the ground to move. Ctrl-click applies the [run inversion setting](../docs/reference/player-follow.md#ctrl-and-traversal) to that walk or interaction. The browser sends a tile and the avatar only moves when Python_RS reports a new position. Close or reload the page to end the browser session.
 
 **Hide unrelated maps** is on by default, including when the GPU plugin is disabled. To see neighbouring dungeons, open Configuration, enable **GPU**, open its settings and untick **Hide unrelated maps**. Turning GPU off restores the client default. The filter affects terrain, scenery and ground items, including clicks. Actors, the minimap, instance templates and boat decks keep their existing behaviour.
 
@@ -83,7 +83,7 @@ The sidebar follows TSPS commit `50f1ef12fb128611b8d75fec26337095021cef22`. `Osr
 [Player Follow](../docs/reference/player-follow.md#player-facing) uses the TSPS
 interaction index for both local and observed players. Reload open browser
 clients after updating the server so both sides use the same snapshot field.
-Check that an idle follower turns with the leader and a manual walk releases it.
+Check that an idle follower turns with the leader, a manual walk releases it and a short leader teleport stops it.
 
 Keep native and browser sessions in sync across login, travel, scenery changes and logout. Test wrong passwords, resize, disconnect, slot release, saves, missing assets, blocked movement and two browser observers alongside a native player. Keep asset versioning separate from packet handling and asset publication off the tick loop.
 

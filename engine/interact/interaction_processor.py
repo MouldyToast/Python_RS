@@ -10,11 +10,12 @@ from engine.routefinder.reach_strategy import bounds_collide, footprint_distance
 
 
 def process_follow(session, players):
-    """Validate even under protection, but only refresh a route when free to move."""
+    """A live Follow can outlast the observer view, but never a leader teleport."""
     target = getattr(session, "follow_target", None)
     if target is None:
         return
-    if not player_target_present(session, players, target.player_index, target):
+    if (target.teleport_serial != session.followed_teleport_serial
+            or not player_target_present(session, players, target.player_index, target, require_visible=False)):
         stop_follow(session)
         return
     session.player_info_state.set_face_player(target.player_index)
@@ -37,7 +38,7 @@ def process_follow(session, players):
                 if collision is None or not collision.get(*tile, session.cur_level) & BLOCK_TILE)
         destination = min(free, key=lambda tile: footprint_distance(*here, *tile, 1, 1), default=None)
     if destination is not None and destination != here:
-        set_route(session, *destination)
+        set_route(session, *destination, run_override=session.ctrl_run)
 
 
 def process_interaction(session, map_loader, bus, tick):
@@ -157,7 +158,7 @@ def _in_ap_range(session, interaction):
 def _reroute(session, interaction):
     if (session.target_x, session.target_z) != (interaction.target_x, interaction.target_z):
         set_route(session, interaction.target_x, interaction.target_z,
-                  interaction.target_w, interaction.target_l, shape=-2)
+                  interaction.target_w, interaction.target_l, shape=-2, run_override=session.ctrl_run)
         interaction.route_generation = session.route_generation
 
 

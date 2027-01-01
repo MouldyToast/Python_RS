@@ -88,7 +88,9 @@ class GroundObjInteractionTest(unittest.TestCase):
 
     def test_pickup_replaces_follow_and_npc_facing_in_one_input_phase(self):
         player = self.session
+        player.hp, player.combat = 10, CombatState()
         target = SimpleNamespace(username="other", logged_in=True, fully_ready=True,
+                                 hp=10, combat=CombatState(), teleport_serial=0,
                                  cur_x=3205, cur_z=3200, cur_level=0)
         player.interaction = None
         player.player_info_state._high_res_set.add(2)

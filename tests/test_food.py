@@ -3340,7 +3340,7 @@ class FoodTests(unittest.TestCase):
                 for dest in (x, x + step):
                     process_movement(player, self.raid_loader)
                     self.assertEqual((player.cur_x, player.cur_z), (dest, z))
-                    self.assertEqual(player.player_info_state.pending_browser_traversal, 1)
+                    self.assertEqual(player.player_info_state.pending_traversal, 1)
                 self.assertFalse(is_delayed(player))
                 self.assertTrue(player.running)
                 self.server.bus.publish("loc_op1", 45135, session=player, info=info)

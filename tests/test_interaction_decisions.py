@@ -154,16 +154,14 @@ class InteractionDecisionsTest(unittest.TestCase):
         self.assertIsNone(self.player.follow_target)
         self.assertEqual(self.player.target_x, -1)
 
-    def test_follow_rechecks_readiness_plane_and_visibility(self):
-        for cause in ("loading", "plane", "hidden", "logout", "dead", "dying"):
+    def test_follow_rechecks_readiness_plane_and_life(self):
+        for cause in ("loading", "plane", "logout", "dead", "dying"):
             with self.subTest(cause=cause):
                 target = self.follow()
                 if cause == "loading":
                     target.fully_ready = False
                 elif cause == "plane":
                     target.cur_level = 1
-                elif cause == "hidden":
-                    self.player.player_info_state._high_res_set.clear()
                 elif cause == "dead":
                     target.hp = 0
                 elif cause == "dying":
@@ -173,6 +171,13 @@ class InteractionDecisionsTest(unittest.TestCase):
                 self.follow_tick()
                 self.assertIsNone(self.player.follow_target)
                 self.assertEqual(self.player.target_x, -1)
+
+    def test_follow_keeps_the_same_live_leader_outside_view(self):
+        target = self.follow()
+        self.player.player_info_state._high_res_set.clear()
+        self.follow_tick()
+        self.assertIs(self.player.follow_target, target)
+        self.assertEqual(self.player.target_x, 3204)
 
     def test_follow_waits_then_reroutes_and_stays_idle_at_contact(self):
         target = self.follow()

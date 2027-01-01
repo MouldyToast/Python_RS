@@ -21,7 +21,7 @@ from engine.game.loc_world import LocWorld
 from engine.game.movement import occupy_player_tile, telejump
 from engine.game.npc_activity import active_indices
 from engine.game.npc_world import NpcWorld
-from engine.interact.interaction_ops import visible_player
+from engine.interact.interaction_ops import player_target_present
 from engine.process.player_area_processor import process_player_areas
 from engine.process.player_build_area_processor import PlayerBuildAreaProcessor, scene_rebuild_for
 from engine.process.player_post_tick_process import prepare_player_info
@@ -178,7 +178,9 @@ class PrivateAreas(TestCase):
         self.assertEqual([n.type_id for n in self.npcs.npcs.values()], [8058, 8059, 8059])
         self.assertEqual([self.a.player_info_state._should_add_to_high_res(p.player_info_state)
                           for p in self.players], [False, False, False, True])
-        self.assertIsNone(visible_player(self.a, self.server._players, 2))
+        self.assertFalse(player_target_present(self.a, self.server._players, 2, self.b))
+        self.assertFalse(player_target_present(self.a, self.server._players, 2, self.b, require_visible=False))
+        self.assertTrue(player_target_present(self.a, self.server._players, 4, self.friend, require_visible=False))
         self.manager.finalize_entry(self.friend, self.two)
         self.assertIsNone(visible_browser_npc(self.friend, self.server, self.first.index))
         encode_npc_info_for(self.friend, snapshot)

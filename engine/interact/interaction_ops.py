@@ -1,24 +1,18 @@
 from engine.world import same_area
 from api.player.actions import replace_action
 from engine.game.inv import INV_INVENTORY
-from engine.game.movement import clear_route, set_route
+from engine.game.movement import clear_route, click_run_override, set_route
 from engine.interact.interaction_state import InteractionState, NpcTarget, clear_follow
 from engine.routefinder.reach_strategy import footprint_distance, reached
 
 INVENTORY_COMPONENT = 149 << 16
 
 
-def visible_player(session, players, index):
-    target = players.get(index) if players is not None else None
-    if (target is not None and target is not session and same_area(session, target) and target.logged_in and target.fully_ready
-            and target.cur_level == session.cur_level and index in session.player_info_state._high_res_set):
-        return target
-    return None
-
-
-def player_target_present(session, players, index, target):
-    return (visible_player(session, players, index) is target
-            and target.hp > 0 and target.combat.dying_ticks < 0)
+def player_target_present(session, players, index, target, *, require_visible=True):
+    return (target is not None and target is not session and players.get(index) is target
+            and target.logged_in and target.fully_ready and same_area(session, target)
+            and target.cur_level == session.cur_level and target.hp > 0 and target.combat.dying_ticks < 0
+            and (not require_visible or index in session.player_info_state._high_res_set))
 
 
 def in_op_reach(session, x, z, width, length, shape, angle=0, access=0):
@@ -31,12 +25,12 @@ def in_op_reach(session, x, z, width, length, shape, angle=0, access=0):
                    block_access_flags=access)
 
 
-def walk_to(session, x, z, width, length, shape=-2, angle=0, access=0):
+def walk_to(session, x, z, width, length, shape=-2, angle=0, access=0, *, ctrl=False):
     if in_op_reach(session, x, z, width, length, shape, angle, access):
         clear_route(session)
         return
     set_route(session, x, z, width, length, shape=shape, angle=angle, access=access,
-              client_request=True)
+              client_request=True, run_override=click_run_override(session, ctrl))
 
 
 def start_player_approach(session, target, info, players, bus):
@@ -56,10 +50,9 @@ def start_player_approach(session, target, info, players, bus):
         pathing_target=target, target_x=target.cur_x, target_z=target.cur_z,
         has_op_trigger=False, has_ap_trigger=True, target_is_present=target_is_present,
     )
-    set_route(session, target.cur_x, target.cur_z, shape=-2, client_request=True)
+    set_route(session, target.cur_x, target.cur_z, shape=-2, client_request=True,
+              run_override=click_run_override(session, info["ctrl"]))
     session.interaction.route_generation = session.route_generation
-    if info["ctrl"]:
-        session.ctrl_run = not session.running
 
 
 def resolve_op(bus, kind, op, type_id, op_text):
@@ -111,8 +104,6 @@ def start_npc_use(session, npc, world, bus, info):
     replace_action(session, bus)
     _queue_npc_op(session, npc, world, "t", event, key, info, attack=False, client_request=True)
     session.player_info_state.set_face_entity(npc.index)
-    if info["ctrl"]:
-        session.ctrl_run = not session.running
     return True
 
 
@@ -132,7 +123,7 @@ def _queue_npc_op(session, npc, world, op, event, key, info, *, attack, client_r
         has_ap_trigger=attack, target_is_present=present,
     )
     set_route(session, npc.cur_x, npc.cur_z, npc.size, npc.size, shape=-2,
-              client_request=client_request)
+              client_request=client_request, run_override=click_run_override(session, info.get("ctrl")))
     session.interaction.route_generation = session.route_generation
 
 

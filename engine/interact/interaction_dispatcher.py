@@ -1,14 +1,14 @@
 """Dispatch decoded world interactions to gameplay handlers."""
 
 from engine.game.loc_world import locs_for
-from engine.game.movement import clear_route
+from engine.game.movement import clear_route, click_run_override
 from engine.world import same_area
 import logging
 
-from api.player.actions import cancel_approach, clear_pending_action, replace_action
+from api.player.actions import cancel_approach, clear_pending_action, replace_action, stop_follow
 from engine.interact.interaction_ops import (
     INVENTORY_COMPONENT, inventory_source_matches, resolve_op, start_npc_op, start_npc_use,
-    visible_player, walk_to,
+    player_target_present, walk_to,
 )
 from engine.interact.interaction_state import InteractionState, LocRoute
 from net.protocol import interaction_binding
@@ -137,25 +137,33 @@ class InteractionDispatcher:
         if getattr(session.interaction, "kind", None) == "player":
             cancel_approach(session)
         index = info["index"]
-        target = visible_player(session, self.players, index)
-        if target is None:
+        target = self.players.get(index) if self.players is not None else None
+        if not player_target_present(session, self.players, index, target):
             return
         if op == "t":
             if self.bus is not None:
                 self.bus.publish("player_t", info["component"], session=session, target=target, info=info)
             return
+        if session.hp <= 0 or session.combat.dying_ticks >= 0:
+            return
         logger.info("[%s] OPPLAYER%s %s (index %s)", session.username, op, target.username, index)
-        if self.bus is not None and self.bus.publish("player_op", op, session=session, target=target, info=info):
+        handled = self.bus is not None and self.bus.contains("player_op", op)
+        # Release the old walk before a handler can install its own route.
+        if (handled or op in (4, 8)) and session.follow_target is not None:
+            stop_follow(session)
+        if handled:
+            self.bus.publish("player_op", op, session=session, target=target, info=info)
             return
         if op == 3:  # Follow
             replace_action(session, self.bus)
             clear_route(session)
             session.follow_target = target
+            session.followed_teleport_serial = target.teleport_serial
+            session.ctrl_run = click_run_override(session, info.get("ctrl"))
             session.player_info_state.set_face_player(index)
-        elif op == 4:
-            self.send_message(session, "Trading is currently unavailable.")
-        elif op == 8:
-            self.send_message(session, "Player reporting is currently unavailable.")
+        elif op in (4, 8):
+            action = "Trading" if op == 4 else "Player reporting"
+            self.send_message(session, f"{action} is currently unavailable.")
 
     def _handle_npc(self, session, op, info):
         """Queue an NPC action for the interaction processor."""
@@ -172,7 +180,7 @@ class InteractionDispatcher:
         replace_action(session, self.bus)
 
         if not start_npc_op(session, npc, self.npc_world, self.bus, op, op_text, info, client_request=True):
-            walk_to(session, npc.cur_x, npc.cur_z, npc.size, npc.size)
+            walk_to(session, npc.cur_x, npc.cur_z, npc.size, npc.size, ctrl=info.get("ctrl"))
             return
         session.player_info_state.set_face_entity(npc.index)
 
@@ -338,11 +346,12 @@ class InteractionDispatcher:
                 loc_shape, loc_angle = route.shape, route.angle
                 block_access_flags, exact_goal = route.block_access_flags, route.destination
         if exact_goal is not None:
-            set_route(session, exact_goal[0], exact_goal[1], client_request=True)
+            set_route(session, *exact_goal, client_request=True,
+                      run_override=click_run_override(session, info.get("ctrl")))
         else:
             walk_to(
                 session, info["x"], info["z"], target_width, target_length,
-                loc_shape, loc_angle, block_access_flags)
+                loc_shape, loc_angle, block_access_flags, ctrl=info.get("ctrl"))
 
         route_generation = getattr(session, "route_generation", 0)
         replace_action(session, self.bus, discard_retaliation=True)

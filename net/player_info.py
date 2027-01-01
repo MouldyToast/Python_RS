@@ -83,7 +83,7 @@ class PlayerInfoState:
         self.pending_seq = None        # (seq_id, delay)
         self.pending_teleport = None   # (large: bool, dx, dz, dlevel)
         self.render_exact_move = None
-        self.pending_browser_traversal = None
+        self.pending_traversal = None
         self.render_traversal = None
         self.render_teleport = False
         self.pending_exact_move = None # (dx1, dz1, dx2, dz2, d1cc,
@@ -213,6 +213,19 @@ class PlayerInfoState:
         if d is not None:
             self.pending_run_dir = d
             self.active_face_angle = self._movement_angle(dx, dz)
+
+    def set_traversal(self, steps, running):
+        """Publish actual steps even when a two-step corner has a one-tile delta."""
+        self.pending_traversal = steps
+        if self.pending_temp_move_speed >= 0:
+            return
+        # Login starts at the orb pace. Ctrl and the next ordinary walk can
+        # each change traversal without toggling the orb.
+        speed = self.pending_move_speed if self.pending_move_speed >= 0 else self._known_move_speed
+        if speed < 0:
+            speed = 2 if running else 1
+        if steps != speed:
+            self.set_move_speed(steps)
 
     def set_move_speed(self, speed):
         """Queue a persistent MOVE_SPEED update (sent as extended info).
@@ -369,8 +382,8 @@ class PlayerInfoState:
         if not self.render_teleport and (self.pending_walk_dir >= 0 or self.pending_run_dir >= 0):
             if self.pending_temp_move_speed in (0, 1, 2):
                 self.render_traversal = self.pending_temp_move_speed
-            elif self.pending_browser_traversal is not None:
-                self.render_traversal = self.pending_browser_traversal
+            elif self.pending_traversal is not None:
+                self.render_traversal = self.pending_traversal
             else:
                 self.render_traversal = 2 if self.pending_run_dir >= 0 else 1
         self._high_res_movement = movement(self)
@@ -424,7 +437,7 @@ class PlayerInfoState:
         self.pending_chat = None
         self.pending_seq = None
         self.pending_teleport = None
-        self.pending_browser_traversal = None
+        self.pending_traversal = None
         self.pending_exact_move = None
         self.pending_hitsplats = []
         self.pending_headbar = None

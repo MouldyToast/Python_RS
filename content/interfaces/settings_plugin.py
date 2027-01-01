@@ -385,6 +385,7 @@ class SettingsPlugin(PluginScript):
             session.varps.set_varbit(varbits.floater_search_listen_for_keyboard, 0)
             session.varps.set_varbit(varbits.chatbox_scrollbarside, 1)
             session.varps.set_varbit(varbits.desktop_shiftclickdrop_enabled, 1)
+            session.varps.set_varbit(varbits.runinvert_mode, 3)  # Always, before saved settings
             for control in AUDIO.values():
                 session.varps.set_varp(control.varp, 100 if control.varp == varps.option_master_volume else 50)
 

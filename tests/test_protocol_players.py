@@ -125,6 +125,31 @@ class PlayerUpdates(unittest.TestCase):
         self.other.clear_pending()
         self.assertTrue(self.local.encode_tick().endswith(self.other._ext_persistent_data))
 
+    def test_follow_pace_changes_once_per_inversion_and_restores_on_walk(self):
+        self.sync()
+        actor = self.other
+        actor.encode_tick()
+        for running in (False, True):
+            normal = 2 if running else 1
+            actor.set_move_speed(normal)
+            actor.prepare_tick()
+            self.local.encode_tick()
+            actor.clear_pending()
+            for speed, changed in ((3 - normal, True), (3 - normal, False), (normal, True)):
+                if speed == 2:
+                    actor.set_run(2, 0)
+                else:
+                    actor.set_walk(1, 0)
+                actor.set_traversal(speed, running)
+                actor.prepare_tick()
+                self.assertEqual(actor.render_traversal, speed)
+                self.assertEqual(actor._known_move_speed, speed)
+                self.assertEqual(actor._ext_tick_flags, 0x4000 if changed else 0)
+                for view in (actor, self.local):
+                    payload = view.encode_tick()
+                    self.assertEqual(payload.endswith(bytes([2, 64, 128 - speed])), changed)
+                actor.clear_pending()
+
     def test_player_face_wire_local_remote_first_add_and_reset(self):
         view, follower = self.local, self.other
         self.sync()

@@ -16,13 +16,13 @@ import logging
 from collections import deque
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
-from engine.game.player_queue import clear_weak_actions, queue_action
+from engine.game.player_queue import clear_weak_actions, is_delayed, queue_action
 from engine.world import current_world
 from engine.game.step_factory import validated_step
 from engine.game.step_validator import can_travel
 from engine.interact.interaction_state import clear_interaction
 from engine.routefinder.collision_flags import BLOCK_NPCS, BLOCK_PLAYERS
-from api.config.refs import varps
+from api.config.refs import varbits, varps
 from api.player_output.output import _flush_varps
 
 logger = logging.getLogger("rsprox.movement")
@@ -228,6 +228,10 @@ def process_movement(session, map_loader):
         clear_route(session)
         return
 
+    if not walk and getattr(session, "follow_target", None) is not None and is_delayed(session):
+        # A delay holds already queued Follow steps too. Protected walks own their steps.
+        return
+
     if walk:
         if not getattr(session, "logged_in", True) or walk.position != action_position(session):
             clear_route(session)
@@ -255,9 +259,7 @@ def process_movement(session, map_loader):
         clear_route(session)
         return
 
-    # Determine step count based on move speed
-    # ctrl_run is a one-shot override from ctrl-click, cleared after use.
-    # session.running is the persistent orb toggle state.
+    # Keep a click's choice until its walk ends, independently of the run orb.
     ctrl = getattr(session, 'ctrl_run', None)
     if getattr(session, 'force_walk_only', False):
         # Agility forced walk (Zenyte setRunSilent): WALK pace without
@@ -266,7 +268,6 @@ def process_movement(session, map_loader):
         move_speed = MoveSpeed.WALK
     elif ctrl is not None:
         move_speed = MoveSpeed.RUN if ctrl else MoveSpeed.WALK
-        session.ctrl_run = None  # consume the one-shot override
     else:
         move_speed = MoveSpeed.RUN if session.running else MoveSpeed.WALK
     steps = 2 if move_speed == MoveSpeed.RUN else 1
@@ -361,26 +362,10 @@ def process_movement(session, map_loader):
         opcode_used = f"WALK({total_dx},{total_dz})"
 
     if step_count:
-        session.player_info_state.pending_browser_traversal = 2 if step_count == 2 else 1
-
-    # --- forceWalk (rsmod PlayerMovementProcessor) ---
-    # rsmod: forceWalk = moveSpeed == Run && pendingStepCount == 1
-    # ONLY triggers when the second run step was collision-blocked
-    # (validated_step returned None or route exhausted before step 2).
-    # When 2 steps ARE taken but produce a walk-magnitude diagonal
-    # (e.g. E+N = (1,1)), forceWalk does NOT trigger — the client
-    # keeps run traversal. The compact movement entry carries the endpoint;
-    # the client reconstructs the route from scene collision.
-    # Forced course walks (agility force_walk) extend the same mask:
-    # the client's run state (varp 173 untouched — Zenyte setRunSilent)
-    # would render the 1-tile step at run rate with the RUN anim (BAS
-    # slot 6, which the balance override doesn't cover).  TEMP_MOVE_
-    # SPEED=1 per moved tick makes the client render walk anims at
-    # walk rate — the balance BAS slots then apply.
-    if step_count == 1 and (steps == 2
-                            or getattr(session, 'force_walk_only',
-                                       False)):
-        session.player_info_state.set_temp_move_speed(1)
+        # A blocked second step or a scripted walk can slow just this tick.
+        if step_count == 1 and (steps == 2 or getattr(session, "force_walk_only", False)):
+            session.player_info_state.set_temp_move_speed(MoveSpeed.WALK)
+        session.player_info_state.set_traversal(step_count, session.running)
 
     # Sync varp 173 so the client knows walk vs run animation state.
     # Only sends a packet when the value actually changes.
@@ -436,13 +421,25 @@ def step_away(session, collision, *, directions=((-1, 0), (1, 0), (0, -1), (0, 1
 def reset_trail(session, *, relocated=False):
     # A reroute during player main must not change what followers read this tick.
     if relocated:
+        session.teleport_serial = getattr(session, "teleport_serial", 0) + 1
         session.follow_snapshot = None
     session.last_step_from = None
     session.stepped = False
 
 
+def click_run_override(session, ctrl):
+    """Row 207 permits walking to run (bit 0) and running to walk (bit 1)."""
+    if not ctrl:
+        return None
+    settings = getattr(session, "varps", None)
+    mode = settings.get_varbit(varbits.runinvert_mode) if settings is not None else 3
+    if not mode & (2 if session.running else 1):
+        return None
+    return not session.running and getattr(session, "run_energy", 100) > 0
+
+
 def set_route(session, x, z, w=1, l=1, shape=-1, angle=0, access=0,
-              *, client_request=False):
+              *, client_request=False, run_override=None):
     _interrupt_movement(session)
     _end_walk(session)
     clear_weak_actions(session)
@@ -458,7 +455,7 @@ def set_route(session, x, z, w=1, l=1, shape=-1, angle=0, access=0,
     session.route_loc_shape = shape
     session.route_loc_angle = angle
     session.route_block_access = access
-    session.ctrl_run = None
+    session.ctrl_run = run_override
     session._path = None
     session._route = None
 
@@ -476,6 +473,8 @@ def clear_route(session, *, preserve_trail=False):
 
 
 def _reset_route(session):
+    if getattr(session, "follow_target", None) is None:
+        session.ctrl_run = None
     session.client_route_requested = False
     session.target_x = -1
     session.target_z = -1

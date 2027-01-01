@@ -12,7 +12,7 @@ from api.config.gameframe_loader import TAB_OVERLAYS
 from api.player.actions import replace_action
 from api.player_output.output import _flush_varps
 from engine.events.event_bus import EventBus
-from engine.game.movement import set_route
+from engine.game.movement import click_run_override, set_route
 from engine.game.player_queue import advance_recurring_timers
 logger = logging.getLogger("rsprox.input")
 
@@ -250,8 +250,7 @@ class PlayerInputProcess:
         replace_action(session, self.bus, discard_retaliation=True)
         session.player_info_state.pending_face_entity = -1
         set_route(session, dest_x, dest_z, client_request=True)
-        if key_combo == 1:
-            session.ctrl_run = not session.running
+        session.ctrl_run = click_run_override(session, key_combo == 1)
         logger.debug(
             f"[{session.username}] {packet_name} → ({dest_x},{dest_z}) "
             f"key={key_combo} run_mode={'RUN' if session.running else 'WALK'}"

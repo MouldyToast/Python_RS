@@ -24,7 +24,10 @@ class Player:
     target_z: int = -1
     running: bool = False
     run_energy: float = 100.0
-    ctrl_run: object = None
+    ctrl_run: bool | None = None
+    teleport_serial: int = 0
+    follow_target: "Player | None" = None
+    followed_teleport_serial: int | None = None
     build_center_x: int = 3222
     build_center_z: int = 3218
     visible_zone_keys: set = field(default_factory=set)
