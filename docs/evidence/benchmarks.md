@@ -663,7 +663,7 @@ journey](../../README.md#b2b-windows-readiness-check) on working files.
 Keep the ZIP outside Git. The original command used schema 6 on
 `4122c5b60e3ea92370a4e11484531a012015d6d3` with local game changes.
 The 14,786-file SHA-256 matched at both boundaries. The ZIP records
-the fingerprint, not the local edits.
+the fingerprint and omits the contents of local edits.
 
 - `benchmark-work-quick-journey-20270101-201555-869744.zip`
 - ZIP SHA-256 `1e274e9ca7d3d7940e078a32b9a443e0861815499f321e9bed7dad2e625152be`
@@ -699,9 +699,92 @@ more than the old 3.6 s. The 3 s early and 10 s settled windows remained
 intact. Each settled window had 1,440 draws. The largest gaps of 4.028
 and 3.750 s occurred during reconnect.
 
-World ready took 123.6215 s, including 104.1876 s preflight. The other
+World readiness took 123.6215 s, including 104.1876 s preflight. The other
 19.4339 s included 8.5942 s static world, 2.4814 s parsing and 2.4901 s
 plugin imports and binding. The journey took 116.4128 s after setup.
 [B2A](#accepted-windows-b2a-quick) recorded 2.2629 s preflight within
 101.2612 s setup under a different recipe. Neither archive splits
 preflight further. The difference cannot establish a cause.
+
+## Working preflight
+
+The [accepted Windows journey](#accepted-windows-b2b-quick) measured
+104.1876 s inside preflight. Saved result lookup precedes that interval.
+World setup, visits, the final checkout verification and archiving follow
+it. As a rough cross-check, creation at 20:15:55.870 local plus setup
+and visit time reaches 20:19:55.905. ZIP entries are stamped 20:19:58.
+With a stable clock and two-second ZIP timestamp resolution, this leaves
+only a few seconds for all remaining work through packing, including
+a second read of the working files. The stamps cannot isolate any step.
+The initial slowdown did not appear to repeat in full at the other
+boundary. Its cause is unknown.
+
+### Matched Linux checks
+
+Linux, Python 3.12.16, Chromium 149, packed cache 2796. Compare
+[the accepted runner](https://github.com/MouldyToast/Python_RS/blob/4122c5b60e3ea92370a4e11484531a012015d6d3/tools/benchmark.py)
+and [the current runner](../../tools/benchmark.py) in one interpreter.
+Export the earlier module outside Git with `git show 4122c5b6:tools/benchmark.py`,
+point its `ROOT` at the same checkout and configure a working Quick journey
+for each call. Time `preflight`, then the final working scan, HEAD and
+driver checks immediately, without capture. Warm each once then alternate
+order for nine pairs, accepted first in odd pairs. Both read the same
+driver files from disk. Compare the entire source map, cache and driver
+identities, working digest, local-change status, count and schedule on
+every pass. All matched. Linux working SHA-256 over 14,786 files was
+`a0aaa2336c3bf27d248d5f49af145b170cef4e7207829ae3b3091dfc6112f46f`.
+
+| Wall time (ms) | Accepted median (range) | Current median (range) |
+|---|---:|---:|
+| Preflight | 353.3 (337.8–377.2) | 308.9 (296.4–486.5) |
+| Final check | 229.9 (203.3–402.6) | 165.3 (157.0–332.0) |
+
+One Git inventory replaces two per boundary. Direct file opens avoid
+constructing a Path object per entry. The second scan omits the unused
+module map and normalised JS blob calculations. Every file is still
+checked for links and hashed from its raw bytes both times. No metadata
+shortcut, persistent cache or change to production startup. An exploratory
+four-thread scan of the same list in batches of 128 took 930–1,018 ms
+versus 147–358 ms serial in three warm trials. Injecting a 0.1 ms sleep
+per file reversed the order in one trial (934 versus 2,865 ms). Keep the
+serial implementation. Artificial latency cannot identify the Windows cost.
+
+| Median step (ms) | Entry | Recheck |
+|---|---:|---:|
+| Validate cache structure | 2.15 | — |
+| Hash packed cache | 132.01 | — |
+| Git inventory | 17.90 | 18.47 |
+| Paths and links | 26.94 | 26.69 |
+| Read dump files | 41.58 | 41.85 |
+| Read other files | 12.47 | 12.63 |
+| Hash and index | 60.18 | 53.80 |
+| Git changes | 7.77 | 7.61 |
+
+These are selected component medians. Ranges overlap and the trials
+share warm inputs. They measure local tool overhead only. Use the
+[standalone check](../../README.md#time-benchmark-preflight) for the
+full per-step breakdown on Windows. Compare the two scans separately
+and keep [timing boundaries](../reference/benchmarks.md#working-input-timings)
+intact.
+
+### Live capture and replay
+
+A Linux Quick edit with the local development driver and Chromium 149
+recorded both visits without flags. Preflight took 390.9 ms within
+22.039 s to world readiness. The visits took 74.6893 s in total including
+the gap. Previous lookup took 0.162 ms and the final recheck 458.3 ms
+outside those totals. This recheck was slower than the immediate warm
+median. Preserve the raw measurements separately.
+
+- `benchmark-work-quick-edit-20270101-204454-134551.zip`
+- ZIP SHA-256 `33cbd147b5a7de760ca4a5403f6d4f8e53ab0632fd714ab1de3e4f5c2c281a96`
+- Replay stdout SHA-256 with LF endings `4f3416db25469bdf9c351b14607ef3e37584fbf3c31f38e1d4a996d1ed0051a2`
+
+Python 3.12.16 and 3.13.5 isolated replays reproduced the new report and
+the accepted Windows report exactly. [Regression tests](../../tests/test_benchmark_working.py)
+cover the old report shape, invalid step times, raw byte identity,
+generated exclusions, hidden entries, links, final drift and interruption.
+In a separate temporary Git repository both interpreters matched the
+accepted runner for clean, same-length changed, staged, extra and deleted
+files including names with tabs, newlines and Unicode. Both rejected
+a real symlink and an unmerged index.

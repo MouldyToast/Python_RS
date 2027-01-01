@@ -59,6 +59,37 @@ prior digest and summary for display. Replay the two original ZIPs with
 Development comparisons cannot establish a speedup or become accepted
 baselines. The following rules govern formal controls and promotion.
 
+### Working input timings
+
+The [preflight diagnostic](../../README.md#time-benchmark-preflight) uses
+the Quick environment, lock, cache, input and driver checks, followed
+immediately by the same checkout verification used after capture. It
+skips previous-result selection, world setup, visits and archiving.
+A second read may benefit from warm file caches. Leave inputs unchanged.
+
+On working runs, `previousMs` covers selection and verification of a
+saved result before preflight. `preflightStepsMs` breaks down the
+existing `preflightMs` inside world readiness. `checkoutStepsMs` belongs
+to `checkoutMs` after capture. Neither selection nor the final recheck
+contributes to world readiness or visit timing. The optional detail is
+reproduced in the report when present. Older archives retain their
+original totals and reports.
+
+- Time imports, browser lookup, port and disk checks, cache structure
+  validation and hashing every packed file separately from Git HEAD,
+  inventory, changes, scheduling and driver verification.
+- One NUL-delimited Git inventory identifies tracked and extra paths.
+  `pathsAndLinks` includes path construction and link checks. `readDumps`
+  covers opening, reading and closing files under `data/osrs-dumps/`.
+  `readOther` covers the other runtime files. Neither includes parsing.
+  `hashAndIndex` is the rest of the file loop, including hashing, counting
+  and building the initial module map. The diagnostic shows unassigned
+  time as `other`. These are wall times, including any scheduling delays.
+- Both passes compute the same raw content digest. The second skips
+  building the unused module map and normalised JavaScript blob IDs.
+  Neither pass trusts timestamps, the Git index or an earlier digest as
+  a substitute for file contents. No persistent cache is created.
+
 ## Baseline identity
 
 | Role | Selection | Comparison |

@@ -44,7 +44,7 @@ class BenchmarkTests(unittest.TestCase):
     def test_checkout_rejects_changed_hidden_and_extra_runtime_inputs(self):
         for replies, error in (([b"other"], "changed"), ([b"head", b" M game_server.py"], "clean"),
                                ([b"head", b"", b"S api/file"], "skipped"),
-                               ([b"head", b"", b"H web/file", b"data/extra"], "data/extra")):
+                               ([b"head", b"", b"? data/extra\0H web/file\0"], "data/extra")):
             with self.subTest(error=error), patch.object(benchmark, "git", side_effect=replies):
                 with self.assertRaisesRegex(ValueError, error):
                     benchmark.check_checkout("head")

@@ -1,5 +1,6 @@
 """Schemas 4–6. Drive and reconstruct the same bounded sequence from raw visits."""
 
+from math import isfinite
 from statistics import median
 
 from tools.benchmark_analysis import contrasts, digest, read_visit, request, schedule
@@ -180,6 +181,15 @@ def analyse_modes(bundle, manifest):
                   and all(setup[k] >= 0 for k in ("staticWorld", "parseDumps", "pluginImportsAndBinding", "other"))
                   and abs(sum(setup.values()) - manifest["worldReadyMs"]) < .1, "Invalid setup timings")
         timing["waitsMs"] = [r.get("waitsMs") for r in results]
+    if manifest["schema"] == 6 and "preflightStepsMs" in manifest:
+        timing["previousMs"] = manifest["previousMs"]
+        timing["checkoutMs"] = manifest.get("checkoutMs")
+        for phase in ("preflight", "checkout"):
+            key = phase + "StepsMs"
+            steps = timing[key] = manifest.get(key, {})
+            total = manifest.get(phase + "Ms")
+            check(all(isfinite(ms) and ms >= 0 for ms in steps.values())
+                  and (total is None or sum(steps.values()) <= total + .1), "Invalid input timings")
     ref = run.reference
     ref["cadenceHz"] = round(1000 / median(periods)) if periods else None
     series = digest([manifest["mode"], spec, driver.get("files"),

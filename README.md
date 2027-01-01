@@ -124,6 +124,22 @@ Full to require a specific previous result. All live modes accept
 are for development. Calibration and the historical controls below have
 separate input requirements.
 
+### Time benchmark preflight
+
+To investigate a slow start on Windows, run this once from the repository
+root with port 8080 free, preferably before the first benchmark of the day.
+
+```powershell
+py -V:3.15t -m tools.benchmark preflight
+```
+
+Share the console output. It times the usual input checks and immediately
+rechecks the checkout. It uses the same cache and Edge prerequisites as
+Quick and accepts `--cache PATH`. It does not start the world, open Edge,
+write a ZIP or change your previous result. An ordinary
+[working run](#benchmark-your-current-code) also saves the breakdown in
+its ZIP. See [what the times include](docs/reference/benchmarks.md#working-input-timings).
+
 ### B1 reproducible edit capture
 
 Use this for the accepted [B1 control](docs/evidence/benchmarks.md#accepted-windows-b1-control).

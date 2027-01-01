@@ -1,6 +1,6 @@
 # Python_RS benchmarking roadmap
 
-**rev243_pure_python · B0–B1 complete · B2 open · B2A accepted · B2B accepted · preflight under investigation**
+**rev243_pure_python · B0–B1 complete · B2 open · B2A accepted · B2B accepted · Windows preflight breakdown pending**
 
 This plan owns delivery of the benchmarking tools. The
 [WebGL scene plan](webgl-scene.md) owns all scene investigations, changes
@@ -12,15 +12,16 @@ The first timed original baseline belongs to B2.
 ## Current checkpoint
 
 **Preflight before B2C.** The owner [accepted B2B](../evidence/benchmarks.md#accepted-windows-b2b-quick).
-Start at [run_checked → preflight](../../tools/benchmark.py). Baseline selection
-precedes the timer. Cache validation and hashing, Git inventory, working
-bytes and driver checks precede world setup. Recheck working files, HEAD
-and driver after capture. Measure these steps separately against the
-accepted driver on identical inputs. Remove redundant work only where
-[identity and failure behaviour](../reference/benchmarks.md#working-comparisons)
-match. Verify both boundaries, old archives and a short Windows check.
-Keep clean parsing, production startup and B2C separate. Preserve
-[block 4's exclusion](../evidence/benchmarks.md#windows-b2-calibration).
+Run the [standalone check](../../README.md#time-benchmark-preflight) once
+on the same Windows installation and review the console breakdown.
+Compare [preflight and the immediate recheck](../reference/benchmarks.md#working-input-timings)
+with the [Linux controls](../evidence/benchmarks.md#working-preflight).
+Start at [preflight → working_files](../../tools/benchmark.py) if a step
+is slow. Identify the measured cost before changing anything else. If it
+does not recur, preserve the old result as unexplained. The accepted ZIP
+has only a total. No journey or calibration required. Keep production
+startup separate and [block 4 excluded](../evidence/benchmarks.md#windows-b2-calibration).
+B2C remains pending.
 
 ## Joint checkpoint order
 
@@ -56,7 +57,7 @@ does not require finishing this entire roadmap.
 | B2A · Complete | Select modes and workloads, show progress and recover from external focus loss. | [Owner accepted](../evidence/benchmarks.md#accepted-windows-b2a-quick) the shared [schema 4 runner](../reference/benchmarks.md#b2a-modes). Quick completed both visits in 79.39 s after setup. [Recovery controls](../evidence/benchmarks.md#b2a-controls) remain separate. Historical recipes and readers retained. |
 | B2B · Complete | Bound movement, menu and travel waits and measure benchmark setup separately. | [Schema 5](../reference/benchmarks.md#b2b-readiness) reuses the group and scene drivers. [Linux controls](../evidence/benchmarks.md#b2b-readiness-controls) cover fixed and readiness journeys, stale signals and failure. Clean parsing retained. [Owner accepted](../evidence/benchmarks.md#accepted-windows-b2b-quick) both Windows visits. |
 | B2B · Working files complete | Make current files the default before B2C. | [Schema 6](../reference/benchmarks.md#working-comparisons) uses the existing capture, readiness and replay checks. Compare complete saved runs without changing Git state. [Development evidence](../evidence/benchmarks.md#working-checkout) stays separate from formal controls. |
-| Preflight · Open | Investigate the 104.19 s Windows preflight before B2C. | Separate benchmark input checks from startup and preserve the working identity at both boundaries. |
+| Preflight · Windows check | Investigate the 104.19 s Windows preflight before B2C. | [One Git inventory per pass](../evidence/benchmarks.md#working-preflight), same raw digest twice, browser source map only on entry. Windows attribution remains open. |
 | B2C · Pending | Validate shortened runs against original controls and review Windows calibration. | Demonstrate comparable results for each claimed endpoint. Establish the first eligible dated F per supported condition and record the owner's decision before closing B2. |
 | B3 | Consolidate `gc_probe.py` under `tools.benchmark`. Preserve [server controls](../evidence/server-startup.md) for world preparation, gameplay, GC, asset service and packet delivery. | Investigate the [100.29 s Windows wait](../evidence/benchmarks.md#accepted-windows-b1-control) separately. Match coverage, digests, automatic workers, deadlines and zero static reads during play. Attribute delayed and coalesced requests once. Separate startup, login, tick and instance costs. |
 | B4 | Share browser capture and scene automation for edit lifecycles, geometry, lighting, animation and minimap measurements across initial, fallback and restored paths. | Reconcile publication, picks and known failures against clean rebuilds and reference behaviour. Distinguish duplicate installs from new revisions. Account for bytes, waits and residuals. Respect [0B before 0C](webgl-scene.md#stage-0). |

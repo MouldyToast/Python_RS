@@ -49,38 +49,72 @@ def check_checkout(head):
         raise ValueError("Benchmark requires clean runtime files. Preserve local edits before retrying.")
     _, extra = runtime_paths()
     if extra:
-        name = os.fsdecode(extra.partition(b"\0")[0])
-        raise ValueError(f"Unexpected runtime file {name}")
+        raise ValueError(f"Unexpected runtime file {os.fsdecode(extra)}")
 
 
 def runtime_paths():
-    tracked = git("ls-files", "-v", "-z", "--", *RUNTIME).split(b"\0")
-    if any(not r.startswith(b"H ") for r in tracked if r):
-        raise ValueError("Cannot verify skipped, assume-unchanged or unmerged runtime entries")
-    extra = git("ls-files", "--others", "-z", "--exclude=__pycache__/", "--exclude=data/cache/",
-                "--exclude=data/ge_prices.json", "--exclude=data/osrs-dumps/.dumps_cache.pkl", "--", *RUNTIME)
-    return tracked, extra
+    # One inventory. -v distinguishes untracked inputs from hidden or unmerged entries.
+    rows = git("ls-files", "--cached", "--others", "-v", "-z", "--exclude=__pycache__/",
+               "--exclude=data/cache/", "--exclude=data/ge_prices.json",
+               "--exclude=data/osrs-dumps/.dumps_cache.pkl", "--", *RUNTIME)
+    names = set()
+    extra = None
+    for row in rows.split(b"\0"):
+        if not row:
+            continue
+        if row.startswith(b"? "):
+            extra = extra or row[2:]
+        elif not row.startswith(b"H "):
+            raise ValueError("Cannot verify skipped, assume-unchanged or unmerged runtime entries")
+        names.add(row[2:])
+    return sorted(names), extra
 
 
-def working_files():
-    """Read actual bytes, including staged, unstaged and untracked files. Never write the index."""
-    tracked, extra = runtime_paths()
-    names = {r[2:] for r in tracked if r} | set(extra.split(b"\0")[:-1])
+def step(times, key, start):
+    end = monotonic()
+    times[key] = round((end - start) * 1000, 3)
+    return end
+
+
+def working_files(times=None, *, collect=True):
+    """Always hash actual bytes. Only capture needs the module and browser source map."""
+    times = {} if times is None else times
+    start = monotonic()
+    names, extra = runtime_paths()
+    start = step(times, "gitInventory", start)
     files = {}
     identity = sha256()
-    for raw in sorted(names):
+    root = os.fspath(ROOT)
+    count = 0
+    metadata = dumps = other = 0.0
+    for raw in names:
+        before = monotonic()
         name = os.fsdecode(raw)
-        path = ROOT / name
-        if path.is_symlink():
+        path = os.path.join(root, name)
+        if os.path.islink(path):
             raise ValueError(f"Cannot verify linked input {name}")
+        opened = monotonic()
+        metadata += opened - before
         try:
-            data = path.read_bytes()
+            with open(path, "rb") as source:
+                data = source.read()
         except (FileNotFoundError, IsADirectoryError):
             continue  # Deleted from the working tree.
+        if raw.startswith(b"data/osrs-dumps/"):
+            dumps += monotonic() - opened
+        else:
+            other += monotonic() - opened
         identity.update(raw + b"\0" + sha256(data).digest())
-        files[name] = blob_id(data.replace(b"\r\n", b"\n")) if name.endswith(".js") else None
+        count += 1
+        if collect:
+            files[name] = blob_id(data.replace(b"\r\n", b"\n")) if name.endswith(".js") else None
+    end = monotonic()
+    times.update(pathsAndLinks=round(metadata * 1000, 3), readDumps=round(dumps * 1000, 3),
+                 readOther=round(other * 1000, 3),
+                 hashAndIndex=round((end - start - metadata - dumps - other) * 1000, 3))
     dirty = bool(extra or git("diff", "--name-only", "-z", "HEAD", "--", *RUNTIME))
-    return files, identity.hexdigest(), dict(files=len(files), modified=dirty)
+    step(times, "gitChanges", end)
+    return files, identity.hexdigest(), dict(files=count, modified=dirty)
 
 
 def driver_files(paths=DRIVER):
@@ -92,21 +126,29 @@ def driver_hashes(driver):
 
 
 def preflight(cache, manifest):
+    start = monotonic()
     from api.cache.cache_installer import validate_cache_directory
     from tools.scene_browser import executable
 
+    times = {}
+    if manifest.get("schema") == 6:
+        manifest["preflightStepsMs"] = times
+    start = step(times, "imports", start)
     if os.name == "nt" and getattr(sys, "_is_gil_enabled", lambda: True)():
         raise ValueError("Use py -V:3.15t with the GIL disabled")
     browser = executable()
     if not os.access(browser, os.X_OK):
         raise ValueError("Browser executable is inaccessible")
     manifest["browser"] = browser.name
+    start = step(times, "browser", start)
     # Match the browser listener when a prior loopback connection is in TIME_WAIT.
     with socket.create_server(("127.0.0.1", 8080)):
         pass
     if shutil.disk_usage(ROOT).free < 512 << 20:
         raise ValueError("Free at least 512 MiB for benchmark results")
+    start = step(times, "portAndDisk", start)
     validate_cache_directory(cache)
+    start = step(times, "cacheValidation", start)
     # Include every packed index, not only the five transport reference tables.
     hashes = {}
     for file in sorted(cache.glob("main_file_cache.*")):
@@ -117,11 +159,15 @@ def preflight(cache, manifest):
     if fingerprint != CACHE_DIGEST:
         raise ValueError("Packed cache differs from the fixed 2796 input")
     manifest["cache"] = fingerprint
+    start = step(times, "cacheHash", start)
     head = git("rev-parse", "HEAD").decode().strip()
+    step(times, "gitHead", start)
     if manifest.get("schema") == 6:
         from tools.benchmark_modes import plan
-        files, runtime, inputs = working_files()
+        files, runtime, inputs = working_files(times)
+        start = monotonic()
         manifest.update(runtime=runtime, inputs=inputs, plan=plan(manifest["request"], runtime))
+        step(times, "schedule", start)
         print(f"Working files {runtime[:12]} at {head[:10]}" + (" with local changes" if inputs["modified"] else ""))
         paths = WORKING_DRIVER
     else:
@@ -130,15 +176,48 @@ def preflight(cache, manifest):
         files = inventory(head, paths=True)
         check_checkout(head)
         paths = {4: MODE_DRIVER, 5: READY_DRIVER}.get(manifest.get("schema"), DRIVER)
+    start = monotonic()
     driver = driver_files(paths)
+    start = step(times, "driverRead", start)
     tracked = git("ls-tree", "-r", head, "--", *driver).decode().splitlines()
+    start = step(times, "gitDriver", start)
     expected = {row.split("\t")[1]: row.split()[2] for row in tracked}
     modified = [p for p, data in driver.items() if blob_id(data) != expected.get(p)]
     manifest["driver"] = dict(head=head, modified=modified,
                               files=driver_hashes(driver))
+    step(times, "driverHash", start)
     if modified:
         print("Local driver preview. Modified inputs:", ", ".join(modified), flush=True)
     return files
+
+
+def verify_checkout(manifest):
+    driver = manifest["driver"]
+    times = {}
+    if manifest["schema"] == 6:
+        manifest["checkoutStepsMs"] = times
+        _, runtime, inputs = working_files(times, collect=False)
+        start = monotonic()
+        head = git("rev-parse", "HEAD").decode().strip()
+        step(times, "gitHead", start)
+        if runtime != manifest["runtime"] or inputs != manifest["inputs"] or head != driver["head"]:
+            raise ValueError("Working files changed during capture. Run again after editing.")
+        manifest["verifiedRuntime"] = runtime
+    else:
+        check_checkout(driver["head"])
+    start = monotonic()
+    files = driver_files(driver["files"])
+    start = step(times, "driverRead", start)
+    if driver_hashes(files) != driver["files"]:
+        raise ValueError("Driver changed during capture")
+    step(times, "driverHash", start)
+
+
+def show_steps(label, times, total):
+    print(f"{label} {total / 1000:.3f}s")
+    for key, value in times.items():
+        print(f"  {key:<20} {value:>10.2f} ms")
+    print(f"  {'other':<20} {max(0, total - sum(times.values())):>10.2f} ms", flush=True)
 
 
 def run(cache, recipe="healthy-edit-v1", spec=None, *, baseline=None):
@@ -156,6 +235,25 @@ def run_checked(cache, recipe, spec=None, baseline=None):
     from tools.verify import browser_slot
 
     cache = Path(cache or os.environ.get("OSRS_CACHE_2796") or default_cache_dir()).expanduser().resolve()
+    if recipe == "preflight":
+        from tools.benchmark_modes import configure, recipe as mode_recipe
+        manifest = {}
+        configure(manifest, mode_recipe("quick", working=True))
+        try:
+            with browser_slot():
+                start = monotonic()
+                print("Checking cache 2796 and runtime files...", flush=True)
+                preflight(cache, manifest)
+                show_steps("Preflight", manifest["preflightStepsMs"], (monotonic() - start) * 1000)
+                start = monotonic()
+                verify_checkout(manifest)
+                show_steps("Recheck", manifest["checkoutStepsMs"], (monotonic() - start) * 1000)
+        except (KeyboardInterrupt, Exception) as exc:
+            print(f"Input verification stopped ({type(exc).__name__}) {exc}")
+            return 1
+        print(f"Verified {manifest['inputs']['files']} working files twice. No world or browser started.")
+        return 0
+
     working = False
     if recipe in MODES:
         from tools.benchmark_modes import recipe as mode_recipe
@@ -191,7 +289,9 @@ def run_checked(cache, recipe, spec=None, baseline=None):
         with browser_slot():
             if working:
                 from tools.benchmark_working import previous
+                before = monotonic()
                 manifest["previous"] = previous(folder.parent, spec, baseline, required=required)
+                step(manifest, "previousMs", before)
             started = monotonic()
             print("Checking cache 2796 and runtime files...", flush=True)
             files = preflight(cache, manifest)
@@ -204,16 +304,11 @@ def run_checked(cache, recipe, spec=None, baseline=None):
             asyncio.run(capture(cache, folder, manifest, files, started))
             manifest.pop("phase", None)
             phase = "checkout"
+            before = monotonic()
+            verify_checkout(manifest)
             if working:
-                _, runtime, inputs = working_files()
-                if (runtime != manifest["runtime"] or inputs != manifest["inputs"]
-                        or git("rev-parse", "HEAD").decode().strip() != manifest["driver"]["head"]):
-                    raise ValueError("Working files changed during capture. Run again after editing.")
-                manifest["verifiedRuntime"] = runtime
-            else:
-                check_checkout(manifest["driver"]["head"])
-            if driver_hashes(driver_files(manifest["driver"]["files"])) != manifest["driver"]["files"]:
-                raise ValueError("Driver changed during capture")
+                step(manifest, "checkoutMs", before)
+                print(f"Final file checks {manifest['checkoutMs'] / 1000:.2f}s", flush=True)
     except (KeyboardInterrupt, Exception) as exc:
         if spec:
             phase = manifest.pop("phase", phase)
@@ -254,9 +349,13 @@ def main():
     capture.add_argument("--workload", choices=("edit", "journey"))
     capture.add_argument("--pause-seconds", type=int, help="scheduled break between groups (0–300)")
     capture.add_argument("--cache", type=Path)
+    check = sub.add_parser("preflight", help="Time working input checks without starting a world or browser")
+    check.add_argument("--cache", type=Path)
     sub.add_parser("compare").add_argument("archives", nargs="+", type=Path)
     sub.add_parser("replay").add_argument("archive", type=Path)
     args = parser.parse_args()
+    if args.command == "preflight":
+        return run(args.cache, "preflight")
     if args.command == "run":
         spec = None
         if args.recipe in MODES:

@@ -1,6 +1,7 @@
 """Working checkout identity, saved comparisons and offline recovery."""
 
 from contextlib import redirect_stdout
+from hashlib import sha256
 from io import StringIO
 import json
 from pathlib import Path
@@ -55,6 +56,86 @@ class WorkingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "assume-unchanged"):
             benchmark.working_files()
 
+    def test_one_inventory_and_recheck_keep_raw_identity_and_reject_hidden_files(self):
+        self.enterContext(patch.object(benchmark, "ROOT", self.root))
+        benchmark.git("init", "--quiet")
+        paths = {"web/a.js": b"one\r\n", "data/osrs-dumps/script/1.cs2": b"dump"}
+        for name, data in paths.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True)
+            path.write_bytes(data)
+        benchmark.git("add", "web", "data")
+        benchmark.git("-c", "user.email=test@example.com", "-c", "user.name=Test",
+                      "commit", "-qm", "fixture")
+        for name in ("data/cache/ignored", "web/__pycache__/ignored", "data/ge_prices.json",
+                     "data/osrs-dumps/.dumps_cache.pkl"):
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"ignored")
+        head = benchmark.git("rev-parse", "HEAD").decode().strip()
+        benchmark.check_checkout(head)
+        paths["web/extra file.js"] = b"local"
+        extra = self.root / "web/extra file.js"
+        extra.write_bytes(b"local")
+        with self.assertRaisesRegex(ValueError, "extra file"):
+            benchmark.check_checkout(head)
+        with patch.object(benchmark, "git", wraps=benchmark.git) as git:
+            files, digest, inputs = benchmark.working_files()
+        self.assertEqual(git.call_count, 1)  # Untracked input already proves a local change.
+        self.assertEqual(set(files), set(paths))
+        expected = sha256(b"".join(name.encode() + b"\0" + sha256(data).digest()
+                                   for name, data in sorted(paths.items()))).hexdigest()
+        self.assertEqual(digest, expected)
+        self.assertEqual(inputs, dict(files=3, modified=True))
+        with patch.object(benchmark, "blob_id", side_effect=AssertionError("unused source map")):
+            self.assertEqual(benchmark.working_files(collect=False), ({}, digest, inputs))
+        extra.write_bytes(b"LOCAL")
+        self.assertNotEqual(benchmark.working_files(collect=False)[1], digest)
+        extra.unlink()
+        benchmark.git("update-index", "--skip-worktree", "web/a.js")
+        with self.assertRaisesRegex(ValueError, "skipped"):
+            benchmark.working_files(collect=False)
+
+    def test_preflight_command_checks_both_boundaries_without_capture_or_baseline(self):
+        output = StringIO()
+        with (redirect_stdout(output), patch.object(sys, "argv", ["benchmark", "preflight", "--cache", str(self.root)]),
+              patch("tools.verify.browser_slot") as lock, patch("tools.benchmark_capture.capture") as capture,
+              patch.object(working, "previous") as prior, patch.object(benchmark, "pack") as pack,
+              patch("tools.scene_browser.executable", return_value=Path(sys.executable)),
+              patch.object(benchmark.socket, "create_server"),
+              patch("api.cache.cache_installer.validate_cache_directory"),
+              patch.object(benchmark, "CACHE_DIGEST", sha256(b"").hexdigest()),
+              patch.object(benchmark.sys, "_is_gil_enabled", return_value=False, create=True),
+              patch.object(benchmark, "working_files", return_value=({}, "a"*64, dict(files=1, modified=False))) as scan):
+            self.assertEqual(benchmark.main(), 0)
+            self.assertEqual(scan.call_count, 2)
+            self.assertFalse(scan.call_args.kwargs["collect"])
+            lock.return_value.__exit__.assert_called_once()
+            scan.side_effect = KeyboardInterrupt
+            self.assertEqual(benchmark.main(), 1)
+            self.assertEqual(lock.return_value.__exit__.call_count, 2)
+            capture.assert_not_called()
+            prior.assert_not_called()
+            pack.assert_not_called()
+        for name in ("Preflight", "Recheck", "cacheValidation", "cacheHash", "gitHead", "driverHash"):
+            self.assertIn(name, output.getvalue())
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_recheck_rejects_head_driver_and_link_drift(self):
+        manifest = dict(schema=6, runtime="a"*64, inputs=dict(files=1, modified=False),
+                        driver=dict(head="head", files={"config.py": "invalid"}))
+        with (patch.object(benchmark, "working_files", return_value=({}, "a"*64, manifest["inputs"])),
+              patch.object(benchmark, "git", side_effect=[b"other", b"head"])):
+            with self.assertRaisesRegex(ValueError, "Working files"):
+                benchmark.verify_checkout(manifest)
+            with self.assertRaisesRegex(ValueError, "Driver changed"):
+                benchmark.verify_checkout(manifest)
+        with (patch.object(benchmark, "runtime_paths", return_value=([b"web/link"], None)),
+              patch.object(benchmark.os.path, "islink", return_value=True)):
+            for collect in (True, False):
+                with self.assertRaisesRegex(ValueError, "linked"):
+                    benchmark.working_files(collect=collect)
+
     def test_cli_defaults_current_and_keeps_pinned_recipes(self):
         for options, version, mode in [
             ("quick", 4, "quick"), ("quick --workload journey --ready", 4, "quick"),
@@ -92,6 +173,23 @@ class WorkingTests(unittest.TestCase):
         v = read_sample(bundle, manifest, item, index, ref, paths)
         v.update(origin=100*int(manifest["created"]) + index)
         return v
+
+    def test_timing_details_are_optional_for_old_runs_and_do_not_extend_setup(self):
+        with patch.object(modes, "read_visit", self.sample):
+            path = self.make("1")
+            old = evidence.replay(path)["summary"]["timing"]
+            self.assertNotIn("preflightStepsMs", old)
+            with ZipFile(path) as bundle:
+                m = json.loads(bundle.read("manifest.json"))
+                m.update(preflightStepsMs=dict(cacheHash=5, gitInventory=2, readDumps=3),
+                         previousMs=20, checkoutMs=40, checkoutStepsMs=dict(readDumps=39))
+                timing = modes.analyse_modes(bundle, m)["summary"]["timing"]
+                self.assertEqual(timing["preparationMs"], old["preparationMs"])
+                self.assertEqual(timing["elapsedAfterSetupMs"], old["elapsedAfterSetupMs"])
+                self.assertEqual(timing["checkoutStepsMs"], {"readDumps": 39})
+                for phase, value in (("preflightStepsMs", 4), ("checkoutStepsMs", -1)):
+                    with patch.dict(m[phase], readDumps=value), self.assertRaisesRegex(ValueError, "input timings"):
+                        modes.analyse_modes(bundle, m)
 
     def test_automatic_and_explicit_replay_skip_failed_and_exclude_focus(self):
         with patch.object(modes, "read_visit", self.sample):
