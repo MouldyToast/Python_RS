@@ -95,7 +95,8 @@ class GroundObjInteractionTest(unittest.TestCase):
         self.dispatcher.players = {2: target}
         self.click(*client_encoders.opplayer(3, 2))
         self.assertIs(player.follow_target, target)
-        self.assertEqual(player.target_x, 3205)
+        self.assertEqual(player.target_x, -1)  # Follow routes in player main.
+        self.assertFalse(player.client_route_requested)
 
         npc = Npc(7, 10, None, 3204, 3200, 0)
         self.dispatcher.npc_world = {7: npc}

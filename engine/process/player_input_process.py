@@ -45,9 +45,7 @@ class PlayerInputProcess:
         session.prev_x = session.cur_x
         session.prev_z = session.cur_z
 
-        pending = getattr(session, "incoming_packets", None)
-        if pending is None:
-            return
+        pending = getattr(session, "incoming_packets", None) or ()
         for _ in range(min(len(pending), MAX_PACKETS_PER_CYCLE)):
             if not session.logged_in:
                 break
@@ -59,6 +57,14 @@ class PlayerInputProcess:
                                  session.username, opcode)
                 self.logout_process.queue_logout(session, reason="input_error")
                 break
+
+        # A new walk resets the trail. Freeze the result before anyone steps,
+        # including leaders who are themselves following another player.
+        session.follow_snapshot = (
+            session.cur_x, session.cur_z, getattr(session, "last_step_from", None),
+            getattr(session, "stepped", False),
+        )
+        session.stepped = False
 
     async def _read_client_packets(self, session):
         """Read and decode client→server packets using ClientProt table."""

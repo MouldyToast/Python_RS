@@ -1,6 +1,7 @@
 """Dispatch decoded world interactions to gameplay handlers."""
 
 from engine.game.loc_world import locs_for
+from engine.game.movement import clear_route
 from engine.world import same_area
 import logging
 
@@ -148,8 +149,8 @@ class InteractionDispatcher:
             return
         if op == 3:  # Follow
             replace_action(session, self.bus)
+            clear_route(session)
             session.follow_target = target
-            walk_to(session, target.cur_x, target.cur_z)
         elif op == 4:
             self.send_message(session, "Trading is currently unavailable.")
         elif op == 8:

@@ -1101,7 +1101,8 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                     self.send_input(player, *client_encoders.opplayer(3, target.player_index))
                     self.assertIsNone(player.magic_home_tele)
                     self.approach_tick(player, loader)
-                    self.assertEqual(player.target_x, target.cur_x)
+                    self.assertEqual(player.target_x, target.cur_x - 1)
+                    self.assertIs(player.follow_target, target)
                 elif reason == "new_action":
                     player.action_delay = self.server.tick + 10
                     player.player_info_state.set_sequence(714)
@@ -1194,7 +1195,9 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.assertEqual(player.action_delay, -1)
                 self.assertIsNone(player.interaction)
                 self.assertEqual(player.cur_x, start - 1 if reason in ("walk", "follow") else start)
-                self.assertEqual(player.target_x, start - 3 if reason == "follow" else -1)
+                self.assertEqual(player.target_x, start - 2 if reason == "follow" else -1)
+                if reason == "follow":
+                    self.assertIs(player.follow_target, other)
                 self.assertFalse(getattr(target, "open_modal_ifaces", None))
                 target.packet_writer.send_raw.assert_not_called()
                 if reason == "reuse":

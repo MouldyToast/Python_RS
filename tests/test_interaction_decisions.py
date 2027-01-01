@@ -10,6 +10,7 @@ from engine.events.event_bus import EventBus
 from engine.game.movement import set_route, telejump
 from engine.game.player_queue import delay
 from engine.process.player_main_process import PlayerMainProcess
+from engine.routefinder.collision_map import CollisionFlagMap
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
 from net.player_session import PlayerSession
@@ -175,14 +176,20 @@ class InteractionDecisionsTest(unittest.TestCase):
 
     def test_follow_waits_then_reroutes_and_stays_idle_at_contact(self):
         target = self.follow()
+        self.follow_tick()
+        self.assertEqual(self.player.target_x, 3204)
         target.cur_x = 3207
         delay(self.player, 2)
         self.follow_tick()
-        self.assertEqual(self.player.target_x, 3205)
+        self.assertEqual(self.player.target_x, 3204)
         self.follow_tick()
-        self.assertEqual(self.player.target_x, 3207)
-        target.cur_x = 3201
-        self.follow_tick()
+        self.assertEqual(self.player.target_x, 3206)
+        collision = CollisionFlagMap()
+        collision.set(3200, 3200, 0, 0)
+        self.main.map_loader = Mock(collision=collision, find_path=Mock(return_value=[(3206, 3200)]))
+        for tick in range(6):
+            asyncio.run(self.main.process(self.player, tick))
+        self.assertEqual(self.player.cur_x, 3206)
         self.assertEqual(self.player.target_x, -1)
         with patch("api.player_output.output.clear_map_flag") as clear:
             self.follow_tick()

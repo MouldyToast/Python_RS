@@ -7,6 +7,7 @@ reproducible observations and the limits of each comparison.
 
 | Requested work | Start here | Implementation and controls |
 |---|---|---|
+| Follow another player | [Player Follow](plans/player-follow.md) | [Movement and controls](reference/player-follow.md), [regression tests](../tests/test_player_follow.py) |
 | Continue skills or shared execution | [Skills roadmap](plans/Python_RS-Skills-Refactor.md) | [Gameplay comparison rules](../AGENTS.md#gameplay-review-for-every-item-affecting-gameplay) |
 | Review combat, NPCs or equipment | [Combat migration](plans/combat.md) | [Definitions](../data/definitions/README.md), [migration controls](evidence/combat-definitions.md), [boss content](../content/bosses/README.md) |
 | Investigate player or NPC rendering | [Actors](reference/webgl-actors.md) | [Raft helm](evidence/raft-helm.md), [crowds](evidence/webgl-measurements.md#crowded-player-controls), [historical replay](evidence/webgl-crowd-replay.md), [scene plan](plans/webgl-scene.md#stage-1) |

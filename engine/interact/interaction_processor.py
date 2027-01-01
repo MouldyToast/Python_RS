@@ -3,8 +3,8 @@
 from api.player.actions import cancel_approach, stop_follow
 from engine.game.movement import process_movement, set_route
 from engine.game.player_queue import is_delayed
-from engine.interact.interaction_ops import INVENTORY_COMPONENT, in_op_reach, player_target_present, walk_to
-from engine.routefinder.collision_flags import BLOCK_PLAYERS
+from engine.interact.interaction_ops import INVENTORY_COMPONENT, in_op_reach, player_target_present
+from engine.routefinder.collision_flags import BLOCK_PLAYERS, BLOCK_TILE
 from engine.routefinder.line_validator import has_line_of_sight
 from engine.routefinder.reach_strategy import bounds_collide, footprint_distance
 
@@ -16,8 +16,27 @@ def process_follow(session, players):
         return
     if not player_target_present(session, players, target.player_index, target):
         stop_follow(session)
-    elif not is_delayed(session) and (session.target_x, session.target_z) != (target.cur_x, target.cur_z):
-        walk_to(session, target.cur_x, target.cur_z, client_request=False)
+        return
+    if is_delayed(session):
+        return
+
+    snapshot = getattr(target, "follow_snapshot", None)
+    x, z, trail, moving = snapshot or (target.cur_x, target.cur_z, None, False)
+    here = session.cur_x, session.cur_z
+    if not moving and footprint_distance(*here, x, z, 1, 1) == 1:
+        return
+
+    if trail is not None and footprint_distance(*trail, x, z, 1, 1) == 1:
+        destination = trail
+    else:
+        # TSPS breaks equal Chebyshev distances south, north, west, east.
+        collision = getattr(session, "_collision_ref", None)
+        sides = ((x, z - 1), (x, z + 1), (x - 1, z), (x + 1, z))
+        free = (tile for tile in sides
+                if collision is None or not collision.get(*tile, session.cur_level) & BLOCK_TILE)
+        destination = min(free, key=lambda tile: footprint_distance(*here, *tile, 1, 1), default=None)
+    if destination is not None and destination != here:
+        set_route(session, *destination)
 
 
 def process_interaction(session, map_loader, bus, tick):

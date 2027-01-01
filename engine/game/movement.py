@@ -316,6 +316,8 @@ def process_movement(session, map_loader):
         if step is None:
             break
 
+        # A two-step run leaves its intermediate tile for the next follower.
+        session.last_step_from = current
         current = step
         step_count += 1
 
@@ -330,6 +332,7 @@ def process_movement(session, map_loader):
 
     # MovementQueue.didMovePreviousCycle counts actual steps, never telejumps.
     if step_count:
+        session.stepped = True
         session.last_move_cycle = getattr(current_world(), "tick", None)
     _move_player(session, *current, level)
     if walk:
@@ -396,7 +399,7 @@ def process_movement(session, map_loader):
 
 def _arrive(session, walk):
     if walk is None or (session.cur_x, session.cur_z, session.cur_level) != walk.destination:
-        clear_route(session)
+        clear_route(session, preserve_trail=walk is None)
         return
     if session.target_x >= 0:
         _reset_route(session)
@@ -430,6 +433,14 @@ def step_away(session, collision, *, directions=((-1, 0), (1, 0), (0, -1), (0, 1
             return
 
 
+def reset_trail(session, *, relocated=False):
+    # A reroute during player main must not change what followers read this tick.
+    if relocated:
+        session.follow_snapshot = None
+    session.last_step_from = None
+    session.stepped = False
+
+
 def set_route(session, x, z, w=1, l=1, shape=-1, angle=0, access=0,
               *, client_request=False):
     _interrupt_movement(session)
@@ -438,6 +449,7 @@ def set_route(session, x, z, w=1, l=1, shape=-1, angle=0, access=0,
     session.force_walk_only = False
     # A replacement can have the same destination and reach strategy.
     session.route_generation = getattr(session, "route_generation", 0) + 1
+    reset_trail(session)
     session.client_route_requested = client_request
     session.target_x = x
     session.target_z = z
@@ -451,13 +463,15 @@ def set_route(session, x, z, w=1, l=1, shape=-1, angle=0, access=0,
     session._route = None
 
 
-def clear_route(session):
+def clear_route(session, *, preserve_trail=False):
     try:
         _interrupt_movement(session)
     finally:
         try:
             _end_walk(session)
         finally:
+            if not preserve_trail:
+                reset_trail(session)
             _reset_route(session)
 
 
@@ -493,6 +507,7 @@ def telejump(session, x, z, level=None):
     """
     old_x, old_z = session.cur_x, session.cur_z
     old_level = session.cur_level
+    reset_trail(session, relocated=True)
     _move_player(session, x, z, old_level if level is None else level)
     dx = x - old_x
     dz = z - old_z

@@ -17,6 +17,9 @@ class Player:
     prev_x: int = -1
     prev_z: int = -1
     last_move_cycle: int | None = None
+    last_step_from: tuple[int, int] | None = None
+    stepped: bool = False
+    follow_snapshot: tuple[int, int, tuple[int, int] | None, bool] | None = None
     target_x: int = -1
     target_z: int = -1
     running: bool = False

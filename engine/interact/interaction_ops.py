@@ -31,13 +31,12 @@ def in_op_reach(session, x, z, width, length, shape, angle=0, access=0):
                    block_access_flags=access)
 
 
-def walk_to(session, x, z, width=1, length=1, shape=-2, angle=0, access=0, *, client_request=True):
+def walk_to(session, x, z, width, length, shape=-2, angle=0, access=0):
     if in_op_reach(session, x, z, width, length, shape, angle, access):
-        if client_request or session.target_x >= 0:
-            clear_route(session)
+        clear_route(session)
         return
     set_route(session, x, z, width, length, shape=shape, angle=angle, access=access,
-              client_request=client_request)
+              client_request=True)
 
 
 def start_player_approach(session, target, info, players, bus):

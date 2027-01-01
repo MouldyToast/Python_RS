@@ -104,7 +104,7 @@ class InstanceManager:
 
     def _set_area(self, player, area):
         from api.combat.npc_targeting import disengage_on_logout
-        from engine.game.movement import _reset_route, occupy_player_tile
+        from engine.game.movement import _reset_route, occupy_player_tile, reset_trail
         from engine.interact.interaction_state import clear_interaction
 
         old = getattr(player, "private_area", None)
@@ -120,6 +120,7 @@ class InstanceManager:
         clear_interaction(player)
         if getattr(player, "target_x", -1) >= 0 or getattr(player, "_route", None):
             _reset_route(player)
+        reset_trail(player, relocated=True)
         player.private_area = area
         target = getattr(getattr(player, "_pet", None), "target", None)
         if target is not None:
