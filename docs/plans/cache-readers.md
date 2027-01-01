@@ -1,6 +1,6 @@
 # Revision 243 Cache and Definition Reader Migration
 
-**rev243_pure_python · Stage 0 audited · Stage 1 next · No implementation started**
+**rev243_pure_python · Stage 1 verified · Stage 2 next**
 
 **End goal · Zero server dependency on `osrs-dumps`.** Keep
 [`data/osrs-dumps`](../../data/osrs-dumps) in Git for AI tracing, manual
@@ -16,31 +16,22 @@ benchmark tools, protocol redesign and revision upgrades outside this plan.
 
 ## Current checkpoint
 
-**Stage 1 · Disk cache and sector chains.** Start with
-[CacheStore.read_group](../../api/cache/cache_store.py) and the
-[Stage 0 evidence](../evidence/cache-readers.md). Use the verified D2
-[client paths](../evidence/cache-readers.md#client-evidence) and cache
-2796. Recheck identities if any input changes. Stage 0 changed no runtime
-behaviour. The decisions below require separate implementation and verification.
+**Stage 2 · Binary and smart readers.** Start with
+[read_smart2or4](../../api/cache/cache_store.py) and the
+[primitive controls](../evidence/cache-readers.md#primitive-readers-and-boundaries).
+Use the [verified D2 paths](../evidence/cache-readers.md#client-evidence)
+and packed cache 2796. Recheck identities and mappings before comparison.
 
-1. Characterise the false miss on **24/19** first. Compare the six-byte
-   index and the final 280 bytes of DAT2 with ArchiveDisk.read
-   (`vn.ao(II)[B`). Require all 272 disk bytes, the 270-byte container
-   and the [recorded JS5 frame](../evidence/cache-readers.md#ownership-delivery-and-cleanup).
-   Add the [fresh-store controls](../evidence/cache-readers.md#fresh-store-controls)
-   on both sides of 65535. Include sparse/short indexes, zero and out-of-range
-   pointers, wrong identities, early termination, cycles, short payloads and
-   a complete final sector with an in-range nonzero link.
-2. Repair only the disk read and its necessary callers. Bound reads by the
-   header plus required payload. Validate the entire chain before cache
-   admission. Preserve legitimate holes, immutable bytes, the admission
-   budget, lazy handles and coordinator-only reads. Check disk limits,
-   I/O failure contracts, constructor and start failure, cancellation and close.
-3. Reproduce the [full snapshot](../evidence/cache-readers.md#complete-snapshot)
-   independently. Require all 23 references and 121,759 groups, unchanged
-   bytes on existing successes and exactly one recovered group. Exercise
-   discovery, native requests and browser group and range delivery separately.
-   Apply the shared-change checks below and stop for the Stage 1 decision.
+1. Trace signed, unsigned and nullable reads through definitions, map
+   cursors, DB and chat. Compare Buffer (`ze`) operations against live calls
+   and injected bytecode. Distinguish `ze.dp(I)I` from `ze.df(B)I` at 32767.
+2. Characterise values, offsets and errors at each boundary and truncated
+   prefix. Cover [sparse NPC icons](../evidence/cache-readers.md#items-npcs-scenery-and-maps)
+   and signed CP1252. Establish matched costs before editing.
+3. Consolidate only equivalent semantics. Preserve hot scenery loops,
+   caller-specific errors, packet framing and the
+   [validated disk boundary](../evidence/cache-readers.md#stage-1-verification).
+   Replay every affected record and apply the implementation checks below.
 
 ## Runtime boundary
 
@@ -76,7 +67,7 @@ satisfy a row without a rewrite. Keep one responsibility active at a time.
 | Stage | Scope and correctness checks | Consolidation and optimisation |
 |---|---|---|
 | 0 | Audit complete. [Inventory and controls](../evidence/cache-readers.md) establish the disk failure and classify later work. | [Startup observations](../evidence/cache-readers.md#observed-startup-reads) identify repeated work. No reader retired. |
-| 1 | Disk cache and sector chains. Verify six-byte indexes, 520-byte sectors, IDs 65535 and 65536, partial reads, failures, admission and cleanup. | Keep one validated disk path for group reads. Compare bytes read, repeated I/O and admission costs. Preserve lazy handles and range delivery. |
+| 1 | [Disk and sector chains verified](../evidence/cache-readers.md#stage-1-verification). CacheStore recovered 24/19 with every earlier success unchanged. | One validated walk covers both headers. Removed duplicate index counting and the unused master-slot wrapper. Raw HTTP ranges remain separate. Shutdown releases the world store. |
 | 2 | Binary and smart readers. Check widths, signs, byte order, offsets, sentinels, strings, smart boundaries, truncation, nullable sprites, sparse NPC icons and signed CP1252 bytes. | Merge only equivalent operations. Check cursor movement and temporary slices. Protect the optimised map loops. |
 | 3 | JS5 tables, containers and splitting. Verify CRCs, versions, decompression, every affected file ID and byte, raw transport and standard-library codecs. Move chat to packed Huffman 10/1 after table and codec checks. | Investigate eight config index parses at startup. Check lifetime and optional CRCs before sharing. Validate totals before removing the unused length pass. Retire the runtime Huffman file read. |
 | 4 | Varbits and inventories. Reconcile all 19,926 tuples and 1,037 capacities, missing IDs, names, long markers and save bounds. Defer general inventory parameters to Stage 5. | Reuse the packed readers. Remove duplicate runtime tuples, symbol scans and dump size checks. Preserve offline snapshots. |

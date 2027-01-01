@@ -1,11 +1,13 @@
 from engine.world import current_world
 import asyncio
+import gc
+import weakref
 from collections import deque
 from types import SimpleNamespace
 from unittest import skipUnless
 from unittest.mock import Mock, patch
 
-from api.cheat.commands import COMMANDS
+from api.cheat.commands import COMMANDS, dispatch
 from api.combat.combat_commons.types import CombatState
 from api.config.refs import interfaces
 from api.instances import instance_region
@@ -69,6 +71,18 @@ class ConstructionPackets(MapTestCase):
         player.poh_active = ActiveHouse(player.username, House(rooms=[self.room]), region, 5, 0)
         player.poh_active.pending_load = False
         player.poh_free_build = True
+
+    def test_house_command_does_not_pin_or_switch_worlds(self):
+        other = SimpleNamespace(persistence_registry=Mock())
+        plugin = ConstructionPlugin()
+        plugin.startup(EventBus(), other)
+        with patch.object(self.plugin, "enter_house") as enter:
+            dispatch(self.player, self.server, "poh build")
+            enter.assert_called_once_with(self.player, True)
+        last = weakref.ref(plugin)
+        del plugin, other
+        gc.collect()
+        self.assertIsNone(last())
 
     def send(self, packet):
         opcode, payload = packet

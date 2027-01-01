@@ -4,6 +4,7 @@ import os
 import socket
 import logging
 import sys
+from contextlib import AsyncExitStack
 from pathlib import Path
 from typing import Optional
 
@@ -529,10 +530,15 @@ class OsrsServer:
 
     async def start(self):
         """Start the server."""
-        self._server = await asyncio.start_server(
-            self._on_connect, self.host, self.port,
-        )
-        await self.game.start_tick_loop()
+        try:
+            self._server = await asyncio.start_server(
+                self._on_connect, self.host, self.port,
+            )
+            await self.game.start_tick_loop()
+        except BaseException:
+            # Launchers do not receive the server until start succeeds.
+            await self.stop()
+            raise
         logger.info(f"OSRS Server listening on {self.host}:{self.port}")
         logger.info(f"  Revision: {self.revision}")
         logger.info(f"  Cache: {self.cache.cache_dir}")
@@ -544,23 +550,32 @@ class OsrsServer:
         if self._stopping:
             return
         self._stopping = True
-        listeners = [server for server in (self._server, self._fallback) if server]
-        for server in listeners:
-            server.close()
-        await self.game.stop_tick_loop()
+        # Unwind in reverse order even if an earlier shutdown step fails.
+        async with AsyncExitStack() as cleanup:
+            cleanup.callback(self.cache.close)
+            listeners = [s for s in (self._server, self._fallback) if s]
+            for listener in listeners:
+                cleanup.push_async_callback(listener.wait_closed)
+            cleanup.callback(self._shutdown_world)
+            cleanup.push_async_callback(self._cancel_handlers)
+            cleanup.push_async_callback(self.game.stop_tick_loop)
+            for listener in listeners:
+                cleanup.callback(listener.close)
+
+    async def _cancel_handlers(self):
         handlers = list(self._handlers)
         for task in handlers:
             task.cancel()
         await asyncio.gather(*handlers, return_exceptions=True)
-        try:
-            with world_scope(self.game):
+
+    def _shutdown_world(self):
+        from api.cheat.bot import clear_bots
+
+        with world_scope(self.game):
+            try:
                 self.game.logout_process.shutdown()
-                from api.cheat.bot import clear_bots
+            finally:
                 clear_bots(self.game)
-            for server in listeners:
-                await server.wait_closed()
-        finally:
-            self.cache.close()
 
     async def _on_connect(self, reader, writer):
         if self._stopping:
@@ -616,10 +631,9 @@ async def run_server(cache_dir: str, port: int = 43594, revision: int = CURRENT_
         port=port,
         revision=revision,
     )
-    (RSPROX_HOME / "modulus.txt").write_text(get_modulus_hex(server.rsa_key))
-    await server.start()
-
     try:
+        (RSPROX_HOME / "modulus.txt").write_text(get_modulus_hex(server.rsa_key))
+        await server.start()
         await asyncio.Event().wait()  # run forever
     except KeyboardInterrupt:
         pass

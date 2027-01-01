@@ -10,10 +10,12 @@ Components:
   - ArchiveIndex: JS5 reference table parser
   - split_group_files: OpenRS2 multi-file group unpacker
 """
-import struct
-import gzip
 import bz2
+import gzip
 import logging
+import os
+import struct
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -24,9 +26,10 @@ logger = logging.getLogger("rsprox.cache")
 # Cache file reader (flatfile format: main_file_cache.dat2 + .idx files)
 # ---------------------------------------------------------------------------
 
-CACHE_BLOCK_SIZE = 520   # 8-byte header + 512 bytes data
-CACHE_HEADER_SIZE = 8
-CACHE_DATA_PER_BLOCK = 512
+CACHE_BLOCK_SIZE = 520
+# The final word packs the next sector (u3) and archive (u1).
+_HEADER = struct.Struct(">HHI")
+_EXTENDED_HEADER = struct.Struct(">IHI")
 
 
 def container_size(data: bytes) -> int:
@@ -50,15 +53,20 @@ class CacheStore:
       ...etc
 
     Each .idx entry is 6 bytes: [size:u3][block:u3]
-    Each block in .dat2 is 520 bytes: [header:8][data:512]
+    Sectors start 520 bytes apart. Headers use 8 bytes, or 10 above
+    group 65535. The last payload need not be padded. Each store owns
+    seek cursors for one immutable snapshot and has a single reader.
     """
     cache_dir: Path
 
     def __post_init__(self):
         self.dat_path = self.cache_dir / "main_file_cache.dat2"
-        if not self.dat_path.exists():
-            raise FileNotFoundError(f"Cache data file not found: {self.dat_path}")
-        self._dat_file = open(self.dat_path, "rb")
+        self._dat_file = self.dat_path.open("rb")
+        try:
+            self._last_sector = os.fstat(self._dat_file.fileno()).st_size // CACHE_BLOCK_SIZE
+        except BaseException:
+            self._dat_file.close()
+            raise
         self._idx_files: dict[int, object] = {}
 
         # Read-through cache. JS5 is request-driven and the client
@@ -78,11 +86,14 @@ class CacheStore:
         self.group_cache_misses = 0
 
     def _get_idx_file(self, archive: int):
+        if self._dat_file.closed:
+            raise ValueError("Cache store is closed")
         if archive not in self._idx_files:
             idx_path = self.cache_dir / f"main_file_cache.idx{archive}"
-            if not idx_path.exists():
+            try:
+                self._idx_files[archive] = idx_path.open("rb")
+            except FileNotFoundError:
                 return None
-            self._idx_files[archive] = open(idx_path, "rb")
         return self._idx_files[archive]
 
     def get_group_count(self, archive: int) -> int:
@@ -94,87 +105,75 @@ class CacheStore:
         return idx.tell() // 6
 
     def read_group(self, archive: int, group: int) -> Optional[bytes]:
-        """
-        Read a group from the cache.
-        Returns the raw data (compression byte + compressed data), or None.
+        """Return complete disk bytes, including any version trailer.
 
-        Groups are served from disk only. build_master_index() reads
-        reference tables through here too, so both the master index and
-        the client see the same bytes the cache directory holds.
+        Holes, truncation and invalid chains are misses. OS errors propagate
+        so installation and startup can distinguish a failed disk from a hole.
         """
-        cached = self._group_cache.get((archive, group))
+        key = archive, group
+        cached = self._group_cache.get(key)
         if cached is not None:
             self.group_cache_hits += 1
             return cached
         self.group_cache_misses += 1
 
-        idx = self._get_idx_file(archive)
-        if idx is None:
-            return None
-
-        # Read index entry
-        idx.seek(group * 6)
-        idx_data = idx.read(6)
-        if len(idx_data) < 6:
-            return None
-
-        size = (idx_data[0] << 16) | (idx_data[1] << 8) | idx_data[2]
-        block = (idx_data[3] << 16) | (idx_data[4] << 8) | idx_data[5]
-
-        if size == 0 or block == 0:
-            return None
-
-        # Read data blocks from .dat2
-        result = bytearray()
-        remaining = size
-        current_block = block
-        chunk_idx = 0
-        extended = group > 0xFFFF
-
-        while remaining > 0:
-            self._dat_file.seek(current_block * CACHE_BLOCK_SIZE)
-            block_data = self._dat_file.read(CACHE_BLOCK_SIZE)
-            if len(block_data) < CACHE_BLOCK_SIZE:
-                logger.warning(f"Short read at block {current_block}")
-                return None
-
-            # Parse block header
-            if extended:
-                # Extended header: [group:u4][chunk:u2][next:u3][archive:u1] = 10 bytes
-                header_size = 10
-                h_group = struct.unpack_from(">I", block_data, 0)[0]
-                h_chunk = struct.unpack_from(">H", block_data, 4)[0]
-                next_block = (block_data[6] << 16) | (block_data[7] << 8) | block_data[8]
-                h_archive = block_data[9]
-                data_size = CACHE_BLOCK_SIZE - header_size
-            else:
-                # Standard header: [group:u2][chunk:u2][next:u3][archive:u1] = 8 bytes
-                header_size = 8
-                h_group = struct.unpack_from(">H", block_data, 0)[0]
-                h_chunk = struct.unpack_from(">H", block_data, 2)[0]
-                next_block = (block_data[4] << 16) | (block_data[5] << 8) | block_data[6]
-                h_archive = block_data[7]
-                data_size = CACHE_BLOCK_SIZE - header_size
-
-            # Extract data from this block
-            to_read = min(remaining, data_size)
-            result.extend(block_data[header_size:header_size + to_read])
-            remaining -= to_read
-
-            current_block = next_block
-            chunk_idx += 1
-
-        data = bytes(result)
-        if (self.group_cache_budget
-                and self._group_cache_bytes + len(data)
-                <= self.group_cache_budget):
-            self._group_cache[(archive, group)] = data
+        data = self._read_disk(archive, group)
+        if data and self._group_cache_bytes + len(data) <= self.group_cache_budget:
+            self._group_cache[key] = data
             self._group_cache_bytes += len(data)
         return data
 
-    def read_master_index(self) -> Optional[bytes]:
-        """Read the master index (archive 255, group 255)."""
-        return self.read_group(255, 255)
+    def _read_disk(self, archive: int, group: int) -> Optional[bytes]:
+        if not 0 <= archive <= 255 or not 0 <= group <= 0xFFFFFFFF:
+            return None
+        idx = self._get_idx_file(archive)
+        if idx is None:
+            return None
+        idx.seek(group * 6)
+        entry = idx.read(6)
+        if len(entry) != 6:
+            return None
+        size = int.from_bytes(entry[:3])
+        sector = int.from_bytes(entry[3:])
+        limit = 750_000 if archive == 255 else 1_000_000
+        if size > limit or not 0 < sector <= self._last_sector:
+            return None
+        if not size:
+            return b""  # Allocated empty entry, distinct from an all-zero hole.
+
+        header = _EXTENDED_HEADER if group > 65535 else _HEADER
+        capacity = CACHE_BLOCK_SIZE - header.size
+        source = self._dat_file
+        source.seek(sector * CACHE_BLOCK_SIZE)
+        result = bytearray() if size > capacity else None
+        ordinal = 0
+        remaining = size
+        while True:
+            length = min(remaining, capacity)
+            required = header.size + length
+            block = source.read(required)
+            if len(block) != required:
+                return None
+            actual, chunk, link = header.unpack_from(block)
+            following = link >> 8
+            if (actual != group or chunk != ordinal or (link & 255) != archive
+                    or following > self._last_sector):
+                return None
+
+            if result is None:
+                return block[header.size:]
+            result.extend(block[header.size:])
+            remaining -= length
+            if not remaining:
+                return bytes(result)
+
+            # A repeated sector cannot match the increasing ordinal.
+            if not following:
+                return None
+            if following != sector + 1:
+                source.seek(following * CACHE_BLOCK_SIZE)
+            sector = following
+            ordinal += 1
 
     def _extract_index_version(self, data: bytes) -> int:
         """
@@ -223,19 +222,12 @@ class CacheStore:
         """
         import zlib
 
-        # Determine archive count from idx255
-        idx = self._get_idx_file(255)
-        if idx is None:
-            logger.error("idx255 not found — cannot build master index")
-            return b'\x00' + struct.pack(">I", 0)
-        idx.seek(0, 2)
-        archive_count = idx.tell() // 6
-
+        archive_count = self.get_group_count(255)
         # Build the payload: CRC32 + version for each archive's reference table
         payload = bytearray()
         for archive_id in range(archive_count):
             ref_data = self.read_group(255, archive_id)
-            if ref_data is None:
+            if not ref_data:
                 payload.extend(struct.pack(">II", 0, 0))
                 logger.info(f"  archive {archive_id:2d}: NOT FOUND → crc=0 ver=0")
                 continue
@@ -276,9 +268,10 @@ class CacheStore:
         return bytes(result)
 
     def close(self):
-        self._dat_file.close()
-        for f in self._idx_files.values():
-            f.close()
+        with ExitStack() as handles:
+            for index in self._idx_files.values():
+                handles.callback(index.close)
+            self._dat_file.close()
 
 
 # ---------------------------------------------------------------------------

@@ -395,7 +395,8 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         for child in (5, 6, 8, 9, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22):
             on_side_button(bus, (IF_HOUSE_OPTIONS, child), partial(self._house_option, child=child))
 
-        _register_commands(self)
+        server.construction = self
+        _register_commands()
 
         from content.skills.construction.rooms.superior_garden import (
             register_interactions as _reg_superior_garden,
@@ -1548,11 +1549,13 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
 # Debug commands
 # ─────────────────────────────────────────────────────────────────────
 
-def _register_commands(plugin):
+def _register_commands():
 
     @command("poh", usage="[enter|build|leave|status|rooms]",
              help="POH debug: enter/leave your house")
     def cmd_poh(session, server, args):
+        # The process-wide command registry must not retain a world and its cache.
+        plugin = server.construction
         sub = args[0].lower() if args else "status"
         if sub == "enter":
             plugin.enter_house(session, False)

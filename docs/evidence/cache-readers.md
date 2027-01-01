@@ -1,15 +1,10 @@
 # Revision 243 cache and definition readers
 
-Stage 0 evidence for the [migration plan](../plans/cache-readers.md). This is a
-read-only audit of Python_RS `ed7c04add5d256ae9dda3ef2cab7a28c0485560f`
-on `rev243_pure_python`. No implementation has been accepted.
-
-**Fix the disk reader first.** One valid group fails on the supplied cache.
-Malformed chains can also return bytes that stay cached. Retain the existing
-valid-data paths, including the map optimisations. Among the dump readers,
-the strongest replacement candidates are the chat table, varbit tuples,
-inventory capacities, music metadata and sequence delays. Each has a different
-consumer contract. In particular, a generic dictionary loses enum information.
+Controls for the [migration plan](../plans/cache-readers.md) on
+`rev243_pure_python`. The [Stage 1 replay](#stage-1-verification)
+supersedes the original disk findings. The remaining definition comparisons
+are the Stage 0 audit of `ed7c04add5d256ae9dda3ef2cab7a28c0485560f`.
+Runtime dump migration remains open.
 
 ## Inputs and reproduction
 
@@ -107,6 +102,9 @@ with `IADD` and `ISTORE`, without byte narrowing.
 
 ## Disk and transport controls
 
+The following Stage 0 observations describe the original reader.
+See [Stage 1](#stage-1-verification) for the corrected behaviour.
+
 ### Complete snapshot
 
 Read the indexes independently of [CacheStore](../../api/cache/cache_store.py).
@@ -199,6 +197,189 @@ Passing the independently recovered group to the framer produces 274
 bytes starting `18000013`, SHA-256
 `29707d3eca7a888e91cd0c2fbc689ff9c9af77e81a68716fbff371f5ef861542`.
 This is an in-memory handler check, without a live client.
+
+## Stage 1 verification
+
+**Disk result.** The D2 ZIP, injected JAR, mapping and named JAR pins,
+standalone names ZIP, cache ZIP, DAT2 and Git dump tree matched the
+[Stage 0 inputs](#inputs-and-reproduction). D2 bundle verification passed
+again. The standalone tree had the same 2,499 unique files and identical
+contents. The manifest diff was empty before and after. The three additional
+reference hashes above also matched.
+
+### Client and server boundaries
+
+Start in the named JS5 package. Verify the original descriptors in the
+mapping and direct indexes. Follow the non-null paths in direct sources
+and inspect Textifier output from the injected JAR.
+
+- Archive.loadIndex (`vv.ac(III)V`) and Archive.loadGroup (`vv.ax(II)V`)
+  reach ArchiveDiskActionHandler.readArchiveDiskData (`qe.aj(ILvn;Lvv;B)V`).
+  A queued write can supply the bytes first. Archive.loadAllLocalInternal
+  (`vv.ag(B)V`) queues reads via `aae.ax(ILvn;Lvv;I)V` and `vz.ab(I)V`.
+  The live runner is `vt.run()V`. Both disk calls pass 1686008871 to
+  ArchiveDisk.read (`vn.ao(II)[B`). Exclude the null-only `qe.aj(I)Laar;`,
+  `vv.aq(Lvn;I[BZI)V` and unrelated copies of the worker body.
+- Client.setUp (`client.ip(I)V`) passes 750,000 for 255. Archive.createArchive
+  (`br.ad(IZZZZB)Lvv;`) and Client.runLoadingStages (`an.av(I)V`) pass
+  1,000,000. The constructor replaces its initial 65,000. The original
+  read compares against 65535 before choosing a 510 or 512 byte payload.
+  BufferedFile.read (`abm.ac([BIII)V`) throws on an incomplete request.
+  The data monitor, write queue and client retry paths belong to the JVM.
+- [CacheStore](../../api/cache/cache_store.py) owns the only Python sector
+  walk. Both layouts unpack group, ordinal and a combined next/archive word.
+  Bound the initial and every following pointer by the open snapshot's
+  length divided by 520, rounded down. An in-range final link is ignored.
+  Reject zero while bytes remain. A cycle fails its next ordinal check
+  before any bytes reach the cache. The size limits prevent ordinal wrap.
+  An allocated empty slot with a valid initial pointer yields empty bytes
+  without admission. Empty references yield a zero master pair. Sparse
+  slots and malformed reads yield None. Out-of-width IDs fail before seeking.
+  The Python contract propagates OS failures to the owner so an unreadable
+  disk cannot silently look like missing optional data. Use a new store
+  for a changed snapshot.
+- All existing callers already use this boundary. The synthesized master
+  shares the index count operation. Removed unused fixed-layout constants
+  and the uncalled disk-slot wrapper `read_master_index`. No tracked consumer
+  used it, including historical Python searches. External scripts that need
+  the literal slot can call `read_group(255, 255)`. Native requests use
+  `build_master_index`. Keep version decoding and group splitting separate
+  until Stage 3. No second server decoder or caller-specific padding remains.
+- [Discovery and installation](../../api/cache/cache_installer.py), manifest
+  generation, verification and browser setup open scoped stores. The world
+  owns a store for the reference parser, DB and world entities, item,
+  inventory and tournament enum splits, workbench checks, direct NPC,
+  varbit and scenery reads, static maps and native requests. Offline probes,
+  pose and terrain tools retain their scoped lifetimes. See the [caller
+  inventory](#caller-recheck). The browser group LRU owns separate bytes.
+  Raw file ranges, browser MemoryStore and the independent test assembler
+  remain distinct. MemoryStore checks identities on intermediate sectors
+  only. No browser implementation or runtime dump consumer changed.
+
+### Replay and lifetime
+
+Use the [complete snapshot procedure](#complete-snapshot) with the baseline
+reader from `4d366fd62deee6d32ec3bac935125b578b065185` and the current
+reader side by side. Disable admission, enumerate physical indexes and
+independently parse the reference tables to exhaustion. Check every sector
+against an absolute DAT2 slice, track unique sector IDs, compare both
+readers directly with the reconstructed bytes, then verify trailers,
+CRCs, sizes, inflation and [file splits](#reference-tables-compression-and-splitting).
+
+- All 23 references and 121,759 ordinary groups matched. Zero missing, extra
+  or changed successful IDs. All 63,452 ordinary holes and both reference
+  holes stayed absent. All 488,228 sectors and 779,097 files checked.
+  The ordinary stream and synthesized master retained the hashes above.
+  The baseline missed only 24/19. The new reader returned its exact 272
+  bytes. The earlier handler replay skipped it. The TCP regression now
+  receives the pinned 274-byte response, then the 796-byte 2/5 response
+  and the framed master without losing alignment.
+- [Disk and lifecycle regressions](../../tests/test_cache_store.py) cover the
+  fresh-store matrix above, fragmented and contiguous reads, both size
+  limits, budget boundaries, retry after I/O failure, warm hits after close,
+  failed bind, interrupted start and stop, and handle cleanup. Shutdown
+  stops accepting, stops ticks, cancels and gathers handlers, drains world
+  state, waits for listeners and closes the cache even on earlier failure.
+  Standalone modulus publication is inside the cleanup scope.
+- Additional synthetic replay with Python Random(243) shuffled sector
+  positions for groups 0, 1, 65534, 65535, 65536, 65537, 0x10402 and
+  0xffffff. For each ID use lengths 1, capacity minus one, capacity,
+  capacity plus one, twice capacity, twice capacity plus one and eight
+  random lengths through 40,000. All 112 matched. Flip one archive bit
+  in a randomly selected header, reopen and reread. All 112 failed with
+  no admission.
+- Installed the actual archive in temporary storage with only the download
+  stream substituted. Compared every installed file and verified offline
+  reuse and explicit selection. With four world workers all 2,964 map reads
+  ran on the coordinator. NativeClientR243 connected twice to a real world,
+  reached readiness at (3222, 3218, 0), saved and disconnected with no
+  additional map reads. HTTP checks covered warm group reuse, a DAT2 range
+  clipped to the final 280 bytes, excluded 24/19 and 2/2 routes, indexed
+  identity failure (500), retry, worker handle closure and executor join.
+- A post-stop weak reference remained live after collection. The global
+  command map held the house plugin, game and cache through a closure.
+  [Construction](../../content/skills/construction/construction.py) now
+  selects the plugin from the world passed by PlayerInputProcess through
+  command dispatch. The [two-world regression](../../tests/test_construction.py)
+  caught the wrong-world call before the fix. Repeating the native run
+  released the store after collection. OpenRune at the [project pin](../../AGENTS.md#setup-and-reference)
+  passes the active player from ClientCheatHandler to CheatCommandMap.execute.
+  No matching house debug command was found. House rules are unchanged.
+
+### Client checks
+
+With both cache environment variables set to the extraction, run
+`python -m tools.verify --full`. This run included the optional
+[pinned protocol comparison](../reference/revision-upgrade.md#compare-pinned-protocol-revisions)
+using PYTHON_RS_RSPROX_CHECKOUT. The system Chromium launcher lacked its
+binary and the Playwright CDN was unavailable. The documented
+`python -m tools.browser_test_config` fallback supplied Chromium 149.0.7827.0.
+All 635 Node and 2,727 Python tests passed. The separate live test passed
+all four logins on one account (first, Play, Escape and mobile). No failures,
+errors or skips. The native check used the project's revision 243 protocol
+client. The injected JAR comparison was static. No manual RuneLite or
+Windows GPU acceptance is implied.
+
+### Matched costs
+
+Linux CPython 3.12.16, hash seed 42, local extracted cache, no OS page-cache
+flush. Enumerate populated slots of index 255, then 0–24 in ascending order.
+Time only the lookup loops. In a fresh process read all keys twice at zero
+budget, then twice in a new default store. Repeat baseline, candidate,
+candidate, baseline three times. These medians cover six processes per build.
+The baseline tries 24/19 again on the warm pass.
+
+| Measurement | Baseline | Stage 1 |
+|---|---:|---:|
+| First pass without admission | 371.26 ms | 321.39 ms |
+| Repeated pass without admission | 351.29 ms | 310.29 ms |
+| First pass with admission | 517.63 ms | 411.83 ms |
+| Warm pass | 33.32 ms | 33.77 ms |
+| Warm hits | 121,781 | 121,782 |
+| Payload retained | 215,336,092 B | 215,336,364 B |
+| Warm process RSS / peak RSS (KiB) | 255,712 / 255,508 | 255,690 / 255,490 |
+| DAT2 bytes requested per fresh pass | 253,878,560 | 219,242,188 |
+| DAT2 seek calls | 488,228 | 121,782 |
+
+RSS uses Linux VmRSS and the independent ru_maxrss counter. Their small
+differences, including occasional reversed ordering, do not establish a
+memory improvement. The warm timing ranges overlap. Admission timings
+varied between runs. Forwarding read and seek counters on DAT2 confirmed the
+logical operation counts in a separate run. The warm pass went from one
+failed reread to zero disk calls. Buffering affects physical I/O. All 366,446
+intermediate links were adjacent. Seek again on a non-adjacent link.
+69,279 one-sector entries avoid the accumulator and final conversion.
+With 22/837 primed, admission off and tracemalloc started just before
+rereading that group, peak traced bytes were 1,681,237 then 1,681,151.
+Keep the existing 256 MiB payload budget and lazy indexes.
+
+### Startup and release
+
+Before editing, three fresh sequential [cold parse](#observed-startup-reads)
+runs measured a median 23.870 s for GameServer and store construction.
+For the final matched check use a Git export of the baseline, run both
+versions from their own root with workers zero, a common empty bytecode
+cache prefix and Python -B. Disable dump pickle load and save as above.
+Give each run a fresh copy of the price file. After imports, time
+OsrsServer construction with a prepared local key, without listeners
+or ticks. Call stop, drop the owners, close the loop and collect twice.
+Read VmRSS and VmHWM from /proc/self/status and check weak references to
+the store and game. Run baseline, candidate, candidate, baseline, baseline,
+candidate in separate processes. Every run recorded 2,975 misses, nine
+hits and 13,621,858 admitted bytes.
+
+| Median or count | Baseline | Stage 1 |
+|---|---:|---:|
+| Construction | 25.337 s | 24.022 s |
+| Ready RSS | 999,532 KiB | 1,000,700 KiB |
+| Peak at readiness | 1,001,844 KiB | 1,001,808 KiB |
+| RSS after stop and collection | 999,540 KiB | 553,528 KiB |
+| Game and store collectible | 0 of 3 | 3 of 3 |
+
+Startup ranges overlapped (23.160–27.369 s and 23.510–24.794 s).
+No isolated startup speedup is established. The 435.6 MiB lower median
+after shutdown reflects release of the wider world graph. It is not a
+saving during gameplay or a measurement of disk cache payload alone.
 
 ## Binary and JS5 comparisons
 
@@ -667,6 +848,9 @@ and plugin callbacks. Static reachability and the single boot trace do not
 establish that every gameplay branch ran.
 
 ## Offline callers and verification
+
+These checks describe Stage 0. Implementation results are recorded under
+[Stage 1](#stage-1-verification).
 
 - `tools.cache_diff.Snapshot` independently requires dump files, uses
   symbol/varbit/interface loaders, parses inventory and selected scripts
