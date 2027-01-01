@@ -6,6 +6,7 @@ import {CollisionFlag} from "../../common/CollisionFlag.js";
 import {OsrsRouteFinder32} from "./OsrsRouteFinder32.js";
 import {clampPlane} from "../utils/PlaneUtil.js";
 import {actorPosition} from "../../scene_actor.js";
+import {projectDeckToWorld} from "../../render/render/worldEntityMotion.js";
 
 const sameTile = (a, b) => a.x === b.x && a.z === b.z;
 const fine = tile => ({x: tile.x * 128 + 64, z: tile.z * 128 + 64});
@@ -24,10 +25,12 @@ export function receiveUpdate(previous, snapshot, now, renderState, getCollision
         actor.actionPath = snapshot.action.stamp === previous?.action?.stamp ? previous?.actionPath :
             {path, completedSteps: path.completedSteps, steps: path.queue.length + Number(path.active)};
     }
-    if (samePlane && snapshot.faceDirStamp !== previous.faceDirStamp) {
-        actor.pendingFaceDir = snapshot.faceDir;
-    } else if (!reset) {
-        actor.pendingFaceDir = previous.pendingFaceDir;
+    if ((snapshot.interactionIndex ?? -1) < 0) {
+        if (samePlane && snapshot.faceDirStamp !== previous.faceDirStamp) {
+            actor.pendingFaceDir = snapshot.faceDir;
+        } else if (!reset) {
+            actor.pendingFaceDir = previous.pendingFaceDir;
+        }
     }
 
     const move = snapshot.forcedMovement;
@@ -103,15 +106,39 @@ function applyPath(path, origin, steps, traversal, now) {
     }
 }
 
-export function updateInteractionRotations(player, npcs, now) {
-    const path = player.path;
+export function updateInteractionRotations(player, targets, now) {
+    const {path, interactionIndex: index = -1} = player;
     path.interactionOrientation = undefined;
-    if (isForcedMovementActive(player, now)) return;
-    const target = npcs.get(player.faceNpc);
+    if (index < 0 || isForcedMovementActive(player, now)) return;
+    // TSPS PlayerSession and InteractionIndex reserve the upper range for players.
+    // Sample both paths before the client step, independently of draw interpolation.
+    if (index >= 0x10000) {
+        const target = targets.playerById(index - 0x10000);
+        if (!target || target.level !== player.level) {
+            path.interactionOrientation = 0; // revision 243 entity fallback angle
+            return;
+        }
+        let from = path, to = target.path, heading = 0;
+        const view = player.worldViewId ?? -1, other = target.worldViewId ?? -1;
+        if (view !== other) {
+            const {renderer} = targets;
+            if (view >= 0) {
+                from = projectDeckToWorld(renderer, view, path.x, path.z);
+                heading = renderer.osrsClient.worldViewManager.getWorldEntity(view)?.position?.orientation;
+            }
+            if (other >= 0) to = projectDeckToWorld(renderer, other, to.x, to.z);
+            if (!from || !to || heading === undefined) return;
+        }
+        faceTarget(path, Math.trunc(from.x) - Math.trunc(to.x), Math.trunc(from.z) - Math.trunc(to.z), heading);
+        return;
+    }
+    const target = targets.getNpc(index);
     if (!target || target.level !== player.level) return;
     const to = actorPosition(target, now);
     const center = (target.size ?? 1) * 64;
-    const dx = path.x - Math.trunc(to.x * 128 + center);
-    const dz = path.z - Math.trunc(to.z * 128 + center);
-    if (dx || dz) path.interactionOrientation = Math.trunc(Math.atan2(dx, dz) * 1024 / Math.PI) & 2047;
+    faceTarget(path, path.x - Math.trunc(to.x * 128 + center), path.z - Math.trunc(to.z * 128 + center), 0);
+}
+
+function faceTarget(path, dx, dz, heading) {
+    if (dx || dz) path.interactionOrientation = (Math.trunc(Math.atan2(dx, dz) * (1024 / Math.PI)) - heading) & 2047;
 }

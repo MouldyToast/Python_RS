@@ -377,13 +377,13 @@ test("player tracks an NPC, releases the lock, and consumes a door angle once on
     const {updateClient} = await import("../web/game/ecs/PlayerEcs.js");
     const {actorHeading} = await import("../web/scene_actor.js");
     const tile = { x: 10, z: 10, level: 0 };
-    let player = receiveUpdate(undefined, { ...tile, orientation: 512, faceNpc: 7 }, 0);
+    let player = receiveUpdate(undefined, { ...tile, orientation: 512, interactionIndex: 7 }, 0);
     assert.equal(actorHeading(player, 0), -Math.PI / 2);
     const target = { ...tile, x: 12, size: 2 };
-    const npcs = new Map([[7, target]]);
+    const targets = {getNpc: id => id === 7 ? target : undefined};
     function advance(start, end) {
         for (let now = start; now <= end; now += 20) {
-            updateInteractionRotations(player, npcs, now);
+            updateInteractionRotations(player, targets, now);
             updateClient(player, now);
         }
     }
@@ -399,7 +399,7 @@ test("player tracks an NPC, releases the lock, and consumes a door angle once on
     advance(240, 1500);
     assert.equal(player.path.rotation, 1536);
     assert.equal(player.pendingFaceDir, undefined);
-    assert.equal(player.faceNpc, undefined);
+    assert.equal(player.interactionIndex, undefined);
     player = receiveUpdate(player, { ...tile, z: 12, faceDir: 1536, faceDirStamp: 1 }, 1500);
     advance(1520, 2600);
     assert.equal(player.path.rotation, 1024);

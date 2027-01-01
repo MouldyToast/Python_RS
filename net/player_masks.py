@@ -5,6 +5,10 @@ from net.packet_framing import JagBuf
 from net.actor_codecs import player_headbar, player_hitmarks
 
 
+# TSPS interaction indices are shared with the browser. Native FACE uses a
+# separate entity type followed by the unmodified slot.
+PLAYER_INTERACTION_OFFSET = 0x10000
+
 EXT_SHORT = 0x2
 EXT_MEDIUM = 0x400
 EXT_APPEARANCE = 0x1
@@ -28,8 +32,9 @@ def encode_face(face_target):
         b.p1(3 << 3)          # reset — stop face-locking
     else:
         b.p1(0)
-        b.p_smart_1or2(1)
-        b.p_smart_2or4_null(face_target)
+        player = face_target >= PLAYER_INTERACTION_OFFSET
+        b.p_smart_1or2(2 if player else 1)
+        b.p_smart_2or4_null(face_target - PLAYER_INTERACTION_OFFSET if player else face_target)
         b.p_smart_1or2(0)
     return b.to_bytes()
 

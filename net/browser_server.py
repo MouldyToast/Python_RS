@@ -642,7 +642,7 @@ def browser_player_position(session, now, game=None, observer=None):
         position["worldViewId"] = ride[0]
     position["orientation"] = getattr(info, "active_face_angle", 0)
     if getattr(info, "active_face_entity", None) is not None:
-        position["faceNpc"] = info.active_face_entity
+        position["interactionIndex"] = info.active_face_entity
     if getattr(info, "render_face_dir", None) is not None:
         position["faceDirStamp"], position["faceDir"] = info.render_face_dir
     gender = getattr(info, "gender", 0)

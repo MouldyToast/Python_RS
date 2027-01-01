@@ -23,12 +23,12 @@ function fixture(collisionFlagAt = cornerCollision, actionSequence, initial = st
     let cycle = 0;
     let player = receiveUpdate(undefined, initial, 0);
     const animation = createPlayerAnimController({load: id => id === 424 && actionSequence ? actionSequence : sequence});
-    const npcs = new Map();
+    const targets = {getNpc() {}, playerById() {}};
     return {
         receive(snapshot) { player = receiveUpdate(player, snapshot, cycle * 20, undefined, collisionFlagAt); },
         step(draws = 0) {
             const now = ++cycle * 20;
-            updateInteractionRotations(player, npcs, now);
+            updateInteractionRotations(player, targets, now);
             updateClient(player, now, animation.prepareAction(player, now));
             animation.tick([player], now);
             for (let i = 0; i < draws; i++) {
@@ -313,4 +313,65 @@ test("bridge collision demotes the loc and floor flag to the player's logical pl
     assert.equal(scene.collisionMaps[0].getFlag(3, 3), 0x200080);
     assert.equal(scene.collisionMaps[0].getFlag(2, 3), 8);
     assert.equal(scene.collisionMaps[1].getFlag(3, 3), 0);
+});
+
+test("Follow turns to a player's fine position even with a matching NPC slot", () => {
+    const leader = receiveUpdate(undefined, {...start, x: start.x - 2, serverId: 7}, 0);
+    const npc = {...start, z: start.z + 1};
+    const targets = {getNpc: id => id === 7 ? npc : undefined,
+        playerById: id => id === leader.serverId ? leader : undefined};
+    let follower = receiveUpdate(undefined, {...start, interactionIndex: 65536 + 7}, 0);
+    updateInteractionRotations(follower, targets, 20);
+    updateClient(follower, 20);
+    assert.equal(follower.path.targetRot, 512);
+    assert.equal(follower.path.rotation, 1568);
+    leader.path.z += 128;
+    follower = receiveUpdate(follower, {...start, x: start.x + 1, interactionIndex: 65536 + 7}, 20);
+    updateInteractionRotations(follower, targets, 40);
+    updateClient(follower, 40);
+    assert.equal(follower.path.targetRot, Math.trunc(Math.atan2(256, -128) * 1024 / Math.PI));
+    assert.equal(follower.path.stepSpeed, 4);
+    follower = receiveUpdate(follower, {...start, x: start.x + 1, interactionIndex: 7}, 40);
+    updateInteractionRotations(follower, targets, 60);
+    updateClient(follower, 60);
+    assert.equal(follower.path.targetRot, Math.trunc(Math.atan2(4, -128) * (1024 / Math.PI)));
+    follower = receiveUpdate(follower, {...start, x: start.x + 1}, 60);
+    updateInteractionRotations(follower, targets, 80);
+    updateClient(follower, 80);
+    assert.equal(follower.path.interactionOrientation, undefined);
+    assert.equal(follower.path.stepSpeed, 2);
+});
+
+test("a player lock displaces a queued turn and never falls through to a same-slot NPC", () => {
+    const targets = {getNpc() { assert.fail("wrong target kind"); }, playerById() {}};
+    const from = receiveUpdate(undefined, start, 0);
+    from.pendingFaceDir = 256;
+    const actor = receiveUpdate(from, {...start, interactionIndex: 65543}, 20);
+    updateInteractionRotations(actor, targets, 40);
+    updateClient(actor, 40);
+    assert.equal(actor.path.targetRot, 0); // r243 entity fallback
+    assert.equal(actor.pendingFaceDir, undefined);
+    const leader = receiveUpdate(undefined, start, 0);
+    targets.playerById = () => leader;
+    updateInteractionRotations(actor, targets, 60);
+    assert.equal(actor.path.interactionOrientation, undefined); // overlapping
+    leader.path.x += 128;
+    actor.forcedMove = {end: 100};
+    updateInteractionRotations(actor, targets, 80);
+    assert.equal(actor.path.interactionOrientation, undefined);
+    updateInteractionRotations(actor, targets, 120);
+    assert.equal(actor.path.interactionOrientation, 1536);
+});
+
+test("player facing uses physical deck coordinates and the follower's heading", () => {
+    const rider = receiveUpdate(undefined, {...start, worldViewId: 4, interactionIndex: 65543}, 0);
+    const leader = receiveUpdate(undefined, {...start, x: 100, z: 102, interactionIndex: 65537}, 0);
+    const movement = {x: 100.5, z: 100.5, centreX: start.x + 0.5, centreZ: start.z + 0.5, sin: 1, cos: 0};
+    const renderer = {worldEntityAnimator: {getMovement: id => id === 4 ? movement : undefined},
+        osrsClient: {worldViewManager: {getWorldView() {}, getWorldEntity: () => ({position: {orientation: 512}})}}};
+    const targets = {renderer, playerById: id => id === 7 ? leader : rider};
+    updateInteractionRotations(rider, targets, 20);
+    updateInteractionRotations(leader, targets, 20);
+    assert.equal(rider.path.interactionOrientation, 512);
+    assert.equal(leader.path.interactionOrientation, 0);
 });

@@ -80,6 +80,11 @@ The sidebar follows TSPS commit `50f1ef12fb128611b8d75fec26337095021cef22`. `Osr
 
 ## Integration checks
 
+[Player Follow](../docs/reference/player-follow.md#player-facing) uses the TSPS
+interaction index for both local and observed players. Reload open browser
+clients after updating the server so both sides use the same snapshot field.
+Check that an idle follower turns with the leader and a manual walk releases it.
+
 Keep native and browser sessions in sync across login, travel, scenery changes and logout. Test wrong passwords, resize, disconnect, slot release, saves, missing assets, blocked movement and two browser observers alongside a native player. Keep asset versioning separate from packet handling and asset publication off the tick loop.
 
 Player RUN reconstruction follows TSPS commit `7b4e860766b7f15a7c11542d6cd4631ba12e13fd` (revision 243, cache 2796): server `PlayerSession.createPlayerView` sends the compact endpoint and movement type, client `PlayerMovementSync.receiveUpdate` calls `buildRunTargetPath`, and the renderer's `render/render/collision` provides the installed map square's flags. Python_RS keeps authoritative route finding, step validation and native movement encoding in Python. The browser consumes only the confirmed endpoint and traversal; it reconstructs RUN through `OsrsRouteFinder32` and appends WALK directly. Pending loc geometry does not invalidate installed collision; an absent square or collision map supplies `OBJECT_ROUTE_BLOCKER`. Loc updates replace the published collision with the new map data, rather than selecting a server-provided visual corner.

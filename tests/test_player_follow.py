@@ -1,5 +1,6 @@
 """Exercise Follow through packet input, routing, shuffled player main and real steps."""
 from collections import deque
+from copy import copy
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import Mock
 
@@ -172,3 +173,37 @@ class PlayerFollowTests(IsolatedAsyncioTestCase):
         await self.tick()
         self.assertEqual((b.target_x, b.target_z), (3240, 3218))
         self.assertEqual(b.route_loc_shape, -1)
+
+    async def test_follow_faces_player_through_steps_then_resets_on_walk(self):
+        leader, follower = self.setup_players((0, 0), (1, 0))
+        info = follower.player_info_state
+        walk(leader, -8, 0)
+        for turn in range(4):
+            await self.tick(reverse=bool(turn % 2))
+            self.assertEqual(info.active_face_entity, 0x10001)
+        walk(follower, 3, 0)
+        await self.tick()
+        self.assertIsNone(info.active_face_entity)
+        self.assertIsNone(follower.follow_target)
+
+    async def test_follow_switches_leaders_and_releases_on_target_loss_or_jump(self):
+        for cause in ("jump", "visibility", "slot reuse", "death"):
+            a, b, c = self.setup_players((0, 0), (1, 0), (2, 0))
+            info = c.player_info_state
+            await self.tick()
+            self.assertEqual(info.active_face_entity, 0x10002)
+            click(c, opplayer(3, 1))
+            await self.tick()
+            self.assertEqual(info.active_face_entity, 0x10001)
+            if cause == "jump":
+                telejump(c, 3243, 3218)
+            else:
+                if cause == "visibility":
+                    info._high_res_set.remove(a.player_index)
+                elif cause == "slot reuse":
+                    self.world._players[a.player_index] = copy(a)
+                else:
+                    a.hp = 0
+                await self.tick()
+            self.assertIsNone(c.follow_target)
+            self.assertIsNone(info.active_face_entity)

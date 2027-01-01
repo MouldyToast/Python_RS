@@ -93,7 +93,13 @@ class InteractionState:
         self.persist = True
 
 
+def clear_follow(session):
+    if getattr(session, "follow_target", None) is not None:
+        session.player_info_state.clear_face_player()
+    session.follow_target = None
+
+
 def clear_interaction(session):
     clear_weak_actions(session)
     session.interaction = None
-    session.follow_target = None
+    clear_follow(session)

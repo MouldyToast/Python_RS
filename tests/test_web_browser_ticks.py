@@ -505,20 +505,36 @@ assert.equal(client.clientState.instanceTemplateChunks, null);
         state.set_face_entity(42)
         state.prepare_tick()
         state.clear_pending()
-        self.assertEqual(browser_player_position(session, 0)["faceNpc"], 42)
-        # The loc dispatcher sends an un-face and a square together. The angle
-        # gets the next available native FACE block.
+        self.assertEqual(browser_player_position(session, 0)["interactionIndex"], 42)
+        # A simultaneous reset and square publishes the angle immediately.
         state.pending_face_entity = -1
         state.set_face_square(3201, 3200, 2, 1)
         state.prepare_tick()
         state.clear_pending()
-        self.assertNotIn("faceNpc", browser_player_position(session, 0))
+        self.assertNotIn("interactionIndex", browser_player_position(session, 0))
+        self.assertEqual(browser_player_position(session, 0)["faceDir"], 1536)
         state.prepare_tick()
         state.clear_pending()
         snap = browser_player_position(session, 0)
         self.assertEqual(snap["faceDir"], 1536)
         self.assertEqual(snap["orientation"], 1536)
         self.assertEqual(browser_player_position(session, 1)["faceDirStamp"], snap["faceDirStamp"])
+
+    def test_browser_same_slot_player_lock_replaces_npc_for_self_and_observers(self):
+        state = PlayerInfoState(1)
+        session = SimpleNamespace(player_info_state=state, cur_x=3222, cur_z=3218, cur_level=0)
+        observer = SimpleNamespace(player_index=2)
+        for lock, index in ((state.set_face_entity, 42), (state.set_face_player, 0x10000 + 42)):
+            lock(42)
+            state.prepare_tick()
+            state.clear_pending()
+            for viewer in (None, observer):
+                snap = browser_player_position(session, 0, observer=viewer)
+                self.assertEqual(snap["interactionIndex"], index)
+        state.clear_face_player()
+        state.prepare_tick()
+        state.clear_pending()
+        self.assertNotIn("interactionIndex", browser_player_position(session, 0))
 
     def test_equipment_snapshot_respects_native_slot_visibility_and_unequip(self):
         state = PlayerInfoState(1)

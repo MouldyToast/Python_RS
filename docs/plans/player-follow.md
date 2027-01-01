@@ -9,19 +9,24 @@
   The [three-player tests](../../tests/test_player_follow.py) agree in both
   orders and when order alternates. Spells, NPCs and scenery keep their own
   approach rules.
-- [ ] **2. Player facing.** Carry the target kind and index through native
-  and browser updates, including first appearance and reset.
+- [x] **2. Player facing.** [PlayerInfoState](../../net/player_info.py) retains
+  the TSPS interaction index. Native FACE and browser rotation distinguish
+  a player from an NPC sharing the slot. Shared cleanup replaces direct
+  target clears. [Observer tests](../../tests/test_protocol_players.py)
+  cover first appearance, replacement and release. Explicit NPC re-facing
+  remains available. See [client controls](../reference/player-follow.md#player-facing).
 - [ ] **3. Interaction lifecycle.** Compare Ctrl overrides, leader teleport
   cancellation, visibility, delay and action replacement with TSPS. Preserve
   identity, life, readiness, area and plane checks.
 
 ## Next checkpoint
 
-Stage 2 is unstarted. Begin at [encode_face](../../net/player_masks.py).
-Compare the NPC-only encoder with revision 243 ActorFacing.decode
-(`br.at(ILzd;I)V`, player type 2) and the interaction target in
-[TSPS MovementQueue](https://github.com/RSPSApp/tsps/blob/d31fb6caddb8518b9cc27f9db02ecddbb388ac49/server/src/main/typescript/elvarg/game/model/movement/MovementQueue.ts).
-Trace the local, remote and first-add masks and
-[browser rotation](../../web/game/movement/PlayerMovementSync.js).
-Check a player and NPC sharing an index, late observers, replacement and
-reset in both clients. Keep the Stage 1 movement controls green.
+Stage 3 is unstarted. Begin at
+[InteractionDispatcher._handle_player](../../engine/interact/interaction_dispatcher.py)
+and trace the decoded Ctrl flag through initial Follow and subsequent routes.
+Compare [TSPS MovementQueue](https://github.com/RSPSApp/tsps/blob/d31fb6caddb8518b9cc27f9db02ecddbb388ac49/server/src/main/typescript/elvarg/game/model/movement/MovementQueue.ts)
+and its [Follow tests](https://github.com/RSPSApp/tsps/blob/d31fb6caddb8518b9cc27f9db02ecddbb388ac49/server/tests/player-follow.test.cjs).
+Check both run-toggle states, short same-plane leader jumps, range loss
+versus logout, delayed movement and replacement by unavailable options.
+Keep the initial visibility check separate from established Follow.
+Recheck movement and facing together on both clients.

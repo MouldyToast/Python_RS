@@ -34,6 +34,9 @@ establish that those slots travel in live snapshots.
    path steps can hold a delayed action at one. Distinguish cancellation on
    movement from ordinary frame progression. Drawing interpolates position
    between cycles without advancing the sequence for every draw.
+   [Player facing](player-follow.md#player-facing) resolves the current
+   interaction index against the local player, visible players or NPCs.
+   The shader and face sorting use the same resulting actor heading.
 3. [PlayerRenderer](../../web/render/player/PlayerRenderer.js) selects players
    and resolves bases and samples in `preparePoses`. Under crowd pressure a
    stationary, non-target remote player in the root view with no action can

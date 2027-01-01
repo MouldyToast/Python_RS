@@ -2,7 +2,7 @@ from api.combat.combat_commons import cancel
 from api.player_output.output import _send_player_spotanim
 from api.player_output.ui_api import if_close
 from engine.game.movement import clear_route
-from engine.interact.interaction_state import clear_interaction
+from engine.interact.interaction_state import clear_follow, clear_interaction
 
 
 def cancel_target(session):
@@ -20,7 +20,7 @@ def cancel_approach(session):
 
 
 def stop_follow(session):
-    session.follow_target = None
+    clear_follow(session)
     if session.target_x >= 0:
         clear_route(session)
 

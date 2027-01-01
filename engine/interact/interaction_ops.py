@@ -2,7 +2,7 @@ from engine.world import same_area
 from api.player.actions import replace_action
 from engine.game.inv import INV_INVENTORY
 from engine.game.movement import clear_route, set_route
-from engine.interact.interaction_state import InteractionState, NpcTarget
+from engine.interact.interaction_state import InteractionState, NpcTarget, clear_follow
 from engine.routefinder.reach_strategy import footprint_distance, reached
 
 INVENTORY_COMPONENT = 149 << 16
@@ -123,7 +123,7 @@ def _queue_npc_op(session, npc, world, op, event, key, info, *, attack, client_r
         return (same_area(session, npc) and target.is_present(world, session.cur_level)
                 and (op != "t" or inventory_source_matches(session, info)))
 
-    session.follow_target = None
+    clear_follow(session)
     session.interaction = InteractionState(
         kind="npc", op=op, bus_event=event, bus_key=key,
         bus_kwargs={"npc": npc, "info": info},

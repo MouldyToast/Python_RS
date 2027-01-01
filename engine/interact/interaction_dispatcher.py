@@ -151,6 +151,7 @@ class InteractionDispatcher:
             replace_action(session, self.bus)
             clear_route(session)
             session.follow_target = target
+            session.player_info_state.set_face_player(index)
         elif op == 4:
             self.send_message(session, "Trading is currently unavailable.")
         elif op == 8:

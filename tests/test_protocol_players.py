@@ -125,6 +125,86 @@ class PlayerUpdates(unittest.TestCase):
         self.other.clear_pending()
         self.assertTrue(self.local.encode_tick().endswith(self.other._ext_persistent_data))
 
+    def test_player_face_wire_local_remote_first_add_and_reset(self):
+        view, follower = self.local, self.other
+        self.sync()
+        follower.encode_tick()
+        follower.set_face_entity(1)
+        follower.prepare_tick()
+        self.assertTrue(view.encode_tick().endswith(bytes.fromhex("80 00 01 0001 00")))
+        follower.clear_pending()
+        follower.set_face_player(1)
+        follower.set_walk(1, 0)
+        follower.prepare_tick()
+        block = bytes.fromhex("80 00 02 0001 00")
+        self.assertTrue(follower.encode_tick().endswith(block))
+        self.assertTrue(view.encode_tick().endswith(block))
+        follower.clear_pending()
+        follower.set_face_player(1)
+        follower.prepare_tick()
+        self.assertIsNone(follower.pending_face_entity)
+        self.assertEqual(follower._ext_tick_flags, 0)
+        late = self.add(3)
+        self.assertTrue(late.encode_tick().endswith(block[1:]))
+        # Admit the late observer on both existing sessions before the reset.
+        view.encode_tick()
+        follower.encode_tick()
+        late.clear_pending()
+        follower.set_face_entity(-1)
+        follower.prepare_tick()
+        for observer in (view, follower, late):
+            self.assertTrue(observer.encode_tick().endswith(bytes.fromhex("80 18")))
+        follower.clear_pending()
+        self.assertIsNone(follower.active_face_entity)
+        self.assertFalse(follower._ext_first_add_data.endswith(block[1:]))
+
+    def test_reselecting_leader_in_one_tick_keeps_only_the_persistent_lock(self):
+        self.sync()
+        actor = self.local
+        actor.set_face_player(2)
+        actor.prepare_tick()
+        actor.clear_pending()
+        actor.clear_face_player()
+        actor.set_face_player(2)
+        actor.prepare_tick()
+        self.assertIsNone(actor.pending_face_entity)
+        self.assertEqual(actor._ext_tick_flags, 0)
+        self.assertTrue(actor._ext_first_add_data.endswith(bytes.fromhex("00 02 0002 00")))
+        actor.clear_pending()
+        actor.clear_face_player()
+        actor.set_face_player(3)
+        actor.prepare_tick()
+        self.assertEqual(actor._ext_tick_data, bytes.fromhex("00 02 0003 00"))
+
+    def test_same_slot_npc_replacement_survives_follow_cleanup(self):
+        self.sync()
+        actor = self.local
+        actor.set_face_player(2)
+        actor.prepare_tick()
+        actor.clear_pending()
+        actor.set_face_entity(2)
+        actor.clear_face_player()
+        actor.prepare_tick()
+        self.assertEqual(actor.active_face_entity, 2)
+        self.assertTrue(actor.encode_tick().endswith(bytes.fromhex("80 00 01 0002 00")))
+
+    def test_player_target_wins_over_stale_square_and_angle_replaces_reset(self):
+        self.sync()
+        actor = self.local
+        actor.set_face_square(3201, 3200)
+        actor.set_face_player(0x123)
+        actor.prepare_tick()
+        self.assertTrue(actor.encode_tick().endswith(bytes.fromhex("80 00 02 0123 00")))
+        actor.clear_pending()
+        actor.set_face_entity(-1)
+        actor.set_face_square(3201, 3200)
+        actor.prepare_tick()
+        self.assertTrue(actor.encode_tick().endswith(bytes.fromhex("80 10 8600")))
+        self.assertIsNone(actor.active_face_entity)
+        actor.clear_pending()
+        actor.prepare_tick()
+        self.assertEqual(actor._ext_tick_flags, 0)
+
     def test_mask_layout_and_count_boundaries(self):
         from net import player_masks as masks
         from net.player_resolution import write_skips

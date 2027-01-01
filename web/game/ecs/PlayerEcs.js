@@ -132,7 +132,7 @@ function advancePath(player, blocked) {
         return;
     }
     const orientation = movementOrientation(path.x, path.z, x, z, path.targetRot);
-    const interacting = player.faceNpc >= 0;
+    const interacting = player.interactionIndex >= 0;
     if (!interacting) path.targetRot = orientation;
     const length = 1 + path.queue.length;
     let speed = !interacting && path.rotation !== orientation && (player.turnSpeed ?? 32) !== 0 ? 2 : 4;

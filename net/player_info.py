@@ -100,11 +100,10 @@ class PlayerInfoState:
         # combat (combat.py):
         self.pending_hitsplats = []    # [(hitmark_type, value, delay)]
         self.pending_headbar = None    # (headbar_type, fill 0..30)
+        # None means no update. A reset is -1. Player slots have the TSPS
+        # interaction offset and NPC slots are unmodified.
         self.pending_face_entity = None
-        self.active_face_entity = None     # persistent face-lock (survives clear_pending)
-            # FACE_PATHINGENTITY (Session B): None = no block this tick,
-            # -1 = reset (stop face-locking), >= 0 = NPC world slot to
-            # face-lock onto. The lock persists client-side until reset.
+        self.active_face_entity = None
         self.render_face_dir = None
         self.active_face_angle = 0     # persistent face angle (0-2047,
                                        # 0=S 512=W 1024=N 1536=E — rsprot
@@ -119,10 +118,6 @@ class PlayerInfoState:
                                        # prepare_tick when player is stationary
                                        # (mirrors PlayerFaceSquareProcessor).
         self.pending_face_angle = None  # integer 0-2047; one-shot Kind.Angle
-        self._carry_face_angle = None   # angle that lost the FACE slot
-                                        # to an entity un-face this tick;
-                                        # replayed next tick
-                                       # emission for the tick buffer.
         self.worn_objs = [None] * 12   # obj id per rendered wearpos 0-11
         self.hidden_wearpos = set()    # identkit slots hidden by worn
                                        # items' wearpos2/wearpos3
@@ -247,22 +242,33 @@ class PlayerInfoState:
         if sequence is not None and self.last_sequence is sequence:
             self.set_sequence(-1)
 
-    def set_face_entity(self, npc_index):
-        """Queue a FACE (FacePathingEntity) extended-info block — the
-        player model turns toward and tracks the NPC in world slot
-        `npc_index` until reset with -1. (rsmod faces the target at
-        OPNPC click time: api/net OpNpcHandler `player.faceNpc(npc)`.)"""
-        self.pending_face_entity = npc_index
-        # Invalidate the diff tracker: an explicit set_face_entity call
-        # is a one-shot request (rsmod faceNpc at click time) and must
-        # ALWAYS encode — the client drops its face-target on movement,
-        # so suppressing a same-value re-face (e.g. casting at an NPC
-        # you fought before) leaves the player never turning. The diff
-        # check still dedupes the bare `pending_face_entity = -1`
-        # cancel writes, which bypass this setter on purpose.
-        self._known_face_entity = None
-        # Track persistent state so late-joining observers can see it
-        self.active_face_entity = npc_index if npc_index >= 0 else None
+    def set_face_player(self, index):
+        """Keep Follow locked without resending an unchanged target each tick."""
+        target = masks.PLAYER_INTERACTION_OFFSET + index
+        if self.active_face_entity != target or self.pending_face_entity == -1:
+            self.set_face_entity(target)
+
+    def clear_face_player(self):
+        target = self.active_face_entity
+        if target is not None and target >= masks.PLAYER_INTERACTION_OFFSET:
+            self.set_face_entity(-1)
+
+    def set_face_entity(self, index):
+        """Queue an interaction index or -1 to release the current lock."""
+        self.pending_face_entity = index
+        # Follow can be cleared and reselected during one input pass. Compare
+        # its final slot with the last published one. Keep explicit NPC
+        # re-facing and explicit resets, even when the slot is unchanged.
+        if index == self._known_face_entity:
+            if index >= masks.PLAYER_INTERACTION_OFFSET:
+                self.pending_face_entity = None
+            else:
+                self._known_face_entity = None
+        self.active_face_entity = index if index >= 0 else None
+        if index >= 0:
+            self.pending_face_square = None
+            self.pending_face_angle = None
+            self.render_face_dir = None
 
     def set_face_square(self, tx, tz, tw=1, tl=1):
         """Queue a FACE_SQUARE request — the player turns to face the
@@ -371,14 +377,6 @@ class PlayerInfoState:
         # Cache appearance if dirty
         if self.needs_appearance or self._cached_appearance is None:
             self._cached_appearance = self._build_appearance()
-        # Angle carried from last tick (lost the FACE slot to a
-        # legitimate un-face) — replay unless something newer is
-        # pending this tick.
-        if (self._carry_face_angle is not None
-                and self.pending_face_angle is None
-                and self.pending_face_square is None):
-            self.pending_face_angle = self._carry_face_angle
-        self._carry_face_angle = None
         # --- FaceSquare resolution (OpenRune PlayerFaceSquareProcessor) ---
         # Convert pending_face_square → pending_face_angle when the player
         # is stationary.  Entity face takes priority over angle face
@@ -387,13 +385,9 @@ class PlayerInfoState:
             has_moved = (self.pending_walk_dir >= 0 or
                          self.pending_run_dir >= 0)
             if not has_moved:
-                # Only a REAL pending entity face (>= 0) outranks an
-                # angle face. A pending UN-face (-1 — the face-lock
-                # reset the dispatcher sends on every loc click) must
-                # not block it: -1 is "stop facing an entity", which
-                # is exactly when an angle face should apply.
-                if (self.pending_face_entity is None
-                        or self.pending_face_entity < 0):
+                # A live entity takes the single FACE block. A new square
+                # replaces a reset on this tick (TSPS EntityMirror.applyPlayer).
+                if self.pending_face_entity == -1 or self.active_face_entity is None:
                     tx, tz, tw, tl = self.pending_face_square
                     px = getattr(self, '_cur_x', 0)
                     pz = getattr(self, '_cur_z', 0)
@@ -403,6 +397,8 @@ class PlayerInfoState:
                     dz = (tz * 2 + tl) - (pz * 2 + 1)
                     if dx != 0 or dz != 0:
                         self.pending_face_angle = self._movement_angle(dx, dz)
+                        self.pending_face_entity = self.active_face_entity = None
+                        self._known_face_entity = -1
                 self.pending_face_square = None
             # If still moving, keep pending_face_square for next tick.
 
@@ -465,17 +461,10 @@ class PlayerInfoState:
             tick[masks.EXT_FACE] = masks.encode_face(self.pending_face_entity)
             self._known_face_entity = self.pending_face_entity
             self.active_face_entity = self.pending_face_entity if self.pending_face_entity >= 0 else None
-        if self.pending_face_angle is not None:
-            if masks.EXT_FACE not in tick:
-                tick[masks.EXT_FACE] = masks.encode_face_angle(
-                    self.pending_face_angle, instant=False)
-                self.active_face_angle = self.pending_face_angle
-                self.render_face_dir = (monotonic(), self.pending_face_angle)
-            else:
-                # Slot went to a (legitimate) entity un-face this
-                # tick — carry the angle so next tick's frame turns
-                # the player.
-                self._carry_face_angle = self.pending_face_angle
+        elif self.pending_face_angle is not None:
+            tick[masks.EXT_FACE] = masks.encode_face_angle(self.pending_face_angle, instant=False)
+            self.active_face_angle = self.pending_face_angle
+            self.render_face_dir = (monotonic(), self.pending_face_angle)
         if (self.pending_move_speed >= 0
                 and self.pending_move_speed != self._known_move_speed):
             tick[masks.EXT_MOVE_SPEED] = masks.encode_move_speed(

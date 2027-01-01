@@ -110,7 +110,6 @@ class KbdInstanceScript(InstanceScript):
         def steps(p):
             yield 1
             stop_action(p, self.server.bus)
-            p.follow_target = None
             p.player_info_state.set_sequence(2140)
             yield 1
             if lever.active:

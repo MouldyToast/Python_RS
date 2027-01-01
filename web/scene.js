@@ -831,8 +831,9 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         return local.serverId === id ? local : players.get(id);
     }
 
+    const actorTargets = {renderer, playerById, getNpc: id => npcs.get(id)};
     const projectileEndpoints = {
-        renderer, actorPosition, playerById, getNpc: id => npcs.get(id),
+        ...actorTargets, actorPosition,
         ground(x, z, plane, id) {
             const deck = renderer.worldEntityOverlays.get(id);
             if (id !== undefined && !deck) return 0;
@@ -1404,7 +1405,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             if (changed) scheduleDraw();
         },
         get playerActors() { return [local, ...players.values()]; },
-        get playerInteractionTargets() { return npcs; },
+        playerInteractionTargets: actorTargets,
         playerAnimController: playerRenderer.animationController,
         seqTypeLoader: playerRenderer.seqTypeLoader,
         advanceNpcs,

@@ -17,6 +17,7 @@ def process_follow(session, players):
     if not player_target_present(session, players, target.player_index, target):
         stop_follow(session)
         return
+    session.player_info_state.set_face_player(target.player_index)
     if is_delayed(session):
         return
 
