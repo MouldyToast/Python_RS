@@ -310,14 +310,21 @@ def name_hash(name):
     return h
 
 
-def read_smart2or4(data, pos):
-    """Read a Jagex 2-or-4 byte smart value."""
-    if data[pos] < 0x80:
-        val = struct.unpack_from(">H", data, pos)[0]
-        return val, pos + 2
-    else:
-        val = struct.unpack_from(">I", data, pos)[0] & 0x7FFFFFFF
-        return val, pos + 4
+_unpack_u16 = struct.Struct(">H").unpack_from
+_unpack_u32 = struct.Struct(">I").unpack_from
+
+
+def read_smart2or4(data, pos, nullable=False):
+    """Read an index smart (ze.dp) or nullable sprite (ze.df).
+
+    Only the two-byte encoding of 32767 can mean null.
+    """
+    if pos < 0:
+        raise IndexError("negative smart offset")
+    if data[pos] < 128:
+        value = _unpack_u16(data, pos)[0]
+        return (-1 if nullable and value == 32767 else value), pos + 2
+    return _unpack_u32(data, pos)[0] & 0x7FFFFFFF, pos + 4
 
 
 def read_short_smart(data, pos):

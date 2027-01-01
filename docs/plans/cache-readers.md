@@ -1,6 +1,6 @@
 # Revision 243 Cache and Definition Reader Migration
 
-**rev243_pure_python · Stage 1 verified · Stage 2 next**
+**rev243_pure_python · Stage 2A verified · Stage 2B next**
 
 **End goal · Zero server dependency on `osrs-dumps`.** Keep
 [`data/osrs-dumps`](../../data/osrs-dumps) in Git for AI tracing, manual
@@ -16,22 +16,24 @@ benchmark tools, protocol redesign and revision upgrades outside this plan.
 
 ## Current checkpoint
 
-**Stage 2 · Binary and smart readers.** Start with
-[read_smart2or4](../../api/cache/cache_store.py) and the
-[primitive controls](../evidence/cache-readers.md#primitive-readers-and-boundaries).
-Use the [verified D2 paths](../evidence/cache-readers.md#client-evidence)
-and packed cache 2796. Recheck identities and mappings before comparison.
+**Stage 2B · Short and incremental smarts.** Begin with
+[read_short_smart and read_incr_short_smart](../../api/cache/cache_store.py).
+Recheck the [D2 and cache pins](../evidence/cache-readers.md#inputs-and-reproduction)
+and [primitive controls](../evidence/cache-readers.md#other-primitive-controls).
+Keep the [2A contracts](../evidence/cache-readers.md#large-smart-dispatch).
 
-1. Trace signed, unsigned and nullable reads through definitions, map
-   cursors, DB and chat. Compare Buffer (`ze`) operations against live calls
-   and injected bytecode. Distinguish `ze.dp(I)I` from `ze.df(B)I` at 32767.
-2. Characterise values, offsets and errors at each boundary and truncated
-   prefix. Cover [sparse NPC icons](../evidence/cache-readers.md#items-npcs-scenery-and-maps)
-   and signed CP1252. Establish matched costs before editing.
-3. Consolidate only equivalent semantics. Preserve hot scenery loops,
-   caller-specific errors, packet framing and the
-   [validated disk boundary](../evidence/cache-readers.md#stage-1-verification).
-   Replay every affected record and apply the implementation checks below.
+1. Follow [scenery](../../engine/map/map_loader.py), NPC icon indices,
+   [DB](../../api/cache/db_repository.py) and [Huffman](../../net/huffman.py)
+   through their callers and failures. Compare Buffer readUShortSmartAlias
+   (`ze.dy(I)I`), readVarShort (`ze.dq(B)I`), signed variants and
+   readVarIntLeb128 (`ze.mc(Lze;I)I`) against live calls and injected code.
+2. Reproduce boundaries, overflow, non-minimal encodings and every truncated
+   prefix with cursor checks before editing. Measure the one-byte scenery
+   branch and the complete loaders. Consolidate equivalent arithmetic
+   while retaining contextual failures, packet framing and bit order.
+3. Independently replay affected groups, placements, DB rows, schemas,
+   sailing projections and chat vectors. Repeat the disk, world, startup,
+   cost and client gates below. Leave table acquisition to Stage 3.
 
 ## Runtime boundary
 
@@ -68,7 +70,11 @@ satisfy a row without a rewrite. Keep one responsibility active at a time.
 |---|---|---|
 | 0 | Audit complete. [Inventory and controls](../evidence/cache-readers.md) establish the disk failure and classify later work. | [Startup observations](../evidence/cache-readers.md#observed-startup-reads) identify repeated work. No reader retired. |
 | 1 | [Disk and sector chains verified](../evidence/cache-readers.md#stage-1-verification). CacheStore recovered 24/19 with every earlier success unchanged. | One validated walk covers both headers. Removed duplicate index counting and the unused master-slot wrapper. Raw HTTP ranges remain separate. Shutdown releases the world store. |
-| 2 | Binary and smart readers. Check widths, signs, byte order, offsets, sentinels, strings, smart boundaries, truncation, nullable sprites, sparse NPC icons and signed CP1252 bytes. | Merge only equivalent operations. Check cursor movement and temporary slices. Protect the optimised map loops. |
+| 2A | [Large smarts verified](../evidence/cache-readers.md#stage-2a-verification). All packed indexes and affected NPC and world fields matched the injected client. Synthetic sparse, repeated and nullable slots corrected. | One read_smart2or4 replaces NPC and world arithmetic. Keep contextual errors and separate packet writers. |
+| 2B | Short and incremental smarts, signed variants, DB smart types and counts, packed IDs and Huffman lengths. Replay archive 5, DB, sailing and chat. | Check overflow, malformed prefixes and cursor/error contracts. Preserve the fast scenery branch, separate packet framing and bit state. |
+| 2C | Fixed-width integers and provider dispatch. Check signed and unsigned bytes, shorts, mediums, ints and longs, model IDs, wear slots, transforms and every skipped field. | Consolidate equivalent scalar reads. Verify byte order, cursor bounds, truncation and signedness against every affected projection. Preserve bulk, terrain and collision paths. |
+| 2D | NUL strings, signed CP1252 bytes and group hashing. Replay entities, enums, DB and chat, including malformed and absent terminators. | Consolidate equivalent scans and conversions. Check null, hidden, skipped and protocol strings separately. |
+| 2E | Close the binary inventory. Verify protocol and offline exceptions, startup, both clients and the combined population and cost controls. | Repeat repository and alias searches. Resolve remaining equivalent readers and bypasses before Stage 3. |
 | 3 | JS5 tables, containers and splitting. Verify CRCs, versions, decompression, every affected file ID and byte, raw transport and standard-library codecs. Move chat to packed Huffman 10/1 after table and codec checks. | Investigate eight config index parses at startup. Check lifetime and optional CRCs before sharing. Validate totals before removing the unused length pass. Retire the runtime Huffman file read. |
 | 4 | Varbits and inventories. Reconcile all 19,926 tuples and 1,037 capacities, missing IDs, names, long markers and save bounds. Defer general inventory parameters to Stage 5. | Reuse the packed readers. Remove duplicate runtime tuples, symbol scans and dump size checks. Preserve offline snapshots. |
 | 5 | Enums, structs and parameters. Start with typed 249 lists including longs and inventory parameters. Check struct and parameter defaults, quoted symbols, enum order, repeated keys and lookup semantics. | Replace runtime dump lookups. Share equivalent typed reads and avoid repeated full splits for single lookups. Preserve the first matching entry where the client uses it. |

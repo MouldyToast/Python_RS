@@ -5,10 +5,11 @@ Field widths and defaults follow the existing browser WorldEntityType decoder
 and movement rules remain the responsibility of their respective consumers.
 """
 
+import struct
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from api.cache.cache_store import ArchiveIndex, CacheStore, read_group_files
+from api.cache.cache_store import ArchiveIndex, CacheStore, read_group_files, read_smart2or4
 
 CONFIG_ARCHIVE = 2
 WORLD_ENTITY_GROUP = 72
@@ -60,12 +61,11 @@ class _Buffer:
         return value
 
     def big_smart(self) -> int:
-        if self.offset >= len(self.data):
-            raise self.error("unexpected end of file")
-        if self.data[self.offset] & 128:
-            return self.integer(4) & 0x7fffffff
-        value = self.integer(2)
-        return -1 if value == 32767 else value
+        try:
+            value, self.offset = read_smart2or4(self.data, self.offset, nullable=True)
+        except (IndexError, struct.error) as error:
+            raise self.error("unexpected end of file") from error
+        return value
 
 
 # opcode -> (property, byte width, signed)

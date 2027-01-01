@@ -2,7 +2,8 @@
 
 Controls for the [migration plan](../plans/cache-readers.md) on
 `rev243_pure_python`. The [Stage 1 replay](#stage-1-verification)
-supersedes the original disk findings. The remaining definition comparisons
+supersedes the original disk findings. [Stage 2A](#stage-2a-verification)
+supersedes the large smart and NPC icon findings. Other definition comparisons
 are the Stage 0 audit of `ed7c04add5d256ae9dda3ef2cab7a28c0485560f`.
 Runtime dump migration remains open.
 
@@ -381,7 +382,252 @@ No isolated startup speedup is established. The 435.6 MiB lower median
 after shutdown reflects release of the wider world graph. It is not a
 saving during gameplay or a measurement of disk cache payload alone.
 
+## Stage 2A verification
+
+### Large smart dispatch
+
+All [input pins](#inputs-and-reproduction), the Git dump tree, the three
+extra references and the generated manifest matched again. The three
+ZIPs had unique paths and passed CRC checks. D2 bundle verification passed
+and the 2,499 named files matched by path and contents. Rechecked
+Client.init, GameEngine.startThread and Client.getRevision against the
+injected JAR. The third integer is 243. Use D2 for this replay. The upgrade notes
+describe a historical build.
+
+Follow the [client lookup procedure](#client-evidence). The raw descriptors
+below match the declaration index and the injected classes. Inspect with
+OpenJDK 21 javap -p -s -c or Textifier. For the live control use the
+injected JAR with tools/runtime/*, compiling the small probes in the
+default package so they can call the package-private constructors.
+No remapping, overlays or client launch is required.
+
+- IndexDataBase.decodeIndex (`vs.nz(Lvs;[BB)V`) runs on the non-null
+  Archive.loadIndex (`vv.br([B)V`) and Archive.write
+  (`vv.lc(Lvv;I[BZZI)V`) paths above. Exclude the null-only
+  `vs.co` and `vv.ab`. At protocol 7 the order is group count, group
+  deltas, intervening columns, all file counts, then file deltas reset
+  per group. The four Buffer.readLargeSmart (`ze.dp(I)I`) calls pass
+  1940228682. Bytecode offsets in execution order are 272, 1068, 770
+  and 1195. The method's cleaned descriptor omits its argument.
+- Buffer.readNullableLargeSmart (`ze.df(B)I`) and readLargeSmart peek
+  the signed byte at `ze.ak * -836564043`. Negative selects readInt
+  (`ze.cu(I)I`) masked with 0x7fffffff. Otherwise readUnsignedShort
+  (`ze.ce(B)I`) returns the two bytes unsigned. Both reads are big-endian.
+  Only the latter branch of df converts 32767 to −1. In particular,
+  `80007fff` returns 32767 even for sprites. Width must survive until
+  the sentinel check.
+- NPCComposition.getNpcDefinition (`mt.ax(II)Lpv;`) takes 9/id, then
+  `pv.<init>(Lze;I)V` case 102 reads the unsigned mask and replaces
+  both arrays. Visit low bits first through the highest set bit. A gap
+  writes −1 to both fields without reading bytes. A set bit calls df
+  with −23 at 1301, then Buffer.readSmartMinusOne (`ze.dl(I)I`) with
+  −2000755960 at 2215, followed by I2S. Its unsigned byte minus 1 or
+  unsigned short minus 32769 equals Buffer.readUShortSmartAlias
+  (`ze.dy(I)I`) minus 1 throughout −1…32766. The decompiled Object
+  array casts are misleading. The stores are IASTORE and SASTORE.
+- WorldEntityConfig.getWorldEntityConfig (`jk.al(II)Loc;`) takes 72/id.
+  In `oc.<init>(Lze;I)V` case 26 the call at 535 passes −63 to df.
+  Both df guards permit the sentinel path. Decode minimapSpriteId
+  (`oc.bl`) with signed 32-bit multiplication by 104962519, the inverse
+  of −1101829657 used by the constructor.
+- On truncation an empty peek fails before advancing. After a successful
+  peek the JVM updates its encoded cursor **before** loading the bytes.
+  Thus `7f` fails at offset 2 and `80` fails at 4 for large smarts.
+  Python returns a new offset only on success. Keep IndexError for absent
+  peeks and struct.error for incomplete payloads. The world adapter
+  raises ValueError with file and original offset. NPCs retain IndexError
+  for incomplete short graphics and indices and struct.error for a
+  truncated wide graphic. A negative offset previously let Python read
+  from the end (`0013` at −2 returned 19/0). The JVM rejected it at −2.
+  Reject it before indexing. No production caller supplies a negative cursor.
+
+### Callers and limits
+
+[CacheStore's module](../../api/cache/cache_store.py) owns one large
+smart operation. ArchiveIndex keeps ordinary mode at all four call sites.
+[World entities](../../api/cache/world_entity_repository.py) retain the
+cursor and contextual failure adapter. [NPCs](../../engine/game/npc_type_decoder.py)
+reuse the graphic and short readers and the existing pair list. The
+empty projection covers both absent and explicitly empty arrays. No
+Python consumer tests the distinction or indexes a compressed list.
+The [browser NPC decoder](../../web/rs/config/npctype/NpcType.js) still
+compacts holes in its own input. Its [buffer](../../web/rs/io/ByteBuffer.js)
+does handle the nullable sentinel. Leave WebGL unchanged.
+
+- Repeated the [caller searches](#caller-recheck), including imports,
+  attributes, literals, 32769 and high-bit masks. ArchiveIndex supplies
+  DB schemas/rows, inventory, tournament enums, workbench configs/sounds,
+  world entities, varbits, NPCs, items, scenery, maps, the browser manifest
+  and offline texture profiling. These retain their own missing-data,
+  CRC and lifetime policies. No duplicate Python large-smart decoder,
+  alias registration or icon fallback was found.
+- GameServer validates sailing hulls before DB and map setup. A malformed
+  world sprite aborts construction and the owner closes the store. Scene
+  resolution feeds deck, gangplank, shipyard and static ships. NpcWorld
+  receives definitions after map publication and before spawns and combat
+  registration. A truncated icon aborts that record, the bulk loader logs
+  and tries the next file. No changes to NPC movement, combat, sailing,
+  transforms, browser snapshots, dump fallback, save policy or cleanup.
+  Record-level missing terminators and unknown opcodes remain separate
+  from truncated fields. The NPC loop can still accept an EOF prefix.
+- Native JS5 framing and browser raw ranges do not decode these smarts.
+  Face-target packet writers in player masks and NPC codecs choose a
+  canonical width. Keep those, ISAAC opcodes, DB packed IDs, Huffman bit
+  state, incremental loc deltas and the scenery one-byte path separate.
+  Independent packet controls fed prefixes of `80123456789abcde` after
+  one consumed byte through 17 JagBuf and 7 PacketBuffer numeric reads.
+  All values and cursors agreed with the declared byte permutations and
+  signs. JagBuf g3 variants consume partial bytes, other numeric reads
+  commit only on success. BytesIO consumes the available prefix before
+  BufferError. For missing NUL, JagBuf preserves its offset and PacketBuffer
+  consumes to EOF. Both kept Latin-1 on `80819f00`.
+
+### Population replay
+
+Repeat the [sector walk](#complete-snapshot) on both versions with
+admission off. Independently consume each reference to exhaustion using
+u2 followed by another u2 when bit 15 is set. Record every start, value
+and end and compare in order with the production reader in both CRC modes.
+Check all group names, CRCs, versions, sizes and ordered IDs. Use the
+[independent inflate and stripe procedure](#reference-tables-compression-and-splitting).
+The optional file-name tail is consumed by the control only.
+
+| Compared population | Missing | Extra | Changed |
+|---|---:|---:|---:|
+| 23 references, 1,022,633 short and 5 wide smart reads per mode | 0 | 0 | 0 |
+| 121,759 ordinary groups, 488,228 unique sectors | 0 | 0 | 0 |
+| 779,097 ordered files and bytes | 0 | 0 | 0 |
+| 17,005 NPCs, 1,791,733 bytes | 0 | 0 | 0 |
+| 14 world entities, 449 bytes | 0 | 0 | 0 |
+
+Both reference holes and 63,452 ordinary holes stayed absent. The
+ordinary stream and master retained the Stage 1 hashes. For every file
+in archive/group/file order hash big-endian u1 archive, u4 group,
+u4 file, u4 length and contents. SHA-256 was
+`7b2358b40b835996ef630898756a4ccaeac3ab84c5571eae32d7314e90392ed0`.
+
+Execute the actual injected decodeIndex on each raw reference with a
+concrete empty subclass of vs calling super(false,false) and a negative
+guard. Emit big-endian 32-bit archive, group, CRC, count and each file ID
+from bu, bp, bx and be in group order. JVM and independent streams were
+byte-identical, SHA-256
+`e5154a6714c952c6c23d016dfdcf832da6e06767787d4a744b7fb7d577771d83`.
+For every independently split record construct ze(byte[]) then pv or oc
+with its ID. Compare final offset, headIconArchiveIds (`pv.em`),
+headIconSpriteIndex (`pv.ey`) or minimapSpriteId. All matched. The 77
+icon pairs still use 440 or 5529. World sprite IDs were −1 or 7288–7292.
+On the Python side compare ordered bulk results, every dataclass field
+and return-frame cursors against the baseline and singular decoders.
+Both groups ended exactly and sailing boat validation passed. The JVM field comparison
+is limited to the affected projections.
+
+[Regression vectors](../../tests/test_cache_smarts.py) exercise both
+widths, every truncated field prefix, all 256 masks, the following
+opcode, bad-record isolation, protocol 7 counts and deltas and independent
+packet writer bytes. Before editing, 247 masks lost holes. The injected
+constructor confirmed `66027fff0100` gives [(-1,−1),(−1,0)] instead of
+[(32767,0)], `6601000501660000` clears the pair instead of retaining it,
+and `66010005016602000a0000` replaces the first list with [(-1,−1),(10,−1)].
+These corrections affect synthetic inputs only in this comparison.
+A second sweep executed all 256 masks through the injected constructor
+with mixed widths. For slot j use vector (mask+j) modulo 9 in fixture
+order, index ffff for odd slots and 00 for even, then opcode 12, size 3
+and terminator. All pairs and cursors matched. Both Python modes also
+passed all 32,768 possible short values and their wide encodings.
+
+### Other primitive controls
+
+The following were reproduced before editing. They are open under the
+[remaining checkpoints](../plans/cache-readers.md#delivery-order).
+
+- `ffff` alone gives 32767/2 for the ordinary short smart and fails for
+  incremental. Appending 00 gives 32767/3. With 65,539 repeats of ffff
+  and a final 00, Python gave 2147516413 and injected `ze.dq(B)I` gave
+  −2147450883, both ending at 131079. The bytecode uses integer IINC,
+  despite the decompiled short. Check overflow policy in scenery before
+  changing it. Bare 80 gave struct.error in cache helpers, IndexError
+  in Huffman and ValueError for the world sprite.
+- Item `0d7f0e801bff00` gave 127, −128, −1. Item `2d800000000000`
+  gave model 2147483648. Truncated loc `070180` produced model −128.
+  Check provider selection, signed widths and skipped fields in 2C.
+  The Stage 0 long parameter fixture produced an empty string at key 1
+  for both item and NPC. Typed parameter dispatch belongs to Stage 5.
+- NPC `0280819f0000` gave euro, U+FFFD and Ÿ. World string `80819f00`
+  gave three control characters. Individual hashes for €, Ÿ and é were
+  8364, 376 and 233. Recheck CP1252 and signed conversion in 2D.
+
+### Matched large smart costs
+
+Use the [Stage 1 environment](#matched-costs) with baseline
+`261786de3cc1cfc6de7c5560a7c395c04cbc09c3`. After the initial pre-edit measurements, repeat baseline,
+candidate, candidate, baseline in fresh processes against the same
+extraction. Use a Git export of api and engine for the original modules.
+Time all 25 reference slots with CRCs once on a fresh store, then seven
+times warm. In each process take the median of seven timeit batches per
+primitive, five for bulk NPCs. Report medians across processes in ms.
+
+| Work per batch | Stage 1 | Stage 2A |
+|---|---:|---:|
+| Fresh index pass | 229.90 | 166.17 |
+| Warm index pass | 156.18 | 151.38 |
+| 1,000,000 short reads of 7ffe | 96.22 | 90.39 |
+| 1,000,000 wide reads of 80007fff | 114.52 | 102.19 |
+| World cursor over 100,000 alternating pairs | 41.20 | 25.59 |
+| 50,000 NPCs with 660101b80100 | 107.16 | 107.76 |
+| All NPCs including index and split | 196.27 | 201.11 |
+
+Prebound Struct operations avoid per-call lookup and the world
+reader’s temporary slices. A trial of indexing both bytes took
+85.06 ms versus 84.24 ms for bound short unpack without the negative
+offset check. Keep the checked bound version. The NPC timing includes
+the cost of preserving slots. The two bulk candidate medians were
+214.66 and 187.56 ms. Fresh baseline passes ranged from 169.82 to
+289.98 ms. These small samples do not establish an integrated speedup
+or sustained slowdown. After collection a further warm index pass
+under tracemalloc left 6,224 bytes and peaked at 17,274,797 bytes in
+both builds. No new data cache.
+
+Repeat [startup and release](#startup-and-release) with three separate
+sequential processes per build, original first, using -B, hash seed 42,
+fresh price copies, prepared local key and disabled dump pickle load/save.
+Time only OsrsServer construction. Both versions had 2,975 misses,
+nine hits and 13,621,858 admitted bytes on every run.
+
+| Median | Stage 1 | Stage 2A |
+|---|---:|---:|
+| Ready (seconds) | 23.673 | 24.109 |
+| Ready VmRSS (KiB) | 1,000,388 | 1,000,360 |
+| Ready VmHWM (KiB) | 1,001,608 | 1,001,580 |
+| VmRSS after stop and two collections (KiB) | 550,232 | 550,192 |
+
+Ranges overlapped (23.534–24.285 and 24.045–24.917 seconds). Game
+and store weak references cleared in all six runs. No material memory
+change or startup gain established.
+
+### Integration checks
+
+- With only the download stream substituted, first install matched all
+  25 cache files. Default reuse and explicit selection required no further
+  download. The focused disk, installation, smart, world entity, static
+  and parallel suites passed 72 tests including cancellation and rollback.
+- On cache 2796 the original sequential and final zero/four worker runs
+  had identical gc_probe scenery, water and collision digests across
+  256,587 zones. All 2,964 map reads were unique and on the coordinator
+  in each run. One preparation each took 15.91, 17.36 and 19.55 seconds
+  on this GIL build. Keep the existing worker policy.
+- With four workers, ephemeral loopback port and isolated saves,
+  NativeClientR243 reached (3222,3218,0) twice on the same account.
+  After stop all handles closed and both owners were collectible.
+- `python -m tools.verify --full` with the pinned rsprox comparison and
+  cached Chromium 149.0.7827.0 passed 635 Node and 2,737 Python tests.
+  The separate live first, Play, Escape and mobile sequence passed on
+  one account. Zero failures, errors or skips. No manual RuneLite or
+  hardware GPU acceptance is implied.
+
 ## Binary and JS5 comparisons
+
+These are Stage 0 observations. See [the large smart replay](#stage-2a-verification)
+for current sentinel, cursor and icon behaviour.
 
 ### Reference tables, compression and splitting
 
@@ -657,13 +903,13 @@ fields, aliases and postprocessing need their own controls.
 | [NPCs](../../engine/game/npc_type_decoder.py) 2/9, 17,005 | 14,101 names, 9,384 sizes, 17,005 visible levels | Defaults include size 1, level −1 and animation −1. Preserve models, directional sequences, transforms 106/118, operation conditions, stats and movement defaults for NpcWorld, occupancy, bosses, fishing, sailing, commands and browser snapshots. Server movement/combat overrides are separate. |
 | [Scenery](../../engine/map/map_loader.py) 2/6, 63,934 | 30,783 names, 15,061 widths, 14,358 lengths | Default 1×1, walk mode 2, projectile blocking true. Keep grouped models, operations, selectors, 77/92 short and 97/98 wide transforms, null and explicit fallback. Conditional operations and params can be skipped without being represented. LocWorld, interaction dispatcher, climb links, doors, ladders, sailing and browser selectors share the result. |
 
-- **Repair NPC icon slots when touching the reader.** Opcode 102 uses the
-  bit length for array size and writes −1 in holes. Python appends only
-  present pairs and misses the short 32767 sprite sentinel. For
+- **[Repaired in Stage 2A](#population-replay).** Opcode 102 uses the
+  bit length for array size and writes −1 in holes. Python previously appended only
+  present pairs and missed the short 32767 sprite sentinel. For
   `66027fff0100` Python returned `[(32767, 0)]`. The client fields give
   `[(-1,-1),(-1,0)]`. Actual decoded graphic IDs were 440 (47) and
   5529 (30). The fixture establishes a format gap, without evidence of an
-  affected live icon. Confirm consumers before changing the public shape.
+  affected live icon.
 - Bulk item and NPC paths log missing data or return empty tables, skip
   exceptions per record and can retain prefixes on unknown opcodes.
   `load_loc_types` checks CRC and file count but its inner decoder can
@@ -819,8 +1065,8 @@ before removing each projection.
    trusted local generated data. Invalidate or retire it when fields change.
    Measure avoided parsing against retained script text before adding caches.
 
-These are hypotheses about cost. No startup speedup, memory reduction or
-hardware acceptance was measured here.
+These are Stage 0 cost hypotheses. See the later disk and large smart
+measurements above. No hardware acceptance is implied.
 
 ### Caller recheck
 
@@ -850,7 +1096,7 @@ establish that every gameplay branch ran.
 ## Offline callers and verification
 
 These checks describe Stage 0. Implementation results are recorded under
-[Stage 1](#stage-1-verification).
+[Stage 1](#stage-1-verification) and [Stage 2A](#stage-2a-verification).
 
 - `tools.cache_diff.Snapshot` independently requires dump files, uses
   symbol/varbit/interface loaders, parses inventory and selected scripts
@@ -876,7 +1122,7 @@ These checks describe Stage 0. Implementation results are recorded under
 
 The following command passed **81 tests** in an isolated export with the
 cache environment above. The missing raft definition message belongs to
-the negative case. No tests were added or edited.
+the negative case. No tests were added or edited in Stage 0.
 
 ```sh
 python3 -B -m unittest tests.test_cache_installer tests.test_rev243_startup_definitions \

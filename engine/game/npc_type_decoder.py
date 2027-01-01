@@ -8,6 +8,10 @@ import struct
 from dataclasses import dataclass, field
 from typing import Optional
 
+from api.cache.cache_store import (
+    ArchiveIndex, decompress, read_short_smart, read_smart2or4, split_group_files,
+)
+
 logger = logging.getLogger("rsprox.npc_type_decoder")
 
 # JS5 archive / group constants (rsmod Js5Archives / Js5Configs)
@@ -255,24 +259,27 @@ def decode_npc(npc_id: int, data: bytes) -> NpcTypeData:
         # --- Head icon graphic (complex variable-width) ---
         elif op == 102:
             flags = data[pos]; pos += 1
-            count = 0; bits = flags
-            while bits:
-                bits >>= 1; count += 1
-            for i in range(count):
-                if flags & (1 << i):
-                    # readNullableLargeSmart → graphic
-                    if data[pos] < 128:
-                        graphic, pos = _read_u16(data, pos)
-                    else:
-                        graphic = struct.unpack_from(">I", data, pos)[0] & 0x7FFFFFFF
-                        pos += 4
-                    # readUnsignedSmallSmartPlusOne → index
-                    if data[pos] < 128:
-                        icon_idx = data[pos] - 1; pos += 1
-                    else:
-                        icon_idx = ((data[pos] << 8) | data[pos + 1]) - 32769
-                        pos += 2
-                    t.head_icon_graphic.append((graphic, icon_idx))
+            # Each occurrence replaces both arrays, including gaps before the top bit.
+            icons = t.head_icon_graphic
+            icons.clear()
+            while flags:
+                present = flags & 1
+                flags >>= 1
+                if not present:
+                    icons.append((-1, -1))
+                    continue
+                # Preserve IndexError on short fields and struct.error on wide graphics.
+                try:
+                    graphic, pos = read_smart2or4(data, pos, nullable=True)
+                except struct.error as error:
+                    if data[pos] >= 128:
+                        raise
+                    raise IndexError("truncated NPC icon graphic") from error
+                try:
+                    index, pos = read_short_smart(data, pos)
+                except struct.error as error:
+                    raise IndexError("truncated NPC icon index") from error
+                icons.append((graphic, index - 1))
 
         elif op == 103:
             t.turn_speed, pos = _read_u16(data, pos)
@@ -422,10 +429,6 @@ def decode_all_npcs(cache) -> dict[int, NpcTypeData]:
     Returns:
         {npc_type_id: NpcTypeData} for every NPC in the cache.
     """
-    from api.cache.cache_store import (
-        ArchiveIndex, decompress, split_group_files,
-    )
-
     idx = ArchiveIndex.parse(cache, JS5_CONFIG_ARCHIVE)
     file_ids = idx.group_file_ids.get(JS5_NPC_GROUP, [])
     if not file_ids:
