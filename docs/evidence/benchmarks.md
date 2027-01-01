@@ -788,3 +788,232 @@ In a separate temporary Git repository both interpreters matched the
 accepted runner for clean, same-length changed, staged, extra and deleted
 files including names with tabs, newlines and Unicode. Both rejected
 a real symlink and an unmerged index.
+
+### Windows preflight recheck
+
+On 1 January 2027 the owner accepted the standalone Windows check.
+Preflight took 2.651 s and the immediate final file recheck took 1.728 s.
+Both verified all 14,788 working files. The original 104.1876 s delay
+did not recur. Its exact cause remains unproven. Keep the detailed
+timings on both passes. This does not explain the B1 world startup wait.
+
+## B2C validation
+
+### Historical replay
+
+On 1 January 2027, replayed the six available benchmark ZIPs offline
+on Linux using Python 3.12.16 and 3.13.5, both with
+`-E -S -B -m tools.benchmark replay`. Both interpreters reproduced
+identical LF output and exit status for each file. Independently read
+the ZIP directory, CRCs and every payload hash. The two Windows archive
+and output hashes match [B2A](#accepted-windows-b2a-quick) and
+[B2B](#accepted-windows-b2b-quick). All 20 and 22 driver files respectively
+matched their recorded Git revisions with LF endings.
+
+The [Linux working controls](#working-checkout) came from
+`B2B-Working-Checks.zip`, SHA-256
+`8a7bc6d103ae401a6fab6b0ea2dab4530dbd2c89c7d7e96d2d78f9d6cfccc5e7`.
+The three successful inner ZIPs matched their published hashes.
+The earlier `benchmark-work-quick-edit-20270101-163424-015458.zip`
+(SHA-256 `0c23443480b1e400fe37e656a5162c7156acd1d0e9c2ed47505850e319729531`)
+returned 1 with a capture timeout and no metrics. Keep that failure.
+The successful Linux edits used the same preview, with 21 of 22 files
+matching the later published driver at `1c920303`. Only
+`tools/benchmark_modes.py` differed. The journey matched
+all 22. No promotion or pooling across versions.
+
+Read the five complete runs directly, independently of the report
+generator. Check menu row and opcode, fresh walk range, packet body,
+server positions, replacement Examine entry, installed outputs, hashes
+and draw serials. Check the initial and final fixtures, per-leg sample
+duration, position updates, same-tab login and rebound where applicable.
+All 10 visits, 14 walks and 48 readiness waits agreed. No focus exclusion
+in these complete runs. Of 466 normalised JavaScript routes per visit,
+only the deliberate Linux comment in `/scene.js` differed from its Git
+source. Served modules alone cannot verify local server edits. Recalculate as follows.
+
+- Select draw rows with column 1 in the half-open window. Sort within-window
+  adjacent differences. Use zero-based index `(n*q-1)//100` for percentile
+  q. Subtract the third precise decode from the first matching replacement
+  return. Compute browser task ms/s as 1,000 times the task counter change
+  divided by the timestamp change from first to settled. Read heap at settled.
+- Windows B2A proxies were 486.575 and 506.390 ms, settled p99 gaps
+  7.075 and 7.060 ms. B2B gave 571.065 and 568.245 ms, gaps 7.075 and
+  7.085 ms. Its deletion-to-return spans were 10,939.23 and 10,292.13 ms.
+  Different game bytes, driver versions and workloads prevent
+  treating these two ZIPs as a matched pair.
+- Recompute the Linux comment-only comparison from the two original
+  edit ZIPs. Every median, difference and percentage agreed. The proxy
+  moved +2.755 ms (+0.275%) and settled p99 +16.665 ms (+12.499%).
+  These describe variation under an inert change. Neither establishes
+  a universal threshold or a performance effect.
+
+The original [Windows calibration](#windows-b2-calibration) ZIP was no
+longer available. Its 24 visits and the two focus losses in slots 14
+and 15 are prior observations. Both slots fall in block 4 (13–16).
+Keep that whole block excluded. The five remaining blocks are in one
+world. Its published −3.71 ms median cannot be independently recalculated
+without the raw pairs. The original B1, Linux development and historical
+scene ZIPs outside the six above were also unavailable for fresh replay.
+Do not substitute later measurements or reconstruct the missing data.
+
+### Sensitivity and exclusions
+
+On in-memory copies of the first visit of each successful historical
+ZIP, rerun the visit reader before report comparison. Remove a return
+or decode, set effective distance to 90, change the first replacement
+serial, walk destination, NPC action, scenery hash order, deletion,
+Examine entry, worker origin, packet order, focus, early window, served
+renderer hook or reset state. For both journeys also remove rebound or
+the second walk, reuse a travel grid or cut a travel sample to 2,999 ms.
+All 83 individual changes were flagged. Moving the first eligible scheduler
+callback and its suffix 35 ms later raised each proxy by exactly 35 ms
+within floating-point precision. This checks arithmetic on altered inputs.
+It does not measure a live application delay.
+
+[Controlled tests](../../tests/test_benchmark_analysis.py) move the
+submission callback ±35 ms with deterministic ±2 ms jitter in 16
+constructed trials. Under example limits of 10 ms benefit, 5 ms tail
+loss and 2 ms cumulative loss, the direction was recovered both ways.
+Zero and boundary changes remained inconclusive. A 30 ms settled gap
+increase or incorrect output overrode the faster result. Missing calibration
+prevented a win. The primary in these tests is constructed. Real visits
+do not supply it. [Schedule tests](../../tests/test_benchmark_modes.py)
+check both orders, invalid inputs, whole-block focus exclusion, failure
+on a coincident stale draw, interruption and duplicate-world rejection.
+
+A separate stress check enumerated all 65,536 sign patterns for 16
+hypothetical independent costs with equally likely ±20 ms errors. Use
+the same example limits, set the other two differences to zero and
+weight each count of positive errors k by `C(16,k)`. The exact median
+interval uses ranks 3 and 14. Injecting −35 or +35 ms recovered the
+direction for every pattern. At zero, the isolated confirmation rule
+would classify 137 patterns each way (0.209% per direction) and leave
+65,262 inconclusive if all other requirements were declared met. This
+illustrates sampling risk under an artificial distribution. It provides
+no hardware power estimate. No live screen calls that confirmation rule.
+None of the unchanged or working archives claimed improvement.
+
+### Fixed eligibility
+
+Recomputed the recursive runtime listings for F, retry and the B2A
+driver revision. Each SHA-256 was
+`9a889ef4169b92260e3a759c6baeeb24bf3514b1421d77eaebc2dc0564b631b9`.
+At `e594431b78eed8e3907577f61df165f47f907773` it was
+`bb24e3d231693692f9b7c21382d0738c2ac325910031897bcd5d6f23d744712a`.
+These are Git listings, distinct from the raw working-file identity.
+
+| Condition | Decision on 1 January 2027 |
+|---|---|
+| B1 and historical scene visits | Functional or forced controls only. Missing precise timing or incompatible delivery. |
+| Original schema 3 | No eligible complete clean screen. Keep the Linux interruption and Windows block 4 exclusion. |
+| B2A and B2B | Quick, preview or development measurements. Even the clean pinned B2A pair is ineligible. |
+| B2C | Working-file diagnostic. No fixed or accepted build selected. |
+
+Retain the [original revision](#fixed-runtime) and all earlier owner
+decisions. No dated F qualifies. Only a clean complete screen at the
+pinned runtime with its full original schedule, both observer orders,
+verified environment, original archive and explicit owner review could
+establish that historical condition under the current contract. A short
+check cannot recover lost visits, backdate F, or supply six clean blocks.
+Repeating 24 visits on today's game would still miss the pin. No new
+calibration is requested for recipe validation. A new formal scope would
+need its own predeclared controls and decision.
+
+### Linux validation worlds
+
+Ran [schema 7](../reference/benchmarks.md#b2c-validation) twice in fresh
+Python 3.12.16 processes with the GIL enabled, Linux x86-64, nine logical
+CPUs, Chromium 149.0.7827.0 SwiftShader, websockets 16.0 and cache 2796.
+Automatic sequential world preparation, two asset workers and three
+browser workers. Set both cache variables to the extracted directory
+and `PYTHON_RS_CHROMIUM` to the project Chromium 149 binary. Run
+`python -m tools.benchmark validate` with port 8080 free. Preserve
+both ZIPs outside Git in Python Rs.
+
+| World | Archive | SHA-256 |
+|---|---|---|
+| 1 | `benchmark-B2C-20270101-212548-039694.zip` | `c31d00135345ba948e18dccc5372c265836189b8339e4f59dbe226f6de42c837` |
+| 2 | `benchmark-B2C-20270101-213416-135072.zip` | `ac6b2cb85616d41e50f94a6754c9df99d712bb9ff8b0e91afd02fb4176d041ab` |
+
+Both started on the revision above with the same 14,788-file working
+digest `a4da329324b2f32a2fda8a6f13f511fcb4a6510323a11eafab84d33879d6e72a`.
+All 22 driver hashes matched the B2C sources. Both were development
+previews. Replayed all 34 and 25 members on both Python versions.
+The complete run returned 0, the partial returned 1. LF stdout SHA-256
+was respectively `4e69d7bf8a1995a7a2e7285bf27e4b6dcc46d3348fb200fd6a29fa4a74270d74`
+and `9f2b9b518ff1f99cdceb50eb9d6e88f98d6f787d96ea413abe901e6c11b0b6f5`.
+
+- World 1 took 22.997 s to readiness, including 0.569 s preflight,
+  then 471.417 s and a separate 0.168 s recheck. Ten valid visits,
+  both orders, 14 walks and 40 waits. No flags, exclusions or retries.
+- World 2 took 25.457 s to readiness and 353.235 s after setup.
+  Six visits finished, eight walks and 24 waits. In slot 1, Attack 3108
+  headed the menu. The explicit walk at row 3 sent no NPC action.
+  Slot 7 timed out after 82.260 s. Only block 1 completed. Exclude
+  block 2 including its recorded D visit. No focus pause, retry,
+  final file recheck or replacement run. The partial cannot be pooled.
+- In `7/visit.json` the early and settled checks completed. The view
+  action followed tick 31 on the page. Ticks 32 and 33 show the expected
+  position. The view gate recorded 31.540 s with no accepted sample.
+  CDP calls have separate 30 s limits, including the focus poll outside
+  the 20 s sample deadline and final collection. No final page observations
+  or scheduler rows survived to attribute the stall. The exact cause
+  remains unknown. Both temporary worlds were removed.
+
+The [independent calculations](#historical-replay) agreed on the 16
+recorded visits. Both walks on each journey, worker epoch 4 → 5, menu,
+serial and digest checks passed. All recorded visits saw natural
+attachment before initial decode and clean resets. No unintended NPC
+options. All timed wire-to-decode intervals were withheld under the
+clock uncertainty rule. Across the six journeys the longest draw gaps (4.017–5.416 s)
+occurred on outward travel with held callbacks. Preserve these gaps
+separately from settled pacing and the Windows reconnect observations.
+
+Each column is one ordered block. Differences use the arm definitions
+in the [contract](../reference/benchmarks.md#b2c-validation). Keep the
+partial world's first block for diagnostics only.
+
+| Difference | World 1 forward | World 1 reverse | World 2 forward |
+|---|---:|---:|---:|
+| J − C visit (s) | −3.029 | −3.873 | −7.431 |
+| J − C deletion to return (s) | −2.267 | −3.896 | −3.037 |
+| J − C proxy (ms) | +120.720 | +98.830 | −526.225 |
+| J − C settled p99 (ms) | −16.665 | +16.665 | −33.330 |
+| E − J proxy (ms) | −44.230 | +200.690 | +220.365 |
+| E − C proxy (ms) | +76.490 | +299.520 | −305.860 |
+| E − X task (ms/s) | +14.286 | −27.422 | +43.119 |
+| E − X settled heap (bytes) | +2,126,784 | −1,271,352 | −810,232 |
+| D − E task (ms/s) | +16.982 | −17.519 | −9.954 |
+| D − E settled heap (bytes) | −4,375,020 | +22,282,168 | +8,285,696 |
+| D − E proxy (ms) | +30.715 | +249.205 | +170.455 |
+| D − E settled p99 (ms) | −16.660 | +49.995 | −33.330 |
+
+The four detailed captures had 540, 548, 541 and 557 matched sends
+and replies. Each had 12 terminals including one abort. All event
+numbers, frame windows and final drains reconciled, including slot 6
+of the partial world. Each rejected 13 independent mutations of its
+trace, drain, distance, worker, failure, loss, window or open state.
+Detailed page heap peaks ranged from 19.3 to 44.7 million bytes.
+These sampled browser values and CDP settled heap gauges have different
+coverage. Do not subtract one from the other or infer retention.
+
+**Decision.** The shared output and timing definitions survived both
+orders in one world. The two-order median journey saving was 3.451 s
+including 3.081 s on travel. Neither the size of the proxy differences
+nor the task and heap shifts support interchangeability or an observer
+correction. The second launch did not reproduce a complete run. No
+bounded overhead, cross-world precision, physical presentation, primary
+edit timing, Windows transfer or product performance conclusion. Even
+with clean independent worlds, the 32 diagnostic contrasts need at
+least 11 worlds for finite simultaneous sign intervals. This is a
+mathematical limit, not a request for eleven captures.
+
+The shortest [Windows validation](../../README.md#b2c-windows-validation)
+for this scope needs the five distinct arms in both orders. Four
+journeys cover both wait policies. Six edits isolate both observer
+increments and share the minimal edit. Earlier Windows ZIPs cannot supply
+any arm on today's bytes and driver. This one check addresses recipe
+behaviour and cost on Edge. It cannot establish between-session Windows
+variation, recreate the missing calibration or select F. Keep B2 open
+for Windows review and the owner's decision.

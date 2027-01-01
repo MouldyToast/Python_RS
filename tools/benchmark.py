@@ -131,7 +131,7 @@ def preflight(cache, manifest):
     from tools.scene_browser import executable
 
     times = {}
-    if manifest.get("schema") == 6:
+    if manifest.get("schema") in (6, 7):
         manifest["preflightStepsMs"] = times
     start = step(times, "imports", start)
     if os.name == "nt" and getattr(sys, "_is_gil_enabled", lambda: True)():
@@ -162,7 +162,7 @@ def preflight(cache, manifest):
     start = step(times, "cacheHash", start)
     head = git("rev-parse", "HEAD").decode().strip()
     step(times, "gitHead", start)
-    if manifest.get("schema") == 6:
+    if manifest.get("schema") in (6, 7):
         from tools.benchmark_modes import plan
         files, runtime, inputs = working_files(times)
         start = monotonic()
@@ -194,7 +194,7 @@ def preflight(cache, manifest):
 def verify_checkout(manifest):
     driver = manifest["driver"]
     times = {}
-    if manifest["schema"] == 6:
+    if manifest["schema"] in (6, 7):
         manifest["checkoutStepsMs"] = times
         _, runtime, inputs = working_files(times, collect=False)
         start = monotonic()
@@ -255,7 +255,11 @@ def run_checked(cache, recipe, spec=None, baseline=None):
         return 0
 
     working = False
-    if recipe in MODES:
+    if recipe == "validate":
+        from tools.benchmark_modes import validation
+        spec = validation()
+        stage = "B2C"
+    elif recipe in MODES:
         from tools.benchmark_modes import recipe as mode_recipe
         spec = spec or mode_recipe("quick" if recipe == "compare" else recipe, working=recipe != "calibration")
         working = spec["version"] == 4
@@ -278,6 +282,10 @@ def run_checked(cache, recipe, spec=None, baseline=None):
     if spec:
         from tools.benchmark_modes import configure
         configure(manifest, spec)
+    if stage == "B2C":
+        print("Validation on current files. Fixed journey, ready journey and external, minimal, detailed "
+              "ready edits. Reverse for block 2. Keep the browser focused.", flush=True)
+    elif spec:
         label = "Current working files" if working else "Unchanged F=A and B runtime"
         print(f"{recipe.title()} / {spec['workload']}. {label}. "
               "Explicit walk, replacement, deletion, 3s early and 10s settled. "
@@ -306,7 +314,7 @@ def run_checked(cache, recipe, spec=None, baseline=None):
             phase = "checkout"
             before = monotonic()
             verify_checkout(manifest)
-            if working:
+            if working or stage == "B2C":
                 step(manifest, "checkoutMs", before)
                 print(f"Final file checks {manifest['checkoutMs'] / 1000:.2f}s", flush=True)
     except (KeyboardInterrupt, Exception) as exc:
@@ -351,11 +359,13 @@ def main():
     capture.add_argument("--cache", type=Path)
     check = sub.add_parser("preflight", help="Time working input checks without starting a world or browser")
     check.add_argument("--cache", type=Path)
+    validate = sub.add_parser("validate", help="Check fixed and shortened controls in both orders")
+    validate.add_argument("--cache", type=Path)
     sub.add_parser("compare").add_argument("archives", nargs="+", type=Path)
     sub.add_parser("replay").add_argument("archive", type=Path)
     args = parser.parse_args()
-    if args.command == "preflight":
-        return run(args.cache, "preflight")
+    if args.command in ("preflight", "validate"):
+        return run(args.cache, args.command)
     if args.command == "run":
         spec = None
         if args.recipe in MODES:

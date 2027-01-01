@@ -25,7 +25,7 @@ def control(mode="quick", workload=None, pause=0):
 def read_sample(bundle, manifest, item, index, reference, paths):
     return dict(item, slot=index, origin=index, focusLost=item.get("lost", False),
                 flags=item.get("issues", []), callbackPeriodMs=16, handlerToEligibleMs=8, taskMsPerSecond=9,
-                heapBytes=55, editTaskMs=11, proxyMs=index, settledP99Ms=25, journeyMaxMs=100)
+                heapBytes=55, editTaskMs=11, travelSpanMs=16000, proxyMs=index, settledP99Ms=25, journeyMaxMs=100)
 
 
 class ModeTests(unittest.TestCase):
@@ -66,6 +66,85 @@ class ModeTests(unittest.TestCase):
                 manifest["failure"] = dict(phase=manifest.pop("phase"), type="KeyboardInterrupt")
             path = evidence.pack(self.root / f"run-{len(list(self.root.iterdir()))}", manifest)
             return evidence.replay(path)
+
+    def validation(self, runtime="a"*64):
+        manifest = control()
+        modes.configure(manifest, modes.validation())
+        manifest.update(runtime=runtime, verifiedRuntime=runtime, plan=modes.plan(manifest["request"], runtime),
+                        driver=dict(head="b"*40, modified=[], files={}), preflightMs=5,
+                        setupMs=dict(preflight=5, staticWorld=60, parseDumps=10, pluginImportsAndBinding=20, other=5))
+        return manifest
+
+    def test_validation_shared_endpoints_reversed_order_and_one_world(self):
+        manifest = self.validation()
+        report = asyncio.run(self.simulate(manifest))
+        visits = report["visits"]
+        self.assertEqual("".join(v["arm"] for v in visits), "CJXEDDEXJC")
+        self.assertEqual([(v["observer"], v["workload"], v["ready"]) for v in visits[:5]],
+                         [("minimal", "journey", False), ("minimal", "journey", True),
+                          ("external", "edit", True), ("minimal", "edit", True), ("detailed", "edit", True)])
+        self.assertEqual({v["reference"] for v in visits}, {manifest["runtime"]})
+        self.assertNotIn("working", report)
+        self.assertNotIn("fixed", manifest["request"])
+        self.assertFalse(report["summary"]["fixedCandidate"])
+        self.assertIsNone(report["summary"]["primaryMs"])
+        self.assertTrue(report["complete"])
+        changes = report["comparisons"]
+        self.assertEqual(changes["editMinusFixed"]["proxyMs"]["raw"][0], [1, 1, 4, 3, 300])
+        self.assertEqual(changes["editMinusJourney"]["proxyMs"]["raw"][1][:4], [2, 9, 7, -2])
+        self.assertEqual(changes["readyMinusFixed"]["proxyMs"]["change"]["median"], 0)
+        self.assertIn("travelSpanMs", changes["readyMinusFixed"])
+        for label in ("editMinusFixed", "editMinusJourney"):
+            self.assertTrue({"journeyMaxMs", "travelSpanMs", "elapsedMs"}.isdisjoint(changes[label]))
+        self.assertNotIn("proxyMs", changes["minimalCost"])
+        self.assertEqual(changes["detailCost"]["proxyMs"]["byOrder"]["D"]["median"], -1)
+        pooled = analysis.compare([report])
+        self.assertEqual(pooled["conclusion"], "inconclusive")
+        self.assertEqual(pooled["costs"]["minimalCost.heapBytes"]["worlds"], [0])
+        self.assertIsNone(pooled["costs"]["detailCost.proxyMs"]["interval95"])
+        other = asyncio.run(self.simulate(self.validation("c"*64)))
+        with self.assertRaisesRegex(ValueError, "Incompatible"):
+            analysis.compare([report, other])
+        with self.assertRaisesRegex(ValueError, "Repeated world"):
+            analysis.compare([report, report])
+
+    def test_validation_restarts_whole_block_and_keeps_failures(self):
+        report = asyncio.run(self.simulate(self.validation(), losses=[4]))
+        self.assertEqual("".join(v["arm"] for v in report["visits"]), "CJXECJXEDDEXJC")
+        self.assertEqual(report["summary"]["excludedAttempts"][0]["slot"], 4)
+        self.assertEqual(report["comparisons"]["readyMinusFixed"]["proxyMs"]["raw"][0][:3], [1, 5, 6])
+        failed = asyncio.run(self.simulate(self.validation(), losses=[4], errors=[4]))
+        self.assertEqual(failed["summary"]["excludedBlocks"], [1, 2])
+        self.assertEqual(failed["summary"]["flags"], {"4": ["stale draw"]})
+        self.assertEqual(len(failed["visits"]), 4)
+        self.assertFalse(failed["comparisons"]["readyMinusFixed"]["proxyMs"]["raw"])
+        interrupted = asyncio.run(self.simulate(self.validation(), interrupt=7))
+        self.assertFalse(interrupted["complete"])
+        self.assertEqual(interrupted["summary"]["excludedBlocks"], [2])
+        with self.assertRaisesRegex(ValueError, "partial"):
+            analysis.compare([interrupted])
+
+    def test_validation_contract_and_input_drift(self):
+        m = self.validation()
+        self.assertEqual(m["request"]["budgetSeconds"], 20 * 180)
+        self.assertEqual(m["request"]["windowsSeconds"], [3, 10])
+        for change in (dict(ready=True), dict(observer="external"), dict(workload="edit")):
+            with patch.dict(m["plan"][0], change), self.assertRaisesRegex(ValueError, "schedule"):
+                modes.Sequence(m)
+        with patch.dict(m, verifiedRuntime="c"*64), self.assertRaisesRegex(ValueError, "Unverified"):
+            asyncio.run(self.simulate(m))
+
+    def test_validation_partial_preflight_is_separate_from_working_history(self):
+        with (patch("config.LOGS_DIR", self.root), patch("tools.verify.browser_slot"),
+              patch.object(benchmark, "preflight", side_effect=ValueError("cache")),
+              patch("tools.benchmark_working.previous") as previous):
+            self.assertEqual(benchmark.run(None, "validate"), 1)
+        previous.assert_not_called()
+        path, = self.root.glob("benchmark-B2C-*.zip")
+        report = evidence.replay(path)
+        self.assertEqual(report["summary"]["failure"]["phase"], "preflight")
+        self.assertFalse(report["complete"])
+        self.assertFalse(list(self.root.glob("benchmark-work-*.zip")))
 
     def test_all_modes_and_quick_never_selects_a_baseline(self):
         for mode in modes.MODES:

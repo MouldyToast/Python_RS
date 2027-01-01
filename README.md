@@ -124,6 +124,32 @@ Full to require a specific previous result. All live modes accept
 are for development. Calibration and the historical controls below have
 separate input requirements.
 
+### B2C Windows validation
+
+Use this once to check the recipes on the same Windows 11, Edge and RTX
+3060 Ti setup. Keep mains power, monitor and refresh settings unchanged,
+close other heavy work and free port 8080. From the updated repository
+root in VS Code PowerShell run
+
+```powershell
+py -V:3.15t -m tools.benchmark validate
+```
+
+Allow roughly eight minutes after setup, based on estimates of
+40 s per edit and 65 s per journey. The command uses cache 2796 and
+accepts `--cache PATH`. Leave the working files unchanged during capture.
+It opens ten fresh profiles in sequence, with one shared world. Leave
+Edge visible and focused. If focus changes, return with Alt+Tab.
+The runner checks the affected visit before repeating its whole block.
+To interrupt, press Ctrl+C once and let cleanup finish.
+
+Keep the folder and SHA-256. Share only the printed `benchmark-B2C-*.zip`
+under `rsprox-py/logs`, including on failure. Record your power and display
+settings alongside it. [Validation](docs/reference/benchmarks.md#b2c-validation)
+uses a separate history. It never selects or replaces a Quick or Full
+result. Continue using `run quick` for everyday before and after checks.
+A different driver starts a new comparison series.
+
 ### Time benchmark preflight
 
 To investigate a slow start on Windows, run this once from the repository

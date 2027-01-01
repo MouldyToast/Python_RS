@@ -13,7 +13,9 @@ from tools.benchmark_stats import describe, median_interval, pairs, window
 MESH = ("6942c2a25f833691757df7333f974d1e225c18209b58010134cc47675c2fb979",
         "fe61afd421d1c9db688cd919c28b2e49375a0985cc44c9f5298729125f33bb63",
         "9e87d332bfba19041b254b2d9ca4aa59a345f91e285d07701d57c4a870531c50")
-OBSERVERS = dict(X="external", F="minimal", B="minimal", D="detailed")
+OBSERVERS = dict(X="external", F="minimal", B="minimal", D="detailed",
+                 C="minimal", J="minimal", E="minimal")
+VALIDATION_ARMS = "CJXED"
 FIELDS = ["t", "state", "active", "gap", "spacing", "cpu", "limit", "fps"]
 
 
@@ -321,6 +323,7 @@ def visit_result(bundle, manifest, item, index, reference, result):
     v = json.loads(bundle.read(f"{index}/visit.json"))
     env = info["environment"]
     observer = item["observer"]
+    validation = manifest.get("schema") == 7
     check(env["commit"] == manifest["driver"]["head"] and env["slot"] == index
           and all(env[k] == item[k] for k in ("arm", "observer", "block", "reference"))
           and v["observer"] == observer and env["scenario"] == manifest["recipe"]
@@ -332,23 +335,32 @@ def visit_result(bundle, manifest, item, index, reference, result):
     reference["endTick"] = item["endTick"]
     check(info["imports"]["game_server"] == "game_server.py", "Unverified imports")
     sources = info["sources"]
-    if manifest.get("schema") == 6:
+    if manifest.get("schema") in (6, 7):
         check(item["reference"] == manifest["runtime"] and sources, "Wrong working runtime")
     else:
         check(len(sources) == 466, "Changed served route inventory")
     check(not any(p.endswith("/MusicWorkletProcessor.js") for p in sources), "Unexpected audio")
+    served = "fixed" if validation and not item["ready"] else observer
     for key, value in (("imports", info["imports"]), ("source", {p: s["source"] for p, s in sources.items()}),
-                       (observer, {p: s["served"] for p, s in sources.items()})):
+                       (served, {p: s["served"] for p, s in sources.items()})):
         check(reference.setdefault(key, value) == value, f"Changed {key} inputs")
+    if validation and "fixed" in reference and "minimal" in reference:
+        changed = {p for p, body in reference["fixed"].items() if reference["minimal"][p] != body}
+        check(changed == {"/scene.js"}, "Unexpected readiness hook differences")
     for path in (*REQUIRED, "/network/packet/ServerBinaryDecoder.js", "/game/render/Renderer.js"):
         timing_only = path in ("/network/packet/ServerBinaryDecoder.js", "/game/render/Renderer.js",
                                "/game/worker/RenderDataWorker.js")
         changed = sources[path]["normalised"] != sources[path]["served"]
         check(changed == (observer != "external" or not timing_only), f"Unexpected hook state {path}")
     edit = lost_focus = False
-    if manifest.get("schema") in (4, 5, 6):
+    if manifest.get("schema") in (4, 5, 6, 7):
         from tools.benchmark_modes import verify_focus
-        check(v["workload"] == manifest["request"]["workload"], "Wrong workload")
+        workload = item["workload"] if validation else manifest["request"]["workload"]
+        check(v["workload"] == workload, "Wrong workload")
+        if validation:
+            check(("waits" in v) == ("positionTicks" in v) == item["ready"], "Wrong wait policy")
+            check(info.get("readiness") == (manifest["request"]["readiness"] if item["ready"] else None),
+                  "Wrong readiness settings")
         edit = v["workload"] == "edit"
         lost_focus = verify_focus(v, item, manifest["request"])
         result["focusLost"] = lost_focus
@@ -393,11 +405,31 @@ def visit_result(bundle, manifest, item, index, reference, result):
         check(not pages, "Unexpected detailed collection")
     flags = info["results"]["01-reconnect-natural-2732"]["flags"]
     result["flags"].extend(f for f in flags if not (lost_focus and f == "review focus"))
-    if manifest.get("schema") in (5, 6):
+    if validation:
+        validate_windows(v, result)
+    if manifest.get("schema") in (5, 6) or (validation and item["ready"]):
         # A missing pick has no menu wait. Preserve the original failure and
         # the completed observer checks before validating the wait ledger.
         from tools.benchmark_ready import verify
         result["waitsMs"] = verify(v)
+
+
+def validate_windows(v, result):
+    """Check shared page boundaries even for external visits with no scheduler trace."""
+    times = {tag: sample["t"] for tag, sample in v["checks"].items()}
+    check(times["early"] - times["first"] >= 3000 and times["settled"] - times["early"] >= 10000,
+          "Short measurement window")
+    events = v["observed"]["events"]
+    drawn = {e[2][0]: e[0] for e in events if e[1] == "draw"}
+    # Scene events are rounded to integer page milliseconds.
+    check(times["duplicate"] - times["postClick"] >= 1600 and
+          times["replacement"] - drawn[2] >= 799 and times["deleted"] - drawn[3] >= 1999,
+          "Short edit observation")
+    if v["workload"] == "journey":
+        result["travelSpanMs"] = times["travel-view"] - times["deleted"]
+        minimum = 3000 if result["ready"] else 8000
+        check(times["travel-away"] - times["deleted"] >= minimum and
+              times["travel-view"] - times["travel-away"] >= minimum, "Short travel leg")
 
 
 def contrasts(visits, arms="XFBD"):
@@ -408,12 +440,21 @@ def contrasts(visits, arms="XFBD"):
     matched = {i: b for i, b in blocks.items() if set(b) == set(arms)
                and all(not v["flags"] and v["status"] == "recorded" for v in b.values())}
     comparisons = {}
-    for label, left, right in (("unchanged", "F", "B"), ("minimalCost", "X", "F"), ("detailCost", "B", "D")):
+    if arms == VALIDATION_ARMS:
+        comparisons_by_arm = (("readyMinusFixed", "C", "J"), ("editMinusJourney", "J", "E"),
+                              ("editMinusFixed", "C", "E"), ("minimalCost", "X", "E"), ("detailCost", "E", "D"))
+    else:
+        comparisons_by_arm = (("unchanged", "F", "B"), ("minimalCost", "X", "F"), ("detailCost", "B", "D"))
+    for label, left, right in comparisons_by_arm:
         if left not in arms or right not in arms:
             continue
         metrics = ["handlerToEligibleMs", "taskMsPerSecond", "heapBytes", "editTaskMs"]
         if left != "X":
-            metrics += ["proxyMs", "settledP99Ms", "journeyMaxMs"]
+            metrics += ["proxyMs", "settledP99Ms"]
+            if not label.startswith("editMinus"):
+                metrics.append("journeyMaxMs")
+        if label == "readyMinusFixed":
+            metrics += ["elapsedMs", "travelSpanMs"]
         comparisons[label] = {}
         for metric in metrics:
             rows = [(i, b[left][metric], b[right][metric]) for i, b in matched.items()]
@@ -450,7 +491,7 @@ def read_visit(bundle, manifest, item, index, reference, driver_paths=DRIVER):
 
 
 def analyse(bundle, manifest):
-    if manifest.get("schema") in (4, 5, 6):
+    if manifest.get("schema") in (4, 5, 6, 7):
         from tools.benchmark_modes import analyse_modes
         return analyse_modes(bundle, manifest)
     check(manifest["recipe"] == "healthy-edit-b2" and manifest["request"] == request()

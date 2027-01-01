@@ -509,6 +509,67 @@ logout, player departure, collector drain and process shutdown bounds
 intact. Fire, loss, expiry, paving and reversal waits belong to separate
 scene diagnostics.
 
+## B2C validation
+
+The [Windows command](../../README.md#b2c-windows-validation) runs
+`validate-edit-v1` (schema 7, request and analyser 5). It checks the
+recipes on one fingerprint of the current files. The original journey
+here refers to the fixed waits and complete sequence. It makes no claim
+to run the historical F revision. Preserve schemas 1–6 and their reports.
+
+[Validation](../../tools/benchmark_modes.py) freezes two blocks before
+capture. Seed 2796 gives C J X E D, then D E X J C. Every arm uses natural
+delivery, separate accounts and profiles, the same starting fixture,
+clean parsing and the [working checks](#working-comparisons) at both
+boundaries. All ten visits share one world. There is no previous ZIP
+lookup. The normal schedule and selection of Quick and Full are unchanged.
+
+| Arm | Workload | Observer | Purpose |
+|---|---|---|---|
+| C | Original fixed waits, journey | Minimal | Control for J and E |
+| J | Readiness, journey | Minimal | Change only wait policy and its observation |
+| X | Readiness, edit | External | Common harness and CDP |
+| E | Readiness, edit | Minimal | Shared control for observer costs and shortened endpoint |
+| D | Readiness, edit | Detailed | Additional collector, worker and loss checks |
+
+Use the [same driver and replay gates](#b2b-readiness) for each selected
+path. Compare original sources and imports across all arms, served hashes
+within each instrumentation setting and the expected change to `/scene.js`
+between minimal wait policies. The reader checks both sampling windows
+even for X. It checks the elapsed brackets for duplicate, replacement,
+deletion and each travel leg. Rounded scene stamps have 1 ms allowance.
+A bracket includes other work. It cannot isolate the sleep or prove
+the earliest ready time. The gate ledger applies only to readiness arms.
+The [focus rule](#recovery-and-replay) repeats the entire five-visit block,
+at most once per block and twice overall. Keep the 180 s visit timeout.
+Retain partial blocks, excluded attempts and failed observations.
+
+The [analysis](../../tools/benchmark_analysis.py) stores raw pairs,
+absolute and relative changes, spread and order. The summary gives
+median absolute changes across valid blocks in the original units.
+Check both orders, failures and counts before interpreting them.
+
+| Difference | Comparable observations | Limits |
+|---|---|---|
+| J − C | Both journeys, including elapsed visit time and page span from deletion check to return check | Wait policy changes input history. No fixed-wait gate samples. Keep reconnect gaps visible. |
+| E − J and E − C | Shared edit prefix only | Omit full-journey maximum, visit totals, travel, reconnect, second walk and rebound from these contrasts. |
+| E − X | Rounded handler to eligible draw, browser task ms/s, edit task ms and settled JS heap bytes | X lacks scheduler timestamps. Common automation cost is unknown. |
+| D − E | Same edit plus scheduler spacing and proxy | Collector peaks and worker ledgers belong to D only. |
+
+All minimal-to-minimal comparisons include the common X endpoints,
+the replacement proxy and settled p99. A maximum draw gap covers the
+entire observed visit and requires equal workload. Heap is a point sample.
+Report the elapsed denominator for task rates. Effects share controls.
+Never subtract presumed overhead or treat a favourable direction as a win.
+
+Only compatible complete, non-preview validation worlds with the same
+runtime, drivers, conditions and cadence can enter offline `compare`.
+Each supplies one median per contrast. Differences across policies or
+observers are diagnostic. Two orders cannot establish equivalence,
+a five-pair performance screen, power or a fixed baseline. The primary,
+confirmation bounds and hardware decision remain separate under the
+[acceptance rules](#comparison-and-acceptance).
+
 ## Endpoint and evidence rules
 
 1. Identify the session, world generation, observer, action, tick, packet,

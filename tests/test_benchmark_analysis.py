@@ -99,6 +99,55 @@ class CaptureChecks(unittest.TestCase):
         v["packets"][2][0] += 3
         self.assertIsNone(self.measure(v)["wireToDecodeBoundsMs"])
 
+    def test_validation_preserves_observation_and_each_travel_leg(self):
+        times = dict(first=0, early=3000, settled=13000, postClick=20000, duplicate=21600,
+                     replacement=22800, deleted=25000)
+        for ready, leg in ((False, 8000), (True, 3000)):
+            times.update({"travel-away": 25000 + leg, "travel-view": 25000 + 2*leg})
+            v = dict(workload="journey", checks={k: dict(t=t) for k, t in times.items()},
+                     observed=dict(events=[[22000, "draw", [2]], [23000, "draw", [3]]]))
+            result = dict(ready=ready)
+            analysis.validate_windows(v, result)
+            self.assertEqual(result["travelSpanMs"], 2*leg)
+            for key in ("early", "settled", "duplicate", "replacement", "deleted", "travel-away", "travel-view"):
+                with (self.subTest(key=key), patch.dict(v["checks"][key], t=times[key]-2),
+                      self.assertRaises(ValueError)):
+                    analysis.validate_windows(v, result)
+
+    def test_controlled_changes_from_raw_rows_to_guarded_decision(self):
+        # Constructed independent costs for the decision rule only. Real captures lack a primary.
+        plan = dict(planned=16, margins=dict(primary=0, p99=5, fixed=2), benefit=10,
+                    correct=True, calibrated=True, user_visible=True)
+
+        def trial(delta, *, tail=False, **options):
+            costs = []
+            for i in range(plan["planned"]):
+                v = self.series()
+                reference = self.measure(v)
+                jitter = i % 5 - 2
+                # Move the complete submission callback without changing decode or earlier frames.
+                row = v["timing"]["rows"][140]
+                for k in (1, 2, 3):
+                    row[k] += delta + jitter
+                if tail:
+                    for k in (1, 2, 3):
+                        v["timing"]["rows"][60][k] += 30
+                candidate = self.measure(v)
+                change = candidate["proxyMs"] - reference["proxyMs"]
+                self.assertEqual(change, delta + jitter)
+                costs.append(dict(primary=change, fixed=change,
+                                  p99=candidate["settled"]["spacing"]["p99"] - reference["settled"]["spacing"]["p99"]))
+            return stats.decision(costs, **(plan | options))
+
+        self.assertEqual(trial(0), "inconclusive")
+        self.assertEqual(trial(-10), "inconclusive")
+        self.assertEqual(trial(-35), "improved")
+        self.assertEqual(trial(-35, user_visible=False), "local gain only")
+        self.assertEqual(trial(35), "regression")
+        self.assertEqual(trial(-35, tail=True), "regression")
+        self.assertEqual(trial(-35, correct=False), "regression")
+        self.assertEqual(trial(-35, calibrated=False), "inconclusive")
+
     def test_missing_event_stale_serial_wrong_grid_or_lod(self):
         for change in (lambda t: t["rows"].pop(), lambda t: t["rows"][10].__setitem__(0, 1),
                        lambda t: t["changes"].append([20, 90, 25, 23, 0]),

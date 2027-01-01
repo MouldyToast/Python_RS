@@ -47,14 +47,19 @@ def difference(before, after):
                 conclusion="Descriptive only")
 
 
+def verified_runtime(manifest):
+    runtime = manifest["runtime"]
+    check(isinstance(runtime, str) and re.fullmatch("[0-9a-f]{64}", runtime)
+          and manifest["verifiedRuntime"] == runtime, "Unverified working tree")
+
+
 def summarise(result, manifest, kept):
     summary = result["summary"]
     spec = manifest["request"]
     runtime = manifest["runtime"]
     metrics = {}
     if result["complete"]:
-        check(isinstance(runtime, str) and re.fullmatch("[0-9a-f]{64}", runtime)
-              and manifest["verifiedRuntime"] == runtime, "Unverified working tree")
+        verified_runtime(manifest)
         metrics["setupMs"] = manifest["worldReadyMs"]
         for key in ("elapsedMs", "proxyMs", "settledP99Ms", "journeyMaxMs", "taskMsPerSecond", "heapBytes"):
             metrics[key] = median(v[key] for v in kept)

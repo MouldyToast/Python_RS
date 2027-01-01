@@ -114,7 +114,7 @@ def fixture(game, *, finished):
 @contextmanager
 def setup_timings(manifest):
     """Time disjoint boot calls only. Remove all probes before the first visit."""
-    if manifest.get("schema") not in (5, 6):
+    if manifest.get("schema") not in (5, 6, 7):
         yield
         return
     before_import = monotonic()
@@ -173,7 +173,7 @@ async def capture(cache, folder, manifest, files, started):
                     times["other"] = round(manifest["worldReadyMs"] - sum(times.values()), 1)
                 print(f"World ready after {manifest['worldReadyMs']/1000:.2f}s. Keep the browser focused.",
                       flush=True)
-                if manifest.get("schema") in (4, 5, 6):
+                if manifest.get("schema") in (4, 5, 6, 7):
                     begin = monotonic()
                     try:
                         async with asyncio.timeout(manifest["request"]["budgetSeconds"]):
@@ -204,12 +204,12 @@ async def visit(server, cache, folder, root, manifest, files, index, item):
     else:
         case_label = case
     info = dict(plan=[("reconnect", case, scene_probe.FLOWERS)], results={})
-    if manifest.get("schema") in (4, 5, 6):
+    if manifest.get("schema") in (4, 5, 6, 7):
         spec = manifest["request"]
         probe.environment["scenario"] = manifest["recipe"]
         item["focus"] = dict(timeoutSeconds=spec["focusSeconds"], stableMs=spec["stableMs"], seen=0, pauses=[])
-        info.update(workload=spec["workload"], focus=item["focus"])
-        if "readiness" in spec:
+        info.update(workload=item.get("workload", spec["workload"]), focus=item["focus"])
+        if "readiness" in spec and item.get("ready", True):
             probe.ready = True
             info["readiness"] = spec["readiness"]
     else:
@@ -255,6 +255,9 @@ async def run_groups(server, cache, folder, root, manifest, files, begin):
         remaining = len(run.plan) - run.cursor
         estimate = median(durations) if durations else (40 if spec["workload"] == "edit" else 65)
         eta = remaining * estimate + (spec["blocks"] - block) * spec["pauseSeconds"]
+        if spec["mode"] == "validate":
+            eta = sum(40 if row["workload"] == "edit" else 65 for row in run.plan[run.cursor:])
+            print(item["workload"], "ready" if item["ready"] else "fixed", flush=True)
         label = "Pair" if run.width == 2 else "Block"
         print(f"{label} {block}/{spec['blocks']} attempt {item['attempt']}, {item['arm']} {item['observer']}. "
               f"{monotonic()-begin:.0f}s elapsed, {remaining} visits left (~{eta:.0f}s). Checking focus.", flush=True)

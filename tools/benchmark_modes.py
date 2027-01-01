@@ -1,14 +1,15 @@
-"""Schemas 4–6. Drive and reconstruct the same bounded sequence from raw visits."""
+"""Schemas 4–7. Drive and reconstruct the same bounded sequence from raw visits."""
 
 from math import isfinite
 from statistics import median
 
-from tools.benchmark_analysis import contrasts, digest, read_visit, request, schedule
+from tools.benchmark_analysis import VALIDATION_ARMS, contrasts, digest, read_visit, request, schedule
 from tools.benchmark_evidence import MODE_DRIVER, MODES, READY_DRIVER, WORKING_DRIVER, check
 
 RECIPE = "healthy-edit-b2a"
 READY = "healthy-edit-b2b"
 WORKING = "working-edit-v1"
+VALIDATION = "validate-edit-v1"
 
 
 def recipe(mode, workload=None, pause=0, *, ready=False, working=False):
@@ -44,7 +45,23 @@ def recipe(mode, workload=None, pause=0, *, ready=False, working=False):
     return spec
 
 
+def validation():
+    """One diagnostic world. Share the minimal edit across observer contrasts."""
+    spec = recipe("full", working=True)
+    spec.update(version=5, analyser=5, mode="validate", workload="mixed", arms=VALIDATION_ARMS, blocks=2,
+                hypothesis="Compare fixed and ready journeys, edit prefix and observer costs",
+                method="Paired diagnostic differences by order. One shared world.",
+                editOmitted=recipe("quick", working=True)["omitted"])
+    spec["budgetSeconds"] = (spec["blocks"] + spec["retries"]) * len(spec["arms"]) * spec["timeoutSeconds"]
+    return spec
+
+
 def plan(spec, runtime):
+    if spec["version"] == 5:
+        return [dict(block=row["block"], arm=row["arm"], case="natural", reference=runtime,
+                     observer=row["observer"], status="pending", ready=row["arm"] != "C",
+                     workload="journey" if row["arm"] in "CJ" else "edit")
+                for row in schedule(spec)]
     if spec["version"] != 4:
         return schedule(spec)
     return [dict(block=i + 1, arm=arm, observer="minimal", case="natural",
@@ -53,8 +70,8 @@ def plan(spec, runtime):
 
 
 def configure(manifest, spec):
-    schema, name = {2: (4, RECIPE), 3: (5, READY), 4: (6, WORKING)}[spec["version"]]
-    if schema == 6:
+    schema, name = {2: (4, RECIPE), 3: (5, READY), 4: (6, WORKING), 5: (7, VALIDATION)}[spec["version"]]
+    if schema in (6, 7):
         manifest["runtime"] = None  # Preflight binds the actual file digest before the first visit.
     manifest.update(schema=schema, recipe=name, request=spec, plan=plan(spec, manifest.get("runtime")),
                     visits=[], pauses=[])
@@ -98,10 +115,11 @@ class Sequence:
         self.spec = spec = manifest["request"]
         schema = manifest["schema"]
         name, self.paths = {4: (RECIPE, MODE_DRIVER), 5: (READY, READY_DRIVER),
-                            6: (WORKING, WORKING_DRIVER)}[schema]
+                            6: (WORKING, WORKING_DRIVER), 7: (VALIDATION, WORKING_DRIVER)}[schema]
+        expected = validation() if schema == 7 else recipe(
+            spec["mode"], spec["workload"], spec["pauseSeconds"], ready=schema == 5, working=schema == 6)
         check(manifest["recipe"] == name and manifest["lifecycle"] == "shared-world"
-              and spec == recipe(spec["mode"], spec["workload"], spec["pauseSeconds"],
-                                 ready=schema == 5, working=schema == 6)
+              and spec == expected
               and manifest["plan"] == plan(spec, manifest.get("runtime")), "Unknown benchmark contract or schedule")
         self.plan = manifest["plan"]
         self.width = len(spec["arms"])
@@ -174,15 +192,16 @@ def analyse_modes(bundle, manifest):
         wait = sum(p["elapsedMs"] for p in r.get("focus", {}).get("pauses", []))
         timing["focusPauseMs"] += wait
         timing["retryMs" if r["attempt"] > 1 else "activeMs"] += r.get("elapsedMs", 0) - wait
-    if manifest["schema"] in (5, 6):
+    if manifest["schema"] in (5, 6, 7):
         setup = timing["setupMs"] = manifest.get("setupMs")
         if finished:
             check(setup and setup["preflight"] == manifest["preflightMs"]
                   and all(setup[k] >= 0 for k in ("staticWorld", "parseDumps", "pluginImportsAndBinding", "other"))
                   and abs(sum(setup.values()) - manifest["worldReadyMs"]) < .1, "Invalid setup timings")
         timing["waitsMs"] = [r.get("waitsMs") for r in results]
-    if manifest["schema"] == 6 and "preflightStepsMs" in manifest:
-        timing["previousMs"] = manifest["previousMs"]
+    if manifest["schema"] in (6, 7) and "preflightStepsMs" in manifest:
+        if manifest["schema"] == 6:
+            timing["previousMs"] = manifest["previousMs"]
         timing["checkoutMs"] = manifest.get("checkoutMs")
         for phase in ("preflight", "checkout"):
             key = phase + "StepsMs"
@@ -209,4 +228,14 @@ def analyse_modes(bundle, manifest):
     if manifest["schema"] == 6:
         from tools.benchmark_working import summarise
         summarise(result, manifest, kept)
+    elif manifest["schema"] == 7:
+        from tools.benchmark_working import verified_runtime
+        if complete:
+            verified_runtime(manifest)
+        result["runtime"] = manifest["runtime"]
+        result["series"] = digest([series, result["runtime"]])
+        summary.update(reason="Recipe validation only. One shared world. No fixed selection or verdict.",
+                       editOmitted=spec["editOmitted"])
+        summary["changes"] = {label: {k: v["change"]["median"] for k, v in metrics.items()
+                                      if v["change"]} for label, metrics in comparisons.items()}
     return result

@@ -132,7 +132,7 @@ def pack(folder, manifest):
         for index, item in enumerate(manifest["visits"], 1):
             add_visit(bundle, folder, index, item, members)
         manifest["members"] = members
-        if manifest["schema"] in (3, 4, 5, 6):
+        if manifest["schema"] in (3, 4, 5, 6, 7):
             from tools.benchmark_analysis import analyse
             report = json.dumps(analyse(bundle, manifest), indent=2, allow_nan=False).encode()
             members["report.json"] = sha256(report).hexdigest()
@@ -181,12 +181,12 @@ def replay(path):
         check(len(names) == len(set(names)), "Duplicate ZIP member")
         check(sum(i.file_size for i in bundle.infolist()) <= 256 << 20, "Benchmark archive too large")
         manifest = json.loads(bundle.read("manifest.json"))
-        if manifest["schema"] != 6:
+        if manifest["schema"] not in (6, 7):
             check(manifest["runtime"] == TREE_DIGEST, "Unknown runtime")
         check(set(names) == set(manifest["members"]) | {"manifest.json"}, "Member list differs")
         for name, digest in manifest["members"].items():
             check(sha256(bundle.read(name)).hexdigest() == digest, f"Damaged member {name}")
-        if manifest["schema"] in (3, 4, 5, 6):
+        if manifest["schema"] in (3, 4, 5, 6, 7):
             from tools.benchmark_analysis import analyse
             result = analyse(bundle, manifest)
             check(result == json.loads(bundle.read("report.json")), "Replayed report differs")
