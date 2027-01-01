@@ -1,0 +1,711 @@
+# Revision 243 cache and definition readers
+
+Stage 0 evidence for the [migration plan](../plans/cache-readers.md). This is a
+read-only audit of Python_RS `ed7c04add5d256ae9dda3ef2cab7a28c0485560f`
+on `rev243_pure_python`. No implementation has been accepted.
+
+**Fix the disk reader first.** One valid group fails on the supplied cache.
+Malformed chains can also return bytes that stay cached. Retain the existing
+valid-data paths, including the map optimisations. Among the dump readers,
+the strongest replacement candidates are the chat table, varbit tuples,
+inventory capacities, music metadata and sequence delays. Each has a different
+consumer contract. In particular, a generic dictionary loses enum information.
+
+## Inputs and reproduction
+
+Use CPython 3.12.16 with assertions on, OpenJDK 21 for inspection and a clean
+export of the commit above. Keep archives, extracted files and diagnostic
+programs outside Git. Use the owner's D2 handoff at `tools/d2/README.md`,
+which supersedes the historical text in `handoff_rev243_deob.md` and
+`named/README.md`. The older archive digest in the [upgrade notes](../reference/revision-upgrade.md#client-archive)
+identifies a different build.
+
+| Input | SHA-256 |
+|---|---|
+| D2 `r243.zip` | `b32fee1819ce00002c799ceaeaa5325f657f62f7a8be54afe97b00e6d32c4135` |
+| `named.zip` | `d9a12288618f6f85ec33425057015f17d837805a2efb54ff4f680439eaf64082` |
+| `input/injected-client-1.13.10.jar` | `61a4e006b3f830073fd4a5830faa7f430cc1d8bba4ea4b40e9822cb105c22a94` |
+| `named/mapping/candidates.tsv` | `b07183af80ee4563852d1a97c62368ef3691d456358eed8f94ad5d223bc42d97` |
+| `named/mapping/methods.tsv` | `e761f26316e95ac73c934c50fa0314f905679812baf4ceb04b17a7d84399e6b0` |
+| `named/work/named.jar` | `157aa3593fc3cc241445761c551fa53aad64f42b40e41d66d194f640b0cb8818` |
+| `b243-2026-12-09-12-15-05-openrs2#2796.zip` | `3d8b8dac51720cb1d1fa6252e9aa8106acbf42823e932e22f2959d33a9187680` |
+| `cache/main_file_cache.dat2` (253,878,840 bytes) | `0518d2aa867f5b30e229737b3a19f185d9d07e5ca13bbf0b2d50108c1ae08582` |
+
+The dump tree is Git object `00342ee959371f6bf50897652a868586bca5d446`.
+Compare non-directory ZIP member sets under `named/` and uncompressed
+contents by path. All 2,499 files match, with no missing or extra entries.
+These are two copies of one source tree. D2 bundle verification passed
+4,611 digests, 32 JARs, original and cleaned declarations, 14,184 current
+links and both readable JARs. There are 744 class, 5,551 field and 8,633
+method mappings, including 1,081 descriptive names across the three kinds.
+
+From the repository root, set `D2` to the untouched extraction and
+`OSRS_CACHE_2796` to the directory containing DAT2. Use a separate directory
+for the dump snapshot if running against another checkout.
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 PYTHON_RS_TEST_CACHE="$OSRS_CACHE_2796"
+git rev-parse HEAD HEAD:data/osrs-dumps
+(cd "$D2" && python3 -B tools/verify_bundle.py)
+python3 -m web.cache_transport --cache "$OSRS_CACHE_2796" --cache-id 2796 --revision 243 | diff - web/game-cache.json
+git grep -nE 'CacheStore|open_cache|read_group|ArchiveIndex|split_group_files|main_file_cache|container_size' -- '*.py'
+git grep -nE 'DumpsLoader|EntityDefs|dumps_loader|dumps_path|dump\.|\.sym|_sym\(|\.cs2|\.if3|\.pkl' -- '*.py'
+git grep -nE 'struct\.|from_bytes|unpack_from|smart|JagBuf|PacketBuffer|decode_|read_bytes|json.load|\.read_text' -- '*.py'
+```
+
+The manifest diff was empty. Directory validation also passed. The five
+pins cover 255/{2,5,7,8,9} only. Additional raw reference hashes measured
+here are 3 `0972dc45b5d8c4a88082eb4445f158c1671822edc7a71a06ce2fac8ebc15cab3`,
+10 `84fb04a2dc52f8abdfc9e3f33220f960c6554b36c1cb2fdb6e276b6e032bc266`
+and 12 `1f88d76db13733f579f4942130d942c0475e55cd840e25cea53448a96155ef58`.
+These identify this input, without adding new runtime pins.
+
+## Client evidence
+
+Start with `named/src`. Join `named/mapping/{classes,fields,methods}.tsv` by
+**raw r243** including the descriptor, check `direct-methods.tsv` and the
+actual call in `direct/<owner>.java`. Cross-check `audit/implementation-candidates.tsv`
+against `audit/null-only.tsv`. Inspect the original class, including the caller,
+using the bundled ASM printer. For example, from D2 run
+
+```sh
+java -cp named/lib/asm-all.jar:input/injected-client-1.13.10.jar org.objectweb.asm.util.Textifier vs | grep -v '@'
+```
+
+The following are static call and instruction checks. The data comparisons
+below use independent Python interpretations of these formats. They do not
+execute the injected client. `Client.init` (`client.init()V`) passes 243 as the
+third integer to `GameEngine.startThread` (`uu.ahb(IIIIB)V`). The write to
+`acb.at` multiplies by 644387507 and `client.getRevision()I` reads with
+1906994299, inverse modulo 2³². Check the named entry point explicitly
+because the original has multiple similar calls.
+
+| Readable operation | Live raw path or dispatch edge |
+|---|---|
+| ArchiveDisk.read | `qe.aj(ILvn;Lvv;B)V` and `vt.run()V` → `vn.ao(II)[B`, guard 1686008871. See `direct/vn.java` line 15. |
+| Archive.load / write → IndexDataBase.decodeIndex | `vv.rd(Lvv;Lvn;I[BZI)V` → `vv.br([B)V` → `vs.nz(Lvs;[BB)V`, also `vv.lc(Lvv;I[BZZI)V` → `vs.nz`. Negative guards on both calls. |
+| IndexDataBase.takeFile → buildFilesInternal | `vs.cl(III)[B` → `vs.cm(II[II)[B` → `vs.mo(I[I)Z` → `vs.pj(Lvs;I[II)Z`. Check `direct/vs.java` lines 37, 604, 2752 and 418. The injected wrapper can apply RuneLite overlays after reading. Compare the packed input before overlays. |
+| Decompress and hash | `vs.nz` and `vs.pj` call `sc.br([BB)[B`. `StringUtils.hashString` is `jb.ak(Ljava/lang/CharSequence;B)I` → `an.ao(CB)B`. |
+| VarpStorage.getVarbitValue / VarpDefinition | `gm.al(IB)I` → 2/14 → `pr.<init>(Lze;)V`, then `ln.ac[high-low]`. `hk.al(II)Lop;` → 2/16 → `op.<init>(Lze;)V`. |
+| InvDefinition / EnumComposition | `jb.al(II)Lok;` → 2/5 → `ok.<init>(Lze;)V`. `dg.al(II)Los;` → 2/8 → `os.<init>(Lze;)V`. `ch.bk(ILbm;ZI)I` calls `os.aq(II)I` and `os.jr(Los;IS)Ljava/lang/String;`. |
+| ParamDefinition / StructComposition | `mq.ao(II)Lps;` → 2/11 → `ps.<init>(Lze;I)V`. `dj.al(II)Lpd;` → 2/34 → `pd.<init>(Lze;I)V`. Shared parameter lists use `lv.ao(Lze;Lzc;B)Lzc;`. |
+| DBRowConfig / DbTableType | `nh.al(II)Laaf;` → 2/38 → `aaf.<init>(Lze;II)V` → `hs.aj(Lze;[[Ljava/lang/Object;[[II)V`. `rn.al(IB)Laas;` → 2/39 → `aas.<init>(Lze;II)V`. Both reach `jp.ax(Lze;[II)[Ljava/lang/Object;`. |
+| WorldEntityConfig | `jk.al(II)Loc;` → 2/72 → `oc.<init>(Lze;I)V`. `kr` is a type selector. |
+| ItemComposition / NPCComposition / ObjectComposition | `gs.ax(II)Lor;` → 2/10 → `or.<init>(Lze;ILor;Lor;Z)V`. `mt.ax(II)Lpv;` → 2/9 → `pv.<init>(Lze;I)V`. `ik.al(IB)Loa;` → 2/6 → `oa.<init>(Lze;IZ)V`. Client ObjectComposition means scenery. |
+| RuneLiteMapLoader | `rl4.rg()Z` → `rl4.to([BIIII[Lgj;)V` → `rl4.os(Lze;IIIIII)V` and `rl4.ru(Ldf;[BII[Lgj;)V` for region objects. Instance variants `bz` and `gl` are separate. |
+| Animation / SpotAnimationDefinition | `dd.ao(II)Lod;` → 2/12 → `od.<init>(Lze;I)V`. `qi.al(II)Lol;` → 2/13 → `ol.<init>(Lze;I)V`. |
+| Texture / ModelData | `ef.<init>(Lvs;Lvs;IDI)V` → `fo.<init>(Lze;)V`. `eb.<init>([B)V` dispatches to `eb.av([B)V`, `eb.ap([B)V`, `eb.ag([B)V` or `eb.iz(Leb;[B)V` by footer. |
+| WidgetDefinition / Script | `lm.gc(Llm;II)Z` selects `lw.ax(Lze;I)V` or `lw.aj(Lze;B)V` and may call `lw.px(Llw;Lze;B)V` for metadata. `ai.ao(IB)Lbm;` → `xg.ax([BB)Lbm;`. |
+| Huffman | `an.av(I)V` looks up `huffman` with an empty file name → `kw.<init>([B)V`. |
+
+Excluded null-only bodies include `vs.co`, `vs.cj`, `vs.cc`, `vs.cy`, `vv.ab`,
+`pr.al(IB)I` and `lm.at(II)Z`. A caller count alone would have admitted
+several. For example, `vs.pj` calls `vs.cj` on its null branch. The ordinary
+path uses signed reads in `vs.pj`. For the mask generator `ln.<clinit>()V`,
+the decompiler shows a byte local. The injected loop doubles an integer
+with `IADD` and `ISTORE`, without byte narrowing.
+
+## Disk and transport controls
+
+### Complete snapshot
+
+Read the indexes independently of [CacheStore](../../api/cache/cache_store.py).
+Use unsigned big-endian lengths and pointers. For each six-byte slot take
+the first three bytes as length and the next three as sector. Skip the
+all-zero holes. Read DAT2 by absolute offset `520 * sector`. Require the
+group, ordinal starting at zero and archive in each header, and a pointer
+in range. Copy only the remaining payload capped at 512 or 510. The header
+is `group:u2 or u4, ordinal:u2, next:u3, archive:u1`, switching to u4 **above**
+65535. Reject sector zero while data remains. Compare the result with
+`read_group` with `group_cache_budget = 0`. For any difference, continue
+downstream checks using the independently recovered group.
+
+| Population | Result |
+|---|---|
+| 25 reference slots | 23 present, holes 16 and 23. All reference bytes matched. |
+| 121,759 ordinary groups | 121,758 byte matches, one false miss, no other differences. No missing or extra populated IDs versus the reference tables. |
+| 488,228 sectors | All standard headers, all final next pointers zero. Largest ordinary entry 827,278 bytes at 22/837. Largest reference 529,368 at 255/7. |
+| Containers | Ordinary groups have two trailer bytes. 112,703 gzip, 4,625 bzip2, 4,431 raw. References have no trailers, respectively 15, 7 and 1. |
+| Group contents | All 121,759 CRC32s, low 16 version bits and both length columns agree. All 779,097 file IDs and byte strings matched the Python split on independently supplied bytes. 4,309 multi-file groups use one stripe and 11,237 use three. |
+
+For a deterministic cross-check, feed SHA-256 in ascending ordinary
+`(archive, group)` order with `struct.pack(">BII", archive, group, len(raw))`
+then the complete disk bytes including version. Expected
+`748636d054a9a9bfd2fe69b330bf04baf669b71b4ceab5a59b9a3a519aa862c7`.
+The synthesized 205-byte master hashes to
+`dec93009064e0c02ec766690261fb014ba4259202b085b9fee81b85efdd39375`.
+
+**First difference, 24/19.** Seek to byte 114 in idx24. Entry
+`000110077324` points to sector 488228, the last 280 bytes of DAT2.
+Header `0013000000000018` leaves exactly 272 bytes. SHA-256 of those bytes
+is `7c95e76c782466e35e75d143e74ae44d2ebe765f3900898fa6730098ce6ce2a2`.
+The first nine bytes are `0200000105000001d6`. CRC32 of the 270-byte
+container is `ffa04e2a`, version `0001`. It inflates to 470 bytes and splits
+into 26 files. Python demands another 240 bytes of padding. The client
+requests header plus required payload. This is a disk read failure before
+decompression. No claim is made that a normal session requests this group.
+
+To inspect the failing group directly on Linux, run
+
+```sh
+(cd "$OSRS_CACHE_2796" && dd if=main_file_cache.idx24 bs=6 skip=19 count=1 status=none | od -An -tx1)
+tail -c 280 "$OSRS_CACHE_2796/main_file_cache.dat2" | head -c 8 | od -An -tx1
+tail -c 272 "$OSRS_CACHE_2796/main_file_cache.dat2" | sha256sum
+```
+
+### Fresh-store controls
+
+Use a temporary directory per case, archive 2 and both group IDs 65535
+and 65536. Write zero sector 0, then sector 1 with the matching header,
+ordinal zero, next zero and `abc`. Pad to 520 unless stated. Write `6*g`
+zero index bytes then `000003000001`. Read twice and close. Check counters,
+cache contents and handle state. Change one input at a time.
+
+| Case | Observed Python | Client rule or required outcome |
+|---|---|---|
+| Padded, exact unpadded, one byte short | `abc`, `None`, `None` | Accept both complete cases. Reject actual truncation. |
+| Change group to g−1, ordinal to 1, archive to 3 or next to 99 | Each returns `abc` twice, one hit and three bytes admitted | Reject each, including an out-of-range final pointer. |
+| Final next points to sector 1 with payload complete | `abc` | Client range checks but does not follow it. Preserve this distinction. |
+| Length capacity + 3, full first payload of `x`, next 2 and padded ordinal 1 containing `abc` | Correct 515 or 513 bytes | Preserve both layouts. |
+| Same length, first sector `abc` plus zeros, next 0 or 1, no second sector | Reads reserved block zero or repeats `abc` and caches the result | Fail early end or repeated ordinal. Size bounds the loop but does not validate it. |
+| Next 2 with no sector 2 | `None`, zero hits and zero admitted bytes | Retain. |
+
+Handles closed in these controls. `vn.ao` bounds the initial and subsequent
+pointers by floor(file length / 520), checks a configured maximum and
+converts I/O failure to null. Python checks short index reads, zero size and
+initial zero, ignores the parsed header identities and can propagate OS
+errors. Keep sparse holes absent. Test an explicitly allocated zero-length
+entry separately from a hole. Check caller expectations for invalid arguments
+and I/O exceptions before changing them. The client constructs ordinary disks
+with 1,000,000 and the master disk with 750,000 as limits. Do not apply the
+constructor's initial 65,000 to all groups.
+
+### Ownership, delivery and cleanup
+
+| Path | Current behaviour and decision |
+|---|---|
+| [Discovery](../../config.py) and [installer](../../api/cache/cache_installer.py) | Retain explicit path validation without installation, then the default search of project cache and DATA_DIR/cache. Only a missing default downloads. Preserve bounded download, member allowlist, exclusive staging files, temporary cleanup, validation and index publication before DAT2. `validate_cache_directory` uses a closing store, the five digest checks and a nonempty index for every present reference. It can pass with the 24/19 fault. Adding a mandatory full scan to every boot is unwarranted. |
+| [Native launcher](../../main.py), [browser launcher](../../web/__main__.py), standalone [server](../../game_server.py) | `start.py` reaches the browser launcher. Both main paths prepare the cache before `main.start_server`. Standalone CLI also prepares before `run_server`. `OsrsServer` owns one store through GameServer construction, listener and tick lifetime. Constructor failure closes the store. Stop closes listeners, stops ticking, cancels and gathers handlers, shuts down sessions and bots and closes the store in the final block. Test bind/tick-start failure before return to the launcher and stop failure before that block. Neither is covered by the constructor catch. |
+| Shared store | Retain lazy index handles and immutable read-through bytes keyed by archive and group. The 256 MiB admission ceiling stops new entries without evicting old ones. Zero disables admission. Counters count lookup attempts. `close` closes handles, without clearing cached bytes or preventing warm hits. Avoid sharing seek cursors between workers. Verify failed reads never enter the cache, repeated close, budget boundaries and release of the owning world. |
+| [Native JS5](../../net/js5.py) | `_on_connect` → `handle_js5`. 255/255 calls `build_master_index` with zero pairs for holes and CRC32 over each container plus reference version. `read_master_index` has no tracked caller and addresses a different disk slot. Remove only after checking external use. `encode_js5_response` strips trailers, prefixes u1/u3, sends 508 bytes then 511 per continuation after ff. Preserve XOR, drains and writer cleanup. |
+| [Browser bridge](../../net/browser_server.py) | `serve_browser` → `CacheScenes` validates with a temporary store, reuses prepared scenery selectors or loads 2/6 standalone, and closes after manifest construction. The curated group route omits archive 24 and filters 2. It returns full disk bytes using a fresh store per uncached group, finally closed. Missing routes yield 404, indexed read failure 500. Retain one manifest, 128 group LRU entries, shielded in-flight tasks, semaphore and executor shutdown. |
+| [File transport](../../web/cache_transport.py) | `respond_cache_file` independently serves complete indexes and a single DAT2 range up to 16 MiB. `read_cache_file` uses a scoped handle, length and before/after ETag checks. This bypasses sector decoding. Preserve range status and bytes separately from group responses. The module CLI generates reference hashes and closes even on failure. |
+
+To replay the native failure, feed an asyncio reader revision 243 as u4,
+16 zero bytes, then hex `01180000130102000005` and EOF. Collect writer
+calls until `IncompleteReadError`. Observed acknowledgement `00` then
+796 bytes starting `02000005`, with a missing-group warning for 24/19.
+Passing the independently recovered group to the framer produces 274
+bytes starting `18000013`, SHA-256
+`29707d3eca7a888e91cd0c2fbc689ff9c9af77e81a68716fbff371f5ef861542`.
+This is an in-memory handler check, without a live client.
+
+## Binary and JS5 comparisons
+
+### Reference tables, compression and splitting
+
+For an independent replay, consume the full reference payload with an
+iterator, requiring exhaustion. Read protocol u1, revision i4 from protocol
+6, flags u1 and group count. Read delta-coded group IDs, optional signed
+name hashes, unsigned CRCs, optional compressed and uncompressed length
+pairs, versions, all file counts, then delta IDs reset per group and
+optional file hashes. Use u2 for counts and deltas before 7. At 7, read
+u2 and, if its high bit is set, combine its low 15 bits with the next u2.
+Compare IDs, group names and CRCs to `ArchiveIndex.parse(include_crcs=True)`.
+Independently check the omitted columns against actual bytes.
+
+- **Retain** sparse IDs, optional CRC retention and length skipping. All 23
+  tables are protocol 7. Flags are 5 on 6, 8, 10, 12 and 13, and 4 elsewhere.
+  Group and file IDs, group name maps and CRCs agreed. File name lookup,
+  versions and sizes are absent from the Python result. Avoid retaining
+  columns without a consumer.
+- **Repair** unsupported input handling. `vs.nz` accepts 5–7, uses bits
+  1 and 4 and rejects 2 and 8. Python skips 64 bytes per group for 2,
+  ignores 8 and skips four for 0x20. Missing references or failed inflate
+  yield empty indexes. Truncation can raise or pass unnoticed after the
+  last ID. For a one-group fixture wrap `protocol`, four zero bytes if
+  protocol ≥6, `flags` and hex `000100020000000100000002000200020005`
+  in an uncompressed container. Flags 0 produced `{2: [2, 7]}` for protocols
+  4 through 8 including both invalid ends. At 7, flag 8 also passed, 2 and
+  0x20 raised `IndexError` on that layout. Test optional columns with their
+  real widths and malformed deltas before any consolidation.
+- **Consolidate** `_extract_index_version` and `decompress` only behind
+  their existing zero/None failure contracts. Independently slice at
+  offset 5 for raw or 9 for compressed, using signed, nonnegative sizes.
+  Compare `bz2.decompress(b'BZh1' + payload)` or `zlib.decompress(payload, 31)`
+  and actual output length. These use the same underlying standard codecs.
+  The framing and length checks are independent. `sc.br` uses bzip2 for 1
+  and the gzip path for other nonzero kinds. Keep unsupported kinds explicit.
+  Python returns `ab` for raw declaring six bytes with only two present,
+  and for gzip of `ab` declaring three output bytes. `container_size` computes
+  an end, without validating availability. Preserve callers' trailer rules.
+- **Repair** `split_group_files` validation. For multiple files take final u1
+  stripe count, subtract `4 * stripes * file_count + 1`, iterate signed i4
+  rows once, restart the running length at zero per stripe and append to each
+  file in ID order. Reject negative running lengths and consumption past or
+  short of the table start. Check exact bytes against Python. For a single
+  file compare the whole payload, separately testing empty files. The current
+  first pass computes unused lengths. Either validate with it or remove it
+  once the one-pass checks have equivalent coverage. `read_group_files`
+  raises for absent IDs or unreadable groups but passes an empty split through.
+
+For IDs 2 and 7 use payload `abCdefGH`, deltas `(2,-1),(3,-1)` and final
+count 2. Both give `abdef` and `CGH`. Short `7801` and zero `00` return
+empty maps. With one stripe, `xy` and `(1,-2)` produces `x` and empty,
+`xy` and `(1,1)` consumes a zero from the trailer, and `xyz` with `(1,0)`
+silently leaves `z`. These are malformed controls. Rejecting them cleanly
+is a proposed server contract, separate from exact JVM exception behaviour.
+
+### Primitive readers and boundaries
+
+| Reader or equivalent | Evidence and disposition |
+|---|---|
+| Buffer numeric operations | `ze.cv(I)I` u1, `ze.ex(I)B` signed byte, `ze.ce(B)I` u2, `ze.cg(I)I` signed short, `ze.ln(Lze;I)I` u3, `ze.cx(B)I` signed medium, `ze.cu(I)I` i4 and `ze.cf(B)J` i8. Cache fields use big-endian. Preserve distinct null conventions. Python duplicates byte, u2 and NUL scans in the NPC and item helpers, loc cursor, enum and DB code. Test value **and next offset** at both sign boundaries and each truncated prefix. A Python slice can silently shorten where `struct` raises. |
+| Unsigned and incremental smarts | `read_short_smart` matches `ze.jb()I` → `ze.dy(I)I`. `read_incr_short_smart` follows `ze.sq()I` → `ze.dq(B)I`. `7f` → 127/1, `8000` → 0/2, `ffff` → 32767/2, `ffff00` incremental → 32767/3. Bare `ffff` is incomplete for the latter. Keep the hot one-byte scenery branch. DB wraps errors with context. Huffman duplicates unsigned arithmetic, with different truncation errors. |
+| Large and nullable smarts | `read_smart2or4` follows `ze.dp(I)I`. `7fff` means 32767 here and −1 in `ze.df(B)I` and world `_Buffer.big_smart`. `80008000` and `ffffffff` give 32768 and 2147483647 in both. `80` raises `struct.error` in the cache helper, `ValueError` in the world buffer and `IndexError` in Huffman. NPC 102 also uses `ze.dl(I)I`, subtracting one from the small smart. See the sparse-slot failure below. |
+| Encoded IDs | `ze.dd(Lzi;B)I` dispatches by provider. From `yo.<clinit>()V` follow `yx.ao(I)Lzg;` to `zg.aj` (4, signed three bytes) and `yw.ao(I)Lzg;` to `zg.ab` (6, four bytes). These provider labels are provisional. Use the actual choices for loc and model references. A four-byte unsigned Python model read with a special −1 conversion needs separate high-bit controls. |
+| Text and group names | `ze.dr(B)Ljava/lang/String;` → `go.ac([BIIB)Ljava/lang/String;` maps undefined CP1252 extension bytes to `?`. Python CP1252 with replacement emits U+FFFD and the world reader uses Latin-1. Test 80, 81, 9f, embedded and missing terminators. `name_hash` wraps multiplication by 31 correctly for ASCII but uses Unicode ordinals where the client adds a signed CP1252 byte. No tracked runtime caller. Retire or correct before non-ASCII lookup. |
+| Protocol boundary | [JagBuf and PacketReader](../../net/packet_framing.py) use cursor reads, signed integers, Latin-1, alt byte orders and stream state. Consumers include input, interface, interaction, browser widget and protocol codecs and the player input loop. [PacketBuffer](../../net/packet_buffer.py) uses BytesIO, explicit underflow, signed/unsigned variants, prefix assertions and permissive slices. World list constructs it for writing. No cache consumer. Retain separate from packed readers. |
+| Other formats | Login and native/browser bridge frames, social/chat bits, rebuild, zone, actor and world-entity codecs, HTTP file serving, key-file DER (`net/rsa.py`), offline JAR ZIP/class handling (`tools/runelite_jar_patcher.py`) and little-endian collision page merges have separate owners and failure contracts. None supplies JS5 definitions. Leave them alone. |
+
+## Definition inventory
+
+[GameServer._initialize](../../game_server.py) creates the world-entity
+repository, checks boat scenes, decodes the DB and builds catalogues. It
+prepares the world before publishing the map loader. It then creates
+varbits, loads dump products, chat and entities, checks capacities, builds
+NPC and item types, spawns actors, binds combat and loc services, builds
+the multiloc and sailing products and releases its local DB reference.
+Spell and rune repositories use the resolved tables before script startup.
+The plugin scan, music system and `refs.verify` are also boot consumers.
+A failed constructor must leave no listening world. Distinguish per-world
+tables, process globals and per-player mutable state during every migration.
+
+### Observed startup reads
+
+In a separate Git export set `PYTHON_RS_WORLD_WORKERS=0` and construct
+`GameServer(store)` inside `closing(CacheStore(path))`, without listeners
+or ticks. Force a cold parse by stubbing only `DumpsLoader._try_load_cache`
+to false and `_save_cache` to a no-op. Wrap `CacheStore.read_group`,
+`ArchiveIndex.parse` and `DbRepository.get_rows` with forwarding counters.
+Count `open` audit events under `osrs-dumps/` from before importing the
+server. This exercises plugin binding and startup as well as direct calls.
+
+- World ready, 35,077 items, 17,005 NPCs and no `refs.verify` errors.
+  The store recorded 2,975 misses, nine hits and 13,621,858 admitted payload
+  bytes. All opened index and DAT2 handles were closed on exit.
+- Exactly 2,964 archive 5 reads. Config groups 72, 39, 38, 6, 14, 9, 10
+  and 5 each read once. Reference 255/2 read nine times, including seven
+  parses without CRCs and one with them. 255/5 read twice, 255/4 once.
+  No packed enum group was needed at this point.
+- 58 DB row-set requests covering 42 distinct tables. Catalogue 39–41,
+  docks/quests 194 and 0, charting 154–161, 194 and 200–201, boat and
+  facility data 164, 166, 175–179, 181, 184–186 and 230, appearance
+  167–172, 176, 183, 187–189 and 229, crew 173, cargo 196 and port tasks
+  194, 197–198. Shared IDs are intentional. Music table 44 was decoded
+  but the boot path still read its dump.
+- The cold process opened 10,331 CS2 files counting the second schematic
+  read, 933 IF3 files, varbit.sym three times and varp.sym twice.
+  Other symbol files opened once each were varc, clientscript, interface,
+  toplevelinterface, overlayinterface, component, seq, obj, npc, stat,
+  dbrow, loc and midi. Config reads were varbit, struct, enum, npc, obj,
+  loc, inv, seq, spot and dbrow plus the binary Huffman table. Later
+  commands, offline tools and optional content can require other names.
+- For a separate warm check, copy the dump tree to a temporary directory
+  excluding pickle files. Run `DumpsLoader(root).load()` twice, with
+  `_load_symbols` set to raise on the second run to detect a rebuild.
+  All `_CACHE_FIELDS` compared equal and both reference checks returned
+  no errors. The generated pickle was 27,559,895 bytes in that run.
+  Measure retained memory separately from serialized size.
+
+### Varbits and inventory
+
+For record comparisons below use the independent split from the complete
+snapshot. Compare key differences in each direction before comparing common
+keys. To replay the production side without reading or writing the pickle,
+create `DumpsLoader(Path("data/osrs-dumps"))` and call `_load_symbols`,
+`_load_varbit_defs`, `_load_enums`, `_load_structs`, `_load_interfaces` and
+`_load_scripts` directly. For the packed side use a closing store with
+`ArchiveIndex.parse` and `read_group_files`. The latter alone cannot prove
+the disk reader or splitter.
+
+- **Retain [VarbitStore](../../engine/game/varbits.py), consolidate runtime
+  tuples.** All 19,926 records in 2/14 are exactly `01 u2 u1 u1 00`.
+  Compare `struct.unpack(">HBB", data[1:-1])` with `VarbitStore(cache).defs`
+  and `DumpsLoader.varbit_defs`. Zero missing, extra or changed IDs on either
+  comparison. SHA-256 of concatenated `struct.pack(">IHBB", id,parent,low,high)`
+  in ascending ID order is `e535d72fc55ef4c15b9774d818a1b3e412d0f53d5488390c860f26b4a7ce02fc`.
+  Maximum high bit and maximum inclusive width are both 31. Use
+  `((1 << (high-low+1))-1) << low`. Test the unobserved 32-bit case.
+- `load_names` matched all 19,926 varbit and 6,274 varp reverse names.
+  All 118 long varps from column three of `varp.sym` have only `00` in
+  2/16. No varbit parent is long. Only 17 varp records carry opcode 5.
+  **Keep the long markers.** Login creates `PlayerVarps` from the store.
+  Ordinary writes wrap to i32, long writes do not. Preserve unknown read
+  zero/write no-op, dirty order, resync, reset, persistence and `encode_varp`.
+  Missing groups currently warn and leave an empty store. Unknown opcodes
+  can publish a partial/default tuple. Enforce format and bit bounds before
+  making this the sole source. Dump parsing resolves named or numeric parents,
+  drops unresolved names and defaults omitted bits to zero. Keep this for
+  [Snapshot](../../tools/cache_diff.py) and dump-only fixtures. No gameplay
+  read of the duplicate `varbit_defs` dictionary was found.
+- **Retain [capacity reader](../../api/cache/inv_type.py) for the current
+  projection.** All 1,037 records in 2/5 are `02 u2 00` with positive size.
+  Direct u2, `decode_inv_capacity` and `_parse_config_dump(dump.inv)`
+  matched all IDs and sizes. All 21 declared `INV_SIZES` entries matched.
+  `load_shipyard_shop` uses 969 → 5. The reader accepts a lone 00 as zero
+  but the loader rejects absent and nonpositive capacity. The client starts
+  at zero, loops and accepts 249 parameters. Synthetic
+  `02001cf901000000010000000700` means size 28 and integer parameter 1 = 7.
+  Python raises `ValueError`. No such record occurred here.
+- [Inventory](../../engine/game/inv.py) also verifies dump sizes at boot
+  with warnings, defaults unknown capacities to 28 in the common path,
+  and shares the table with [character validation](../../api/account/character/character_data.py).
+  Tournament preview registers via `setdefault`. Keep stack, temporary/shared
+  scope, exchange settlement and save bounds as server policy. Compare every
+  saved slot and offline declaration before replacing the dump check.
+
+### Enums, structs and parameters
+
+**Repair the representation where required.** For every 2/8 record start
+with type codes 0, default string `"null"` and numeric defaults 0. Read
+1/2 as u1 tags, 3 as NUL string, 4 as i4, 8 as i8. For 5/6/7 read u2 count
+and ordered pairs of i4 key and string/i4/i8. Require terminator and EOF.
+Compare the ordered pairs, first-match lookup, last-write map and defaults
+as distinct products.
+
+| Observation | Result |
+|---|---|
+| 5,993 IDs | 3,369 terminator-only, 2,624 with both type tags, 79 tag pairs including absent tags. 364 string lists and defaults, 2,260 integer lists and defaults. Zero opcodes 7 or 8. |
+| 47,682 ordered entries | 47,666 unique per-enum keys. Repeated keys in 1745, 2674, 3302, 3782, 3790, 4045, 4047, 4128, 4152, 4187, 4391, 4976, 5571 and 5943. ID 4976 loses three entries, the rest one each. |
+| First versus last | 2674 key 1 gives 2316 versus 2317. 3782 key 37 gives 6 versus 8. 5943 key 1 gives 8320 versus 8321. All other repeats agree in value. |
+| [Packed reader](../../api/cache/enum_type.py) | Zero differences versus last-write maps across all IDs when supplying the already compared index and split through `unittest.mock.patch` on `enum_type.ArchiveIndex.parse` and `enum_type.read_group_files`. Unpatched checks also passed for 55, 1124 and 1906. Defaults and types are discarded. Absent ID or group ValueError yields an empty map, unknown opcode returns a prefix and short fields can raise. |
+| [Dump reader](../../api/parsers/dumps_loader.py) | Same ID set. 39,190 numeric and 8,476 symbolic keys, 315 enums containing symbolic keys. Values remain text. Missing defaults, types and duplicate positions cannot be inferred from these maps. |
+
+The client scans from index zero. Preserve order and explicit defaults for
+client-style lookups. Retain intentional server missing-value rules. The
+only production `load_enum` call is tournament supplies `_walk`. It caches
+the contiguous result on the server, ending at a missing or negative value.
+1124 has 648 keys from zero, optional 1906 has 86 and is disabled by default.
+No conflicting repeat affects these. Using `obj.sym`, enum 55 maps
+`airrune` → `"1"` to 556 → 1, and all 23 entries agree. Resolve object
+**values** for 1124 and 1906 instead. Eight keys in 1124 (67, 127, 156, 161,
+184, 306, 552, 553) require removal of surrounding quotes, e.g. key 67
+`"antivenom+4"` → 12913. After that all 734 values agree. Other symbolic
+joins remain open. Preserve `values`, `str_values`, `enum_N` and object
+symbols used by combat, combat tab, magic spells, rune repositories,
+settings, smithing and emotes. Exercise long defaults and values synthetically.
+
+- **Consolidate parameter decoding before broadening entity readers.**
+  Opcode 249 has u1 count, then u1 kind and u3 key per entry. Kind 1 is a
+  string, 2 a signed long, otherwise i4 in `lv.ao`. Item, NPC and loc code
+  treats any nonzero kind as string, with loc skipping rather than storing.
+  `f90102000001000000000000000200` returns an empty string at item key 1
+  instead of long 2 and stops early. Require exact end and typed values.
+- **Replace only after symbolic conversion.** All 4,051 structs in 2/34
+  match dump IDs and per-record `param_N` key sets. There were 14,774
+  integer and 6,147 string entries. No complete value equivalence claimed.
+  Settings uses string references and string comparisons. All 2,784
+  parameter definition IDs match 2/11. Observed 1,172 each of opcodes 1
+  and 8, 862 integer defaults (2), 310 strings (5), 64 flag clears (4)
+  and no long defaults (7). Preserve type resolution order, initial zero
+  numeric defaults, null string and member flag. There is no general Python
+  packed struct or parameter-definition reader to retire.
+
+### Database, world entities and music
+
+- **Retain [DbRepository](../../api/cache/db_repository.py).** The independent
+  file sets and dump header IDs match for 17,249 rows in 2/38 and 274
+  schemas in 2/39. The repository accepted all records across 269 populated
+  table IDs. Row 3 reads columns to 255 and 4 a little-endian base-128
+  table ID (`ze.mc(Lze;I)I`). Table 1 uses low seven bits for the column,
+  high bit for defaults and 255 to stop. Smart type IDs and tuple counts
+  preserve order. Keep the checked five-byte limit, type allowlist,
+  string types 36/42, signed i4 values, missing table ID −1, immutable
+  projections and file/offset errors. Unknown types abort. Declared column
+  count is discarded, duplicate columns can overwrite, final EOF is unchecked
+  and there is no general long reader. Test sparse, empty, defaulted and
+  repeated tuples and the client type dispatch before extension.
+- **Retain [catalogues](../../api/cache/catalog_tables.py) and [sailing
+  joins](../../api/sailing/sailing_content.py).** `read_db_table` validates
+  schema, rows and field shape. `read_catalog_tables(db,39,40,41)` passed
+  shop, stock and currency reference checks. These are DB table IDs, distinct
+  from archive group IDs. Consumers under `api/sailing` include appearance,
+  boat and part definitions, boat shop, cargo, charting, crew, docks,
+  facilities and port tasks. Keep ordered costs, explicit defaults, optional
+  versus required fields and empty schema-only tables. `load_workbench_definitions`
+  cross-checks 2, sound 938 in 4, item params and obj/loc/seq symbols.
+  Preserve the downstream views when the temporary repository goes away.
+- **Retain the [world-entity projection](../../api/cache/world_entity_repository.py).**
+  All 14 IDs in 2/72 match `dump.worldentity`. All loaded and
+  `validate_sailing_boat_scenes` passed. Plane 2 is u1, offsets 4–7 signed
+  shorts, dimensions 8/9 u2, name 12, interaction 14, actions 15–19
+  (hidden clears the slot), idle 25, nullable sprite 26 and tint 27.
+  Zero geometry, name `null`, five empty actions, false interaction,
+  idle/sprite −1 and tint 39188 are defaults. Category 20, type 23 and
+  policy 24 are consumed but discarded. The client also has flag 28,
+  unsupported here. Preserve strict errors, ship/deck, gangplank, shipyard,
+  static ship and browser consumers. Check text and optional fields before
+  expanding. Do not infer movement rules from the metadata.
+- **Replace the duplicate [music DB scan](../../api/music/music_defs.py)
+  after a consumer replay.** Join `MusicDefs.load().by_dbrow` by ID to
+  `db.get_rows(44)` before `del db`. All 893 rows match. With schema defaults,
+  compare display name 1, duration 3, MIDI ID 4, variable pair 5 (−1,−1),
+  last area 7 (absent −1), presence of 8 and hidden 9 (false). Zero field
+  differences. Using sort name 0 gives 129 differences, first 2512.
+  Areas repeat on 2788 and 2823 (17,38), 3027 (11,38) and 3172 (10,60).
+  The text parser keeps the last. Preserve this explicitly until reviewed.
+  Keep row and MIDI symbols, `music_regions.json`, sorted index including
+  hidden tracks, filtered jukebox, reverse MIDI and area/default lookups
+  for MusicSystem and the tick processor. Missing dump currently warns.
+  Verify name resolution, unlocks and playback selection as well as row count.
+
+### Items, NPCs, scenery and maps
+
+**Retain the three packed projections.** For each independent file run the
+singular decoder. Inspect the return frame with `sys.setprofile` for
+`pos == len(data)` and `op == 0` (loc uses `code == 0`). Compare ID sets
+against `// <id>` headers, then compare `str(decoded[field])` with the
+explicit raw dump values only. All three had zero ID differences, exceptions,
+incomplete cursor exits or differences in the following samples. Omitted
+fields, aliases and postprocessing need their own controls.
+
+| Owner | Compared values | Limits and consumers |
+|---|---|---|
+| [Items](../../engine/game/obj_type_decoder.py) 2/10, 35,077 | 17,925 names, 18,014 descriptions, 13,077 costs | Defaults include `null`, cost 1 and slots −1. Keep worn models, resize, offsets, recolours, actions, links, whitelists and params. GE, ground items, shops, picker, energy, construction, farming, sailing and instance checks use packed data. Inventory model and heads are skipped. Client wear slots use unsigned bytes where Python uses signed. Test 127/128/255, missing models, stack weight, notes, bought/placeholder links and members-world changes before equating raw and resolved items. |
+| [NPCs](../../engine/game/npc_type_decoder.py) 2/9, 17,005 | 14,101 names, 9,384 sizes, 17,005 visible levels | Defaults include size 1, level −1 and animation −1. Preserve models, directional sequences, transforms 106/118, operation conditions, stats and movement defaults for NpcWorld, occupancy, bosses, fishing, sailing, commands and browser snapshots. Server movement/combat overrides are separate. |
+| [Scenery](../../engine/map/map_loader.py) 2/6, 63,934 | 30,783 names, 15,061 widths, 14,358 lengths | Default 1×1, walk mode 2, projectile blocking true. Keep grouped models, operations, selectors, 77/92 short and 97/98 wide transforms, null and explicit fallback. Conditional operations and params can be skipped without being represented. LocWorld, interaction dispatcher, climb links, doors, ladders, sailing and browser selectors share the result. |
+
+- **Repair NPC icon slots when touching the reader.** Opcode 102 uses the
+  bit length for array size and writes −1 in holes. Python appends only
+  present pairs and misses the short 32767 sprite sentinel. For
+  `66027fff0100` Python returned `[(32767, 0)]`. The client fields give
+  `[(-1,-1),(-1,0)]`. Actual decoded graphic IDs were 440 (47) and
+  5529 (30). The fixture establishes a format gap, without evidence of an
+  affected live icon. Confirm consumers before changing the public shape.
+- Bulk item and NPC paths log missing data or return empty tables, skip
+  exceptions per record and can retain prefixes on unknown opcodes.
+  `load_loc_types` checks CRC and file count but its inner decoder can
+  also return partial data. Test unknown opcodes, truncation, terminators
+  and rollback before sharing a failure policy. `build_multiloc_table`
+  selects varbit before varp, omits null children and rejects missing
+  selectors. Preserve dispatcher fallback and per-player choice. Repeat
+  tests on dynamic changes and copied instance zones.
+- **Retain [terrain](../../engine/map/terrain.py), scenery cursor and
+  [preparation](server-startup.md).** Iterate sorted archive
+  5 groups through `GameMapLoader.read_map_buffer(*divmod(group,256))`
+  and `decode_map`. Of 2,964 groups, 2,963 yielded buffers and 5,069,551
+  placements before collision filtering. Preserve static bounds, hole and
+  placeholder checks, files 0/1, SHA pins, CRC, exact output and split
+  length checks. Terrain reads plane/x/z, u2 codes, one-byte explicit
+  height, signed overlay, rule bits and last ground overlay for water.
+  Scenery starts ID at −1, adds incremental deltas, accumulates coordinate
+  delta minus one and unpacks plane/x/z and shape/rotation. Check
+  `rl4.os` and `rl4.ru`, including `ze.ws()I`, `ze.ra()I` and `ze.pv()I`.
+  The server intentionally projects collision and water, with an authored
+  water list in `terrain_water.py`.
+- Preserve coordinator-only reads, bounded work, terrain before scenery,
+  archive-order publication, bridge lowering, zone reuse, packed collision
+  merging, water bitsets and automatic four-worker cap. Keep readiness gated
+  on success, scoped error context, rollback and executor join/cancellation.
+  Test corrupted squares, fresh-loader retry, sequential/worker equality,
+  no static reads during play and instance teardown. A successful decode
+  scan alone cannot validate placement or collision semantics.
+
+### Sequence, model and chat data
+
+- **Replace the delay source only.** [SeqDurations](../../api/npc/combat_npc_defs.py)
+  scans `dump.seq` for combat death delays. All 15,312 IDs match 2/12.
+  Read opcode 1 as u2 n, n u2 delays then two n-u2 frame ID halves.
+  For this snapshot skip 2/6/7 by two bytes, 3/17 by u1 count plus that
+  many bytes, 4/19 by zero, 5/8–11/16 by one, 12 by u1 count and four
+  bytes each, 13/15 by four, 14 by u2 count and eight bytes each.
+  Require exact termination. All had opcode 1 and 1,095 had 13 and 15.
+  Passing the delays through the existing `_tick_duration` matched every
+  dump result. This shares the server formula. It trims trailing delays
+  above 30, adds five units if trimmed, rounds up at 30 units/tick and
+  floors at one. Preserve fallback for missing sequences, sequence symbols
+  and separate attack timing. Verify frame references and skeletal cases.
+- **Retain ID-only consumers.** All 4,478 spot IDs in 2/13 match the dump.
+  `_sym` can parse `dump.spot` for spot labels. Models in 7, animation
+  assets, spot visuals and interface rendering have no general Python
+  geometry or animation decoder to replace. `tools/profile_npc_poses.py`
+  reads 9/0 for texture dependencies. All 216 records are seven bytes and
+  `fo` reads sprite u2 first. Check sprite references in 8, including
+  missing IDs, independently of rendering. Keep client model dispatch
+  and server animation choices with their owners.
+- **Replace the [Huffman table source](../../net/huffman.py), retain the
+  codec.** Archive 10 hash 1258058669 for `huffman` selects group 1.
+  Its 256 bytes match `binary/huffman` exactly, SHA-256
+  `779460467727aac19739d70d6b21afa911f01e1a66f7d826a2f0b79836111620`.
+  The existing smart-prefixed bit codec round-tripped repeated ASCII A
+  at lengths 0, 1, 127, 128 and 255. `PlayerInfoState.huffman` is shared
+  by player input, extended masks, private messaging and the browser bridge.
+  Missing file currently warns and disables chat. Test corrupt and absent
+  tables, CP1252 and independent wire vectors, cross-world isolation and
+  both clients before removing that path.
+
+### Interfaces, scripts and symbols
+
+- **Keep the text consumers until semantic parity.** In archive 3 classify
+  each file by first byte ff for IF3. Compare pairs to `// interface:child`
+  headers in each dump extension. All 25,276 IF3 children across 933
+  groups and 1,932 legacy children across 61 groups match separately.
+  `component.sym` covers 27,208 keys. `_load_interfaces` only parses
+  `*.if3`. It keeps raw fields, type, events, operation list, load/op
+  handlers, hidden and layer. Invalid event text is ignored. Check gaps in
+  operation slots, listener arguments, triggers, metadata, combined IDs and
+  overlays before using packed fields. Do not automatically activate IF1.
+- Archive 12 has 10,331 groups. Group 0 is just hex `000a`. The other
+  10,330 IDs match `script_by_id`. Read final u2 trailer length L, set code
+  end to `len(data)-18-L`, read i4 instruction count, six u2 local/argument
+  counts (int, string, long), u1 switch count and u2 case counts with i4
+  key/offset pairs. Require trailer end at the last two bytes. Start code
+  after a nullable NUL name. Opcodes are u2, 3 takes a string, 61 an i8,
+  21/38/39/62/63 and values above 99 a u1, the rest i4. All code ends
+  and counts agreed. 757,499 instructions, 207 long literals, 1,373
+  switches, 15,271 cases and **zero nonempty script names**. Verify jump
+  targets, switch behaviour, signatures and execution separately. The
+  group-zero exception requires an explicit decision.
+- `_parse_cs2` accepts a dump header, name/kind and parameters, then
+  extracts handlers, calls, variable reads and writes by regex. It
+  retains full text and indexes by kind/name and ID. Bad headers can be
+  skipped. Preserve proc versus clientscript collisions. Settings reads
+  `settings_clicked_toggle` and `settings_set_dropdown` source cases,
+  follows procs and uses `var_writes`. `api/sailing/facility_definitions.py`
+  separately parses `[proc,sailing_customisation_return_unlocked].cs2`
+  with dbrow/varbit/obj symbols and rejects conflicting schematic gates.
+  A list of bytecode IDs cannot replace either path. Verify whether unused
+  analysis fields can be omitted from runtime without breaking offline tools.
+- **Keep symbolic maps.** `resolve_dumps_path` tries OSRS_DUMPS_PATH,
+  DATA_DIR/osrs-dumps then the project fallback. `DumpsLoader` loads
+  varp, varbit, varc, clientscript, interface, toplevelinterface,
+  overlayinterface and component symbols. `refs.verify` checks declarations
+  and aliases after plugin startup. `resolve_var` checks varp, varbit, varc
+  in order. Keep registration names, clientscript-only lookup and numeric
+  pass-through. [sym_resolve](../../api/parsers/sym_resolve.py) has a process
+  loader plus path-keyed cached maps and display scans. Missing files can
+  yield empty maps, unresolved registrations raise and ambiguous command
+  text requires disambiguation. Boss helpers use seq, spotanim, synth,
+  npc, obj and stat. Commands also use graphic and MIDI. Doors, drops,
+  emotes, campfire, bots, combat, workbench, port rewards and schematic
+  definitions depend on these translations. The facility wind-mote lookup
+  also uses the module's default dump path. Test override isolation.
+- `init_resolver` → script DSL, dialogs, skill plugins, gathering tools
+  and direct content registrations include containers, agility, cooking
+  and combinations, crafting, farming, firemaking, fishing, hunter, mining,
+  runecrafting, smithing, thieving and woodcutting. Check lazy imports and
+  names passed through callbacks. [ComponentNames](../../api/parsers/component_names.py)
+  is a separate optional project-root `component.sym` for input logging.
+  Absent here, it falls back to numeric text. Consolidate only if overrides,
+  log formatting and dynamic `COMPONENT_EVENTS` survive.
+
+## Dump retirement and cost controls
+
+[EntityDefs](../../api/parsers/entity_defs.py) eagerly reparses `dump.obj`,
+`dump.npc`, `dump.loc` and `dump.inv`. Its UTF-8 reader warns and returns
+empty for absent files. It keeps header symbols, string fields, parameters,
+repeated models and multilocs, otherwise last value, plus `objs_by_sym` and
+lazy loc pairing. Preserve fallback examines, name `null`, absent operations,
+level −1, size 1 and caller-specific numeric defaults. Match these consumers
+before removing each projection.
+
+| Consumer family | Dependencies that survive numeric decoding |
+|---|---|
+| Equipment, bank, GE, inventory, combat and items | Keep symbol links, template relationships, held and ground options, categories, params, descriptions, price policy and charge state. `inv._stackable_ids` uses packed stackable or positive certificate template, otherwise rescans `dump.obj`. In fresh states both sets contained the same 7,130 IDs. Test the module-level memo across worlds and fallback-first boot. |
+| NPCs, bosses and spawns | Keep `npc_world` movement and combat defaults, plugin stats, drop tables, attack/defence profiles and `rsmod_toml._parse_rsmod_toml` for NPC overrides. `load_npc_spawns` uses NPC_SPAWNS_PATH then data/project JSON and skips missing files. `decode_npc_spawn_file` reads u2 count plus packed i4 records, returns a prefix on truncation and has only a test caller. No basis for switching live spawns to map files. |
+| Interactions, plugins and skills | Keep door/gate pairing and authored catalogue, ladder and climb links, transport connections, multiway polygons, scripts, item picker, consumables, recipe and spell symbols. Entity reads also feed alchemy, prayer, fishing, thieving, crafting, cooking, herblore, farming, runecrafting, sailing and encounter instances. Browser snapshots and diagnostic names use the same world state. |
+| Server definitions | Keep [gameplay data](../../data/definitions/README.md), TSPS stances/attacks, weapon profiles, equipment groups, special attacks, ammunition, enchanted bolts, NPC defences and immunities. Keep sailing boat part supplements, XP, dock data, spyglass views and port rewards. Preserve snapshot validation, cached immutable lookups, registration order, JSON saves and authored overrides. |
+
+### Cost opportunities in order of confidence
+
+1. The raw cache avoids disk I/O but not repeated 255/2 inflation and parsing.
+   World entities, DB, scenery, varbits, NPCs, items, shipyard, workbench and
+   tournament all parse the config index. Reuse an existing, scoped result
+   if measured beneficial. Keep opt-in CRCs, release temporary splits and
+   avoid retaining every decoded group. Tournament currently splits 5,993
+   records for one lookup, then caches the resulting list.
+2. Remove duplicate runtime tuples, repeat symbol scans and full text scans
+   only after migration of their consumers. Music can use the existing DB
+   before release. Avoid a permanent second set of entity objects. Measure
+   retained and peak memory separately. Keep offline dump-only paths.
+3. `DumpsLoader.load` reads or saves `.dumps_cache.pkl`. Its fingerprint
+   is only the newest immediate child mtime across four directories.
+   Older edits, deletion and schema changes can be missed. A failed field
+   restore may have already assigned earlier dictionaries. Read/write errors
+   log and rebuild or continue. Check fresh, warm, stale, incomplete and
+   failed writes, removal of sources and a second world. Restrict pickle to
+   trusted local generated data. Invalidate or retire it when fields change.
+   Measure avoided parsing against retained script text before adding caches.
+
+These are hypotheses about cost. No startup speedup, memory reduction or
+hardware acceptance was measured here.
+
+### Caller recheck
+
+Repeat the initial repository searches after each change. Also search
+attributes and literal strings supplied to `getattr`, aliases in imports
+and paths built from symbol kinds. The audit used Python AST calls,
+attributes and string constants on matching tracked modules alongside
+text searches. Search terms for the downstream checks are
+
+```sh
+git grep -nE 'entity_defs|objs_by_sym|npc_types|obj_types|loc_types|_loc_types_ref|world_entity_types|loc_pairs|_multiloc_table' -- '*.py'
+git grep -nE 'varbit_defs|varbit_store|long_varps|INV_SIZES|_stackable_ids|inv_capacity|load_enum|[.]enums|[.]structs|str_values' -- '*.py'
+git grep -nE 'load_sym_names|symbol_rows|resolve_sym|resolve_var|component_ids|client_script_names|script_by_id|get_proc|var_writes|raw_text' -- '*.py'
+git grep -nE 'get_rows|read_db_table|require_column|require_scalar|read_catalog_tables|load_sailing_content|huffman|SeqDurations' -- '*.py'
+```
+
+The explicit store/index test callers include fixtures, cache installer,
+cache 2796 maps, static and parallel world, startup definitions, food, game
+login, protocol interfaces and rebuild, recipe definitions, run energy,
+sailing appearance, boat health, build lifecycle, cache definitions,
+catalogues, charting, multiloc, progress, task lifecycle, rewards and
+workbench, shipyard services and supply shop, web chat CS2 and world entity
+repository. A constructor count misses fixture consumers, patched imports
+and plugin callbacks. Static reachability and the single boot trace do not
+establish that every gameplay branch ran.
+
+## Offline callers and verification
+
+- `tools.cache_diff.Snapshot` independently requires dump files, uses
+  symbol/varbit/interface loaders, parses inventory and selected scripts
+  and compares references in Git. `tools.protocol_diff` can include it.
+  Keep historical snapshots usable without a packed cache. The static
+  declaration scan is narrower than runtime `INV_SIZES` construction.
+  Weapon stance and attack importers read item text and seq symbols.
+  Attacks also use synth and DB rows. The bolt defence, ranged defence and
+  status immunity importers read NPC text. Preserve source pins and checks.
+- `tools.verify.prepare_cache` validates its selected store under `closing`.
+  `gc_probe.WorldProbe` registers close on its cleanup stack and observes
+  raw cache internals. Terrain profiling loads NPC 2790 and closes the
+  store before serving. Pose profiling closes the texture store in finally.
+  Existing preflight also calls directory validation. No changes to those
+  tools are part of the migration audit.
+- `tests/fixtures.py` memoizes dump, item, entity, DB, object and scenery
+  products. Packed helper stores close after construction. MapTestCase owns
+  a class store with cleanup and makes per-test mutable state. Preserve
+  isolation. `test_cache_2796_maps` also reads raw groups and checks sizes,
+  `test_world_entity_repository` builds synthetic sectors, `test_web_cache_startup`
+  reconstructs a range chain, and `test_web_chat_cs2` supplies packed scripts
+  to browser tests. These are different levels of evidence.
+
+The following command passed **81 tests** in an isolated export with the
+cache environment above. The missing raft definition message belongs to
+the negative case. No tests were added or edited.
+
+```sh
+python3 -B -m unittest tests.test_cache_installer tests.test_rev243_startup_definitions \
+  tests.test_world_entity_repository tests.test_scenery_decoding tests.test_terrain \
+  tests.test_cache_2796_maps tests.test_sailing_cache_definitions tests.test_cache_diff
+```
+
+Review-only checks also cover document paths, headings, index links and
+the complete diff. For implementation, add explicit failure fixtures,
+replay the affected populations and exercise the direct and indirect
+callers above. Include static/parallel world, protocol, symbol resolution,
+recipes, combat, sailing, world isolation, saves, chat and browser startup
+controls as affected. Full Python, Node, both live clients and the separate
+four-login sequence remain implementation gates under the [project
+rules](../../AGENTS.md#verification-and-delivery). Neither end-to-end live
+sessions nor complete JVM field parity were run for this audit.
