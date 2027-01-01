@@ -332,7 +332,10 @@ def visit_result(bundle, manifest, item, index, reference, result):
     reference["endTick"] = item["endTick"]
     check(info["imports"]["game_server"] == "game_server.py", "Unverified imports")
     sources = info["sources"]
-    check(len(sources) == 466, "Changed served route inventory")
+    if manifest.get("schema") == 6:
+        check(item["reference"] == manifest["runtime"] and sources, "Wrong working runtime")
+    else:
+        check(len(sources) == 466, "Changed served route inventory")
     check(not any(p.endswith("/MusicWorkletProcessor.js") for p in sources), "Unexpected audio")
     for key, value in (("imports", info["imports"]), ("source", {p: s["source"] for p, s in sources.items()}),
                        (observer, {p: s["served"] for p, s in sources.items()})):
@@ -343,7 +346,7 @@ def visit_result(bundle, manifest, item, index, reference, result):
         changed = sources[path]["normalised"] != sources[path]["served"]
         check(changed == (observer != "external" or not timing_only), f"Unexpected hook state {path}")
     edit = lost_focus = False
-    if manifest.get("schema") in (4, 5):
+    if manifest.get("schema") in (4, 5, 6):
         from tools.benchmark_modes import verify_focus
         check(v["workload"] == manifest["request"]["workload"], "Wrong workload")
         edit = v["workload"] == "edit"
@@ -390,7 +393,7 @@ def visit_result(bundle, manifest, item, index, reference, result):
         check(not pages, "Unexpected detailed collection")
     flags = info["results"]["01-reconnect-natural-2732"]["flags"]
     result["flags"].extend(f for f in flags if not (lost_focus and f == "review focus"))
-    if manifest.get("schema") == 5:
+    if manifest.get("schema") in (5, 6):
         # A missing pick has no menu wait. Preserve the original failure and
         # the completed observer checks before validating the wait ledger.
         from tools.benchmark_ready import verify
@@ -447,7 +450,7 @@ def read_visit(bundle, manifest, item, index, reference, driver_paths=DRIVER):
 
 
 def analyse(bundle, manifest):
-    if manifest.get("schema") in (4, 5):
+    if manifest.get("schema") in (4, 5, 6):
         from tools.benchmark_modes import analyse_modes
         return analyse_modes(bundle, manifest)
     check(manifest["recipe"] == "healthy-edit-b2" and manifest["request"] == request()
@@ -491,6 +494,10 @@ def analyse(bundle, manifest):
 
 def compare(reports):
     """Keep worlds independent. Replaying a ZIP again must never narrow the interval."""
+    if any("working" in r for r in reports):
+        from tools.benchmark_working import difference
+        check(len(reports) == 2 and all("working" in r for r in reports), "Supply two working runs")
+        return difference(reports[0]["working"], reports[1]["working"])
     check(reports and all("series" in r for r in reports), "Historical runs have no B2 endpoint")
     check(len({r["series"] for r in reports}) == 1, "Incompatible recipe, observer or machine")
     check(len({r["session"] for r in reports}) == len(reports) == len({r["sample"] for r in reports}),

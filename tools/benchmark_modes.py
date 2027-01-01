@@ -1,15 +1,16 @@
-"""Schemas 4 and 5. Drive and reconstruct the same bounded sequence from raw visits."""
+"""Schemas 4–6. Drive and reconstruct the same bounded sequence from raw visits."""
 
 from statistics import median
 
 from tools.benchmark_analysis import contrasts, digest, read_visit, request, schedule
-from tools.benchmark_evidence import MODE_DRIVER, MODES, READY_DRIVER, check
+from tools.benchmark_evidence import MODE_DRIVER, MODES, READY_DRIVER, WORKING_DRIVER, check
 
 RECIPE = "healthy-edit-b2a"
 READY = "healthy-edit-b2b"
+WORKING = "working-edit-v1"
 
 
-def recipe(mode, workload=None, pause=0, *, ready=False):
+def recipe(mode, workload=None, pause=0, *, ready=False, working=False):
     check(mode in MODES and type(pause) is int and 0 <= pause <= 300, "Invalid mode or pause (0–300 s)")
     if workload is None:
         workload = "journey" if mode in ("full", "calibration") else "edit"
@@ -30,16 +31,32 @@ def recipe(mode, workload=None, pause=0, *, ready=False):
                 if workload == "edit" else [])
     if workload == "edit":
         spec["guards"][1] = "walk and deletion"
-    if ready:
+    if ready or working:
         from tools.benchmark_ready import POLICY
         spec.update(version=3, analyser=3, readiness=dict(POLICY), setup="clean")
+    if working:
+        check(mode in ("quick", "full"), "Working runs use Quick or Full")
+        for key in ("fixed", "accepted", "candidate", "candidateParent", "runtimeDiff"):
+            del spec[key]
+        spec.update(version=4, analyser=4, arms="12", hypothesis="Repeated working checkout measurements",
+                    method="Descriptive medians across valid visits")
     return spec
 
 
+def plan(spec, runtime):
+    if spec["version"] != 4:
+        return schedule(spec)
+    return [dict(block=i + 1, arm=arm, observer="minimal", case="natural",
+                 status="pending", reference=runtime)
+            for i in range(spec["blocks"]) for arm in spec["arms"]]
+
+
 def configure(manifest, spec):
-    ready = spec["version"] == 3
-    manifest.update(schema=5 if ready else 4, recipe=READY if ready else RECIPE,
-                    request=spec, plan=schedule(spec), visits=[], pauses=[])
+    schema, name = {2: (4, RECIPE), 3: (5, READY), 4: (6, WORKING)}[spec["version"]]
+    if schema == 6:
+        manifest["runtime"] = None  # Preflight binds the actual file digest before the first visit.
+    manifest.update(schema=schema, recipe=name, request=spec, plan=plan(spec, manifest.get("runtime")),
+                    visits=[], pauses=[])
 
 
 def verify_focus(v, item, spec):
@@ -78,11 +95,13 @@ class Sequence:
     def __init__(self, manifest):
         self.manifest = manifest
         self.spec = spec = manifest["request"]
-        ready = manifest["schema"] == 5
-        self.paths = READY_DRIVER if ready else MODE_DRIVER
-        check(manifest["recipe"] == (READY if ready else RECIPE) and manifest["lifecycle"] == "shared-world"
-              and spec == recipe(spec["mode"], spec["workload"], spec["pauseSeconds"], ready=ready)
-              and manifest["plan"] == schedule(spec), "Unknown benchmark contract or schedule")
+        schema = manifest["schema"]
+        name, self.paths = {4: (RECIPE, MODE_DRIVER), 5: (READY, READY_DRIVER),
+                            6: (WORKING, WORKING_DRIVER)}[schema]
+        check(manifest["recipe"] == name and manifest["lifecycle"] == "shared-world"
+              and spec == recipe(spec["mode"], spec["workload"], spec["pauseSeconds"],
+                                 ready=schema == 5, working=schema == 6)
+              and manifest["plan"] == plan(spec, manifest.get("runtime")), "Unknown benchmark contract or schedule")
         self.plan = manifest["plan"]
         self.width = len(spec["arms"])
         self.cursor = self.retries = 0
@@ -99,7 +118,7 @@ class Sequence:
     def record(self, bundle, item):
         expected = self.next_visit()
         check(all(item[k] == value for k, value in expected.items() if k != "status")
-              and item["status"] in ("recorded", "interrupted", "failed"), "B2A schedule drift")
+              and item["status"] in ("recorded", "interrupted", "failed"), "Benchmark schedule drift")
         result = read_visit(bundle, self.manifest, item, len(self.results) + 1, self.reference, self.paths)
         self.results.append(result)
         if item["status"] != "recorded":
@@ -154,7 +173,7 @@ def analyse_modes(bundle, manifest):
         wait = sum(p["elapsedMs"] for p in r.get("focus", {}).get("pauses", []))
         timing["focusPauseMs"] += wait
         timing["retryMs" if r["attempt"] > 1 else "activeMs"] += r.get("elapsedMs", 0) - wait
-    if manifest["schema"] == 5:
+    if manifest["schema"] in (5, 6):
         setup = timing["setupMs"] = manifest.get("setupMs")
         if finished:
             check(setup and setup["preflight"] == manifest["preflightMs"]
@@ -174,6 +193,10 @@ def analyse_modes(bundle, manifest):
                    comparable=complete and spec["mode"] != "quick" and driver.get("modified") == [],
                    fixedCandidate=False, fixedSlots=[], primaryMs=None, conclusion="inconclusive",
                    reason="Unchanged runtime. Diagnostic only. No baseline selection or performance verdict.")
-    return dict(complete=complete, summary=summary, series=series, session=manifest["created"],
-                sample=digest([r.get("origin") for r in results]), driver=driver.get("head"),
-                environment=ref.get("condition"), visits=results, comparisons=comparisons)
+    result = dict(complete=complete, summary=summary, series=series, session=manifest["created"],
+                  sample=digest([r.get("origin") for r in results]), driver=driver.get("head"),
+                  environment=ref.get("condition"), visits=results, comparisons=comparisons)
+    if manifest["schema"] == 6:
+        from tools.benchmark_working import summarise
+        summarise(result, manifest, kept)
+    return result

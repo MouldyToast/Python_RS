@@ -114,7 +114,7 @@ def fixture(game, *, finished):
 @contextmanager
 def setup_timings(manifest):
     """Time disjoint boot calls only. Remove all probes before the first visit."""
-    if manifest.get("schema") != 5:
+    if manifest.get("schema") not in (5, 6):
         yield
         return
     before_import = monotonic()
@@ -173,7 +173,7 @@ async def capture(cache, folder, manifest, files, started):
                     times["other"] = round(manifest["worldReadyMs"] - sum(times.values()), 1)
                 print(f"World ready after {manifest['worldReadyMs']/1000:.2f}s. Keep the browser focused.",
                       flush=True)
-                if manifest.get("schema") in (4, 5):
+                if manifest.get("schema") in (4, 5, 6):
                     begin = monotonic()
                     try:
                         async with asyncio.timeout(manifest["request"]["budgetSeconds"]):
@@ -204,7 +204,7 @@ async def visit(server, cache, folder, root, manifest, files, index, item):
     else:
         case_label = case
     info = dict(plan=[("reconnect", case, scene_probe.FLOWERS)], results={})
-    if manifest.get("schema") in (4, 5):
+    if manifest.get("schema") in (4, 5, 6):
         spec = manifest["request"]
         probe.environment["scenario"] = manifest["recipe"]
         item["focus"] = dict(timeoutSeconds=spec["focusSeconds"], stableMs=spec["stableMs"], seen=0, pauses=[])

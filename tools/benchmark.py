@@ -1,4 +1,4 @@
-"""Run the healthy edit control on a verified checkout or replay a benchmark ZIP."""
+"""Benchmark the current working files or replay saved results."""
 
 import argparse
 import asyncio
@@ -16,7 +16,7 @@ from unittest.mock import patch
 import zipfile
 
 from tools.benchmark_evidence import (CACHE_DIGEST, DRIVER, FIXED, MODE_DRIVER, MODES, PLAN,
-                                      READY_DRIVER, RETRY,
+                                      READY_DRIVER, RETRY, WORKING_DRIVER,
                                       TREE_DIGEST, blob_id, pack, replay)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,13 +47,40 @@ def check_checkout(head):
         raise ValueError("Checkout changed during capture")
     if git("status", "--porcelain", "-uno", "--", *RUNTIME):
         raise ValueError("Benchmark requires clean runtime files. Preserve local edits before retrying.")
-    if any(not row.startswith(b"H ") for row in git("ls-files", "-v", "-z", "--", *RUNTIME).split(b"\0") if row):
-        raise ValueError("Cannot verify skipped or assume-unchanged runtime files")
-    extra = git("ls-files", "--others", "-z", "--exclude=__pycache__/", "--exclude=data/cache/",
-                "--exclude=data/ge_prices.json", "--exclude=data/osrs-dumps/.dumps_cache.pkl", "--", *RUNTIME)
+    _, extra = runtime_paths()
     if extra:
         name = os.fsdecode(extra.partition(b"\0")[0])
         raise ValueError(f"Unexpected runtime file {name}")
+
+
+def runtime_paths():
+    tracked = git("ls-files", "-v", "-z", "--", *RUNTIME).split(b"\0")
+    if any(not r.startswith(b"H ") for r in tracked if r):
+        raise ValueError("Cannot verify skipped, assume-unchanged or unmerged runtime entries")
+    extra = git("ls-files", "--others", "-z", "--exclude=__pycache__/", "--exclude=data/cache/",
+                "--exclude=data/ge_prices.json", "--exclude=data/osrs-dumps/.dumps_cache.pkl", "--", *RUNTIME)
+    return tracked, extra
+
+
+def working_files():
+    """Read actual bytes, including staged, unstaged and untracked files. Never write the index."""
+    tracked, extra = runtime_paths()
+    names = {r[2:] for r in tracked if r} | set(extra.split(b"\0")[:-1])
+    files = {}
+    identity = sha256()
+    for raw in sorted(names):
+        name = os.fsdecode(raw)
+        path = ROOT / name
+        if path.is_symlink():
+            raise ValueError(f"Cannot verify linked input {name}")
+        try:
+            data = path.read_bytes()
+        except (FileNotFoundError, IsADirectoryError):
+            continue  # Deleted from the working tree.
+        identity.update(raw + b"\0" + sha256(data).digest())
+        files[name] = blob_id(data.replace(b"\r\n", b"\n")) if name.endswith(".js") else None
+    dirty = bool(extra or git("diff", "--name-only", "-z", "HEAD", "--", *RUNTIME))
+    return files, identity.hexdigest(), dict(files=len(files), modified=dirty)
 
 
 def driver_files(paths=DRIVER):
@@ -91,11 +118,19 @@ def preflight(cache, manifest):
         raise ValueError("Packed cache differs from the fixed 2796 input")
     manifest["cache"] = fingerprint
     head = git("rev-parse", "HEAD").decode().strip()
-    for pin in (FIXED, RETRY):
-        inventory(pin)
-    files = inventory(head, paths=True)
-    check_checkout(head)
-    driver = driver_files({4: MODE_DRIVER, 5: READY_DRIVER}.get(manifest.get("schema"), DRIVER))
+    if manifest.get("schema") == 6:
+        from tools.benchmark_modes import plan
+        files, runtime, inputs = working_files()
+        manifest.update(runtime=runtime, inputs=inputs, plan=plan(manifest["request"], runtime))
+        print(f"Working files {runtime[:12]} at {head[:10]}" + (" with local changes" if inputs["modified"] else ""))
+        paths = WORKING_DRIVER
+    else:
+        for pin in (FIXED, RETRY):
+            inventory(pin)
+        files = inventory(head, paths=True)
+        check_checkout(head)
+        paths = {4: MODE_DRIVER, 5: READY_DRIVER}.get(manifest.get("schema"), DRIVER)
+    driver = driver_files(paths)
     tracked = git("ls-tree", "-r", head, "--", *driver).decode().splitlines()
     expected = {row.split("\t")[1]: row.split()[2] for row in tracked}
     modified = [p for p, data in driver.items() if blob_id(data) != expected.get(p)]
@@ -106,26 +141,29 @@ def preflight(cache, manifest):
     return files
 
 
-def run(cache, recipe="healthy-edit-v1", spec=None):
+def run(cache, recipe="healthy-edit-v1", spec=None, *, baseline=None):
     # Keep ignored local caches and launcher overrides out of the measured inputs.
-    with patch.dict(os.environ), patch.object(sys, "dont_write_bytecode", True):
+    with (patch.dict(os.environ), patch.object(sys, "dont_write_bytecode", True),
+          patch.object(sys, "pycache_prefix", str(ROOT / "rsprox-py" / "logs" / "unused"))):
         for key in ("DATA_DIR", "OSRS_DUMPS_PATH", "COMBAT_DATA_PATH", "MULTIWAY_JSON_PATH",
                     "NPC_SPAWNS_PATH", "PYTHON_RS_WORLD_WORKERS", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
             os.environ.pop(key, None)
-        return run_checked(cache, recipe, spec)
+        return run_checked(cache, recipe, spec, baseline)
 
 
-def run_checked(cache, recipe, spec=None):
+def run_checked(cache, recipe, spec=None, baseline=None):
     from config import LOGS_DIR, default_cache_dir
     from tools.verify import browser_slot
 
     cache = Path(cache or os.environ.get("OSRS_CACHE_2796") or default_cache_dir()).expanduser().resolve()
+    working = False
     if recipe in MODES:
         from tools.benchmark_modes import recipe as mode_recipe
-        spec = spec or mode_recipe(recipe)
-        if spec["mode"] != recipe:
+        spec = spec or mode_recipe("quick" if recipe == "compare" else recipe, working=recipe != "calibration")
+        working = spec["version"] == 4
+        if spec["mode"] != ("quick" if working and recipe == "compare" else recipe):
             raise ValueError("Mode differs from request")
-        stage = "B2B" if spec.get("version") == 3 else "B2A"
+        stage = f"work-{spec['mode']}-{spec['workload']}" if working else {2: "B2A", 3: "B2B"}[spec["version"]]
     elif recipe in ("healthy-edit-v1", "healthy-edit-b2") and spec is None:
         stage = "B1" if recipe == "healthy-edit-v1" else "B2"
     else:
@@ -142,15 +180,20 @@ def run_checked(cache, recipe, spec=None):
     if spec:
         from tools.benchmark_modes import configure
         configure(manifest, spec)
-        print(f"{spec['mode'].title()} / {spec['workload']}. Unchanged F=A and B runtime. "
+        label = "Current working files" if working else "Unchanged F=A and B runtime"
+        print(f"{recipe.title()} / {spec['workload']}. {label}. "
               "Explicit walk, replacement, deletion, 3s early and 10s settled. "
               + ("Omitted: " + ", ".join(spec["omitted"]) if spec["omitted"] else "Travel, reconnect and second walk."),
               flush=True)
+    required = working and (recipe == "compare" or baseline is not None)
     phase = "preflight"
     try:
-        with browser_slot(), patch.object(sys, "pycache_prefix", str(folder / "unused")):
+        with browser_slot():
+            if working:
+                from tools.benchmark_working import previous
+                manifest["previous"] = previous(folder.parent, spec, baseline, required=required)
             started = monotonic()
-            print("Checking cache 2796, both reference trees and this checkout...", flush=True)
+            print("Checking cache 2796 and runtime files...", flush=True)
             files = preflight(cache, manifest)
             manifest["preflightMs"] = round((monotonic() - started) * 1000, 1)
             planned = len(manifest.get("plan", manifest["visits"]))
@@ -161,7 +204,14 @@ def run_checked(cache, recipe, spec=None):
             asyncio.run(capture(cache, folder, manifest, files, started))
             manifest.pop("phase", None)
             phase = "checkout"
-            check_checkout(manifest["driver"]["head"])
+            if working:
+                _, runtime, inputs = working_files()
+                if (runtime != manifest["runtime"] or inputs != manifest["inputs"]
+                        or git("rev-parse", "HEAD").decode().strip() != manifest["driver"]["head"]):
+                    raise ValueError("Working files changed during capture. Run again after editing.")
+                manifest["verifiedRuntime"] = runtime
+            else:
+                check_checkout(manifest["driver"]["head"])
             if driver_hashes(driver_files(manifest["driver"]["files"])) != manifest["driver"]["files"]:
                 raise ValueError("Driver changed during capture")
     except (KeyboardInterrupt, Exception) as exc:
@@ -177,13 +227,19 @@ def run_checked(cache, recipe, spec=None):
     try:
         path = pack(folder, manifest)
         summary = replay(path)
-        print(json.dumps(summary.get("summary", summary), indent=2))
+        if working and summary["complete"]:
+            from tools.benchmark_working import display
+            display(summary)
+        else:
+            print(json.dumps(summary.get("summary", summary), indent=2))
     except (OSError, ValueError, KeyError, TypeError, IndexError, zipfile.BadZipFile) as exc:
         print(f"{stage} archive verification failed ({exc}). Keep the local folder {folder}")
         return 1
     with path.open("rb") as stream:
         print("SHA-256", file_digest(stream, "sha256").hexdigest())
     print("Upload only", path)
+    if required and "comparison" not in summary["summary"]:
+        return 1
     return 0 if summary["complete"] else 1
 
 
@@ -192,7 +248,9 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     capture = sub.add_parser("run")
     capture.add_argument("recipe", type=str.lower, choices=("healthy-edit-v1", "healthy-edit-b2", *MODES))
-    capture.add_argument("--ready", action="store_true", help="B2B bounded readiness and setup timings")
+    capture.add_argument("--historical", action="store_true", help="Reproduce the pinned B2A control")
+    capture.add_argument("--ready", action="store_true", help="Use B2B readiness (default on working files)")
+    capture.add_argument("--baseline", type=Path, help="Compare with this saved working ZIP")
     capture.add_argument("--workload", choices=("edit", "journey"))
     capture.add_argument("--pause-seconds", type=int, help="scheduled break between groups (0–300)")
     capture.add_argument("--cache", type=Path)
@@ -204,12 +262,16 @@ def main():
         if args.recipe in MODES:
             from tools.benchmark_modes import recipe
             try:
-                spec = recipe(args.recipe, args.workload, args.pause_seconds or 0, ready=args.ready)
+                working = not args.historical and args.recipe != "calibration"
+                if args.baseline and not working:
+                    parser.error("--baseline requires a working run")
+                mode = "quick" if working and args.recipe == "compare" else args.recipe
+                spec = recipe(mode, args.workload, args.pause_seconds or 0, ready=args.ready, working=working)
             except ValueError as exc:
                 parser.error(str(exc))
-        elif args.ready or args.workload or args.pause_seconds is not None:
+        elif args.baseline or args.historical or args.ready or args.workload or args.pause_seconds is not None:
             parser.error("Historical recipes have a fixed workload and schedule")
-        return run(args.cache, args.recipe, spec)
+        return run(args.cache, args.recipe, spec, baseline=args.baseline)
     try:
         if args.command == "compare":
             from tools.benchmark_analysis import compare

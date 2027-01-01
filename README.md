@@ -85,17 +85,54 @@ Use `python browser_probe.py` for the [Windows browser route](docs/plans/webgl-s
 For client research follow [AGENTS.md](AGENTS.md#client-and-rendering-references).
 Running the server does not require a deobfuscated client.
 
+### Benchmark your current code
+
+From the repository root in VS Code PowerShell, run this once, edit the
+game, then run the same command again.
+
+```powershell
+py -V:3.15t -m tools.benchmark run quick
+```
+
+No commit, branch switch or clean checkout is needed. Save your files
+before starting and leave them unchanged until the ZIP is printed.
+Use cache 2796, the usual free-threaded environment, Edge and a free
+port 8080. Leave Edge focused and let the runner handle input.
+If focus is lost return with Alt+Tab. Press Ctrl+C once to stop.
+
+Quick prepares one world and checks the edit twice with fresh accounts
+and profiles. The first run prints timings and saves a ZIP under
+`rsprox-py/logs`. Later runs show current and previous values and percentage
+changes against the latest complete run of the same schedule. Negative
+changes mean less elapsed time or memory. A small change can be noise.
+If conditions differ, keep the new measurement and start a new comparison
+from there. Share the printed ZIP even on failure. Keep the previous ZIP
+for independent replay.
+
+| Command after `py -V:3.15t -m tools.benchmark` | When to use it |
+|---|---|
+| `run quick` | Everyday edit, walk, duplicate, replacement and deletion |
+| `run quick --workload journey` | Also check travel, reconnect, worker rebound and second walk |
+| `run compare` | Repeat Quick and require a comparison with a saved Quick run |
+| `run compare --baseline "C:\path\to\before.zip"` | Choose a specific earlier Quick result |
+| `run full` | Six pairs of current journey visits, compared with the previous Full run when available |
+| `compare "C:\path\to\before.zip" "C:\path\to\after.zip"` | Recheck both saved runs without opening Edge |
+
+Use the same workload for both runs. Add `--baseline PATH` to Quick or
+Full to require a specific previous result. All live modes accept
+`--cache PATH`. [Working comparisons](docs/reference/benchmarks.md#working-comparisons)
+are for development. Calibration and the historical controls below have
+separate input requirements.
+
 ### B1 reproducible edit capture
 
 Use this for the accepted [B1 control](docs/evidence/benchmarks.md#accepted-windows-b1-control).
 It is independent of the Stage 0B reversal command above. Use a Windows
-checkout with clean runtime files, Git history through `6b8bca7e`, cache 2796,
+checkout with the [pinned runtime](docs/evidence/benchmarks.md#fixed-runtime), clean files, Git history through `6b8bca7e`, cache 2796,
 Microsoft Edge and the usual free-threaded WebGL Python environment.
 Free port 8080. From the repository root in VS Code PowerShell run
 
 ```powershell
-git switch rev243_pure_python
-git pull --ff-only origin rev243_pure_python
 py -V:3.15t -m tools.benchmark run healthy-edit-v1
 ```
 
@@ -122,39 +159,26 @@ py -V:3.15t -m tools.benchmark replay "C:\path\to\benchmark-B1-result.zip"
 
 ### B2B Windows readiness check
 
-Use the [B1 prerequisites](#b1-reproducible-edit-capture) and the same
-RTX 3060 Ti, mains power and display settings as B2A. Free port 8080 and
-close heavy work. In VS Code PowerShell at the repository root run
+Use the [current code workflow](#benchmark-your-current-code) on the usual
+RTX 3060 Ti with the same power and display settings. For the outstanding
+Windows check run this once and share the printed ZIP.
 
 ```powershell
-git switch rev243_pure_python
-git pull --ff-only origin rev243_pure_python
-py -V:3.15t -m tools.benchmark run quick --workload journey --ready
+py -V:3.15t -m tools.benchmark run quick --workload journey
 ```
 
-This [schema 5 check](docs/reference/benchmarks.md#b2b-readiness)
-times one clean setup and runs two fresh Edge visits. Journey covers the
-edit, both travel legs, same-tab reconnect, worker rebound and both walks.
-Allow several minutes. Keep Edge focused and leave input to the driver.
-For an accidental focus loss return with Alt+Tab. The same bounded
-[group recovery](docs/reference/benchmarks.md#recovery-and-replay) applies.
-Press Ctrl+C once to interrupt and allow cleanup. Keep the folder and
-SHA-256. Share **only the printed B2B ZIP** from `rsprox-py/logs`, even
-on failure. Replay is automatic. No calibration is needed for this check.
-
-Append `--ready` to any [B2A mode](#b2a-windows-quick-check) for the new
-recipe. Omitting it keeps the fixed waits. Keep the two series separate.
+[Readiness checks](docs/reference/benchmarks.md#b2b-readiness) and setup
+timings are automatic. The earlier `--ready` spelling also works.
+No calibration is needed.
 
 ### B2A Windows Quick check
 
-Use a clean runtime checkout with the [B1 prerequisites](#b1-reproducible-edit-capture),
+For historical reproduction only, use the pinned runtime with the [B1 prerequisites](#b1-reproducible-edit-capture),
 the same RTX 3060 Ti, mains power and monitor settings. Free port 8080 and
 close other heavy work. In VS Code PowerShell at the repository root run
 
 ```powershell
-git switch rev243_pure_python
-git pull --ff-only origin rev243_pure_python
-py -V:3.15t -m tools.benchmark run quick
+py -V:3.15t -m tools.benchmark run quick --historical
 ```
 
 This is the shortest [B2A check](docs/reference/benchmarks.md#b2a-modes).
@@ -172,7 +196,7 @@ of the whole pair or block. Press Ctrl+C once to stop and allow cleanup.
 Keep the folder and digest. Share **only the printed B2A ZIP** under
 `rsprox-py/logs`, including on failure. Replay is automatic.
 
-For other checks change only the arguments after `run`. Use
+Keep `--historical` for these controls. Add `--ready` to reproduce schema 5. Use
 `quick --workload journey` for both walks and reconnect, `compare` for
 six edit pairs, `full` for six journey pairs or `calibration` for six
 four-visit journey blocks. Compare and Calibration accept either
@@ -185,15 +209,13 @@ Quick is replay-only.
 ### B2 Windows calibration
 
 This original schema 3 command preserves the no-retry control. It is
-unnecessary for [routine Quick checks](#b2a-windows-quick-check). Use the same clean
+unnecessary for [routine Quick checks](#benchmark-your-current-code). Use the same pinned
 checkout, history, cache, port and Edge prerequisites as B1. Use the
 RTX 3060 Ti, normal mains power and the same monitor and refresh setting
 throughout. Close other heavy work. From the repository root in VS Code
 PowerShell run
 
 ```powershell
-git switch rev243_pure_python
-git pull --ff-only origin rev243_pure_python
 py -V:3.15t -m tools.benchmark run healthy-edit-b2
 ```
 

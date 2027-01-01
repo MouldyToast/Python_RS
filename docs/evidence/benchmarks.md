@@ -486,7 +486,7 @@ runs started at checkout `48f003301cf1f74b8690a249797e5dc61d77e198`.
 The first used the unmodified B2A driver. The second used the schema 5
 development driver identified by the manifest hashes. Same production
 tree, separate clean worlds, fresh profiles, F then B in each. Run
-`python -m tools.benchmark run quick --workload journey` for the fixed
+`python -m tools.benchmark run quick --historical --workload journey` for the fixed
 control and append `--ready` for [B2B](../reference/benchmarks.md#b2b-readiness).
 
 | Wall seconds | Fixed | Readiness | Difference |
@@ -605,3 +605,59 @@ The [Windows Quick journey](../../README.md#b2b-windows-readiness-check)
 and owner review remain outstanding. Check the setup breakdown, each
 readiness range, the full interaction and reset evidence and any
 exclusions. Physical Windows focus recovery remains unverified.
+
+## Working checkout
+
+**1 January 2027.** The unchanged control rejected
+`3128107f3f964b420807d4153caac09f45c6c1fa` before setup. The Welcome
+changes touched runtime inputs after B2B. Both historical pins match
+the fixed runtime and remain protected. The [current workflow](../../README.md#benchmark-your-current-code)
+records the working content instead.
+
+Two [schema 6](../reference/benchmarks.md#working-comparisons) Quick edit
+runs used Chromium 149 SwiftShader, Linux, Python 3.12.16, cache 2796,
+the same commit and development driver and separate worlds. Run
+`python -m tools.benchmark run quick`, append a temporary comment to
+`web/scene.js`, save and repeat the command. Both launches counted 14,786
+files. Both visits per launch passed with serials 1, 1, 2, 3, explicit
+row-zero walk, no flags or retries and a reset fixture. Checked the
+served source hash against the changed bytes on both visits. The script
+restored the original bytes afterwards. No branch or commit changed.
+
+| Measurement | Original files | Uncommitted comment |
+|---|---:|---:|
+| Working SHA-256 prefix | `a8d4c1074fdd` | `88746939741b` |
+| World ready including preflight (s) | 27.46 | 28.05 |
+| Two visits after setup (s) | 74.98 | 76.58 |
+| Median decode to render return (ms) | 1000.63 | 1003.39 |
+| Median settled draw gap p99 (ms) | 133.33 | 150.00 |
+
+The second run selected the first ZIP automatically. Replaying both
+archives and comparing them offline reproduced every displayed delta.
+An independent check recomputed absolute and relative changes. Even a
+comment-only edit showed substantial timing variation. These numbers
+test the workflow and cannot establish a performance change.
+
+| Linux Quick edit ZIP outside Git | SHA-256 |
+|---|---|
+| `benchmark-work-quick-edit-20270101-163713-947631.zip` | `8dd7f89590e04f9c1fee512ed453a8c190f3623785057a6b81aef89f035bb329` |
+| `benchmark-work-quick-edit-20270101-163900-193081.zip` | `9d8f077c23e05f645c7b8af4b203371543c4b4275de93d3dcb65fee5c1314117` |
+
+A separate `quick --workload journey --ready` on the restored working
+files verified the original command on the post-Welcome game. It took
+28.47 s to world readiness and 123.89 s for the pair. Each visit had
+two row-zero walks, serials 1, 1, 2, 3, 4, 5 and worker epoch 4 → 5,
+with no flags or retries. The final driver matched all 22 recorded
+driver hashes. The digest of `benchmark-work-quick-journey-20270101-164100-599420.zip`
+is `47e90a8069e683627ffc6f438eaaf18ee5d70a48d10946a5089d5e80335cd467`.
+
+An earlier Linux attempt timed out after the first checkpoint. The
+cause is unknown. The partial ZIP replays as incomplete and was skipped
+with a message. Neither the timeout nor a failed visit was treated as
+a timing sample. The [regression tests](../../tests/test_benchmark_working.py)
+cover working bytes versus index state, deletion and addition, drift
+during capture, missing and invalid baselines, duplicate inputs, focus
+exclusion and incompatible conditions. Isolated Python 3.12 and 3.13
+replays agreed. The [Windows B2A archive](#accepted-windows-b2a-quick)
+retained its original replay digest. The Windows journey on current files
+and owner review remain open.
