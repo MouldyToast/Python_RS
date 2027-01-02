@@ -3,11 +3,11 @@ import { SpriteLoader } from "../../rs/sprite/SpriteLoader.js";
 // A screen-space quad. Cropping the full bar clips its UVs and its geometry together.
 const vertex = `#version 300 es
 uniform vec4 rect;
-uniform float fraction;
+uniform vec4 uvBounds;
 out vec2 uv;
 void main() {
     vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
-    uv = corner * vec2(fraction, 1.0);
+    uv = mix(uvBounds.xy, uvBounds.zw, corner);
     gl_Position = vec4(rect.xy + uv * rect.zw, 0.0, 1.0);
 }`;
 const fragment = `#version 300 es
@@ -51,7 +51,7 @@ export function projectOverlay(matrix, x, y, z, width, height) {
 
 export function createOverlay(gl, signal, scheduleDraw, cache, definitions) {
     const groups = new Map(), textures = new Map();
-    let program, rect, fraction, opacity, tint;
+    let program, rect, uvBounds, opacity, tint;
     async function load(name, loadFont) {
         let sprites, metrics;
         if (loadFont) {
@@ -80,7 +80,7 @@ export function createOverlay(gl, signal, scheduleDraw, cache, definitions) {
         if (!program) {
             program = createProgram(gl);
             rect = gl.getUniformLocation(program, "rect");
-            fraction = gl.getUniformLocation(program, "fraction");
+            uvBounds = gl.getUniformLocation(program, "uvBounds");
             opacity = gl.getUniformLocation(program, "opacity");
             tint = gl.getUniformLocation(program, "tint");
             gl.useProgram(program);
@@ -132,7 +132,18 @@ export function createOverlay(gl, signal, scheduleDraw, cache, definitions) {
             }
             return groups.get(name)?.[frame];
         },
-        image(sprite, x, y, crop, alpha, color = 0xffffff) { images.push({sprite, x, y, crop, alpha, color}); },
+        image(sprite, x, y, crop, alpha, color = 0xffffff, clip) {
+            // Clip the quad and UVs together. Never mutate the viewport or the cached glyph.
+            let left = 0, top = 0, right = crop, bottom = 1;
+            if (clip) {
+                left = Math.max(0, (clip.left - x) / sprite.width);
+                right = Math.min(crop, (clip.right - x) / sprite.width);
+                top = Math.max(0, (clip.top - y) / sprite.height);
+                bottom = Math.min(1, (clip.bottom - y) / sprite.height);
+                if (left >= right || top >= bottom) return;
+            }
+            images.push({sprite, x, y, left, top, right, bottom, alpha, color});
+        },
         flush(sceneProgram, width, height) {
             if (!images.length) return;
             bindProgram();
@@ -142,10 +153,10 @@ export function createOverlay(gl, signal, scheduleDraw, cache, definitions) {
             gl.disable(gl.CULL_FACE);
             gl.enable(gl.BLEND);
             gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-            for (const {sprite, x, y, crop, alpha, color} of images) {
+            for (const {sprite, x, y, left, top, right, bottom, alpha, color} of images) {
                 bindTexture(sprite);
                 gl.uniform4f(rect, 2*x/width-1, 1-2*y/height, 2*sprite.width/width, -2*sprite.height/height);
-                gl.uniform1f(fraction, crop);
+                gl.uniform4f(uvBounds, left, top, right, bottom);
                 gl.uniform1f(opacity, alpha);
                 gl.uniform3f(tint, (color >>> 16 & 255) / 255, (color >>> 8 & 255) / 255, (color & 255) / 255);
                 gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);

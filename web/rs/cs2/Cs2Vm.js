@@ -87,6 +87,7 @@ export class Cs2Vm {
         this.dbRowIndex = this.dbTableId = -1;
         this.publicChatMode = this.privateChatMode = this.tradeChatMode = this.chatTimestampMode = 0;
         this.messageFilter = "";
+        this.renderSelf = true;
     }
 
     allocateFrameLocals(script) {
@@ -172,6 +173,8 @@ export class Cs2Vm {
             setDbRowQuery: vm.setDbRowQuery.bind(vm),
             setDbRowIndex: vm.setDbRowIndex.bind(vm),
             setDbTableId: vm.setDbTableId.bind(vm),
+            get renderSelf() { return vm.renderSelf; },
+            set renderSelf(value) { vm.renderSelf = value; },
             get publicChatMode() { return vm.publicChatMode; },
             set publicChatMode(value) { vm.publicChatMode = value; },
             get privateChatMode() { return vm.privateChatMode; },

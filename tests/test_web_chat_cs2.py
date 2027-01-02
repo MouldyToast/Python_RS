@@ -18,7 +18,7 @@ class ChatScriptTests(unittest.TestCase):
         cache = CacheStore(TEST_CACHE)
         try:
             scripts = {script_id: b64encode(decompress(cache.read_group(12, script_id))).decode("ascii")
-                       for script_id in (553, 663, 925)}
+                       for script_id in (553, 663, 925, 2221)}
         finally:
             cache.close()
         script = """
@@ -41,6 +41,11 @@ history.addMessage(0, "It's a Tree.");
 const latest = history.addMessage(5, "Next message in the same cycle");
 vm.run(scripts.get(553));
 assert.equal(vm.popInt(), latest);
+assert.equal(vm.renderSelf, true);
+vm.run(scripts.get(2221), [0]);
+assert.equal(vm.renderSelf, false);
+vm.run(scripts.get(2221), [1]);
+assert.equal(vm.renderSelf, true);
 """
         subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(scripts)],
                        cwd=Path(__file__).resolve().parents[1], check=True)
@@ -62,7 +67,7 @@ assert.equal(vm.popInt(), latest);
                     const { OsrsClient } = await import("/game/OsrsClient.js");
                     const { InputManager } = await import("/game/InputManager.js");
                     const { processWidgetKeyboardInput } = await import("/game/widgets/input/widgetKeyboardInput.js");
-                    const { sendChat } = await import("/network/serverConnection/outgoing/inventoryChat.js");
+                    const { sendChat, sendChatFilter } = await import("/network/serverConnection/outgoing/inventoryChat.js");
                     const manifest = await (await fetch("/scene/manifest.json")).json();
                     const client = new OsrsClient();
                     client.localPlayerName = "Local player";
@@ -84,6 +89,7 @@ assert.equal(vm.popInt(), latest);
                     const sent = [];
                     const socket = {readyState: WebSocket.OPEN, send: packet => sent.push(JSON.parse(packet))};
                     client.sendChat = (...args) => sendChat(socket, ...args);
+                    client.sendChatFilter = (...args) => sendChatFilter(socket, ...args);
                     const inputManager = new InputManager(document.createElement("canvas"));
                     const input = (key, keyCode) => processWidgetKeyboardInput(client,
                         inputManager.keyDown(new KeyboardEvent("keydown", {key, keyCode, cancelable: true})));
@@ -121,7 +127,7 @@ assert.equal(vm.popInt(), latest);
                     cycle++;
                     await client.widgetTransmitProcessor.processWidgetTimers();
                     await client.processScriptEvents();
-                    return {
+                    const chat = {
                         gameTabOnOp, keyScriptRequests,
                         pmUsesLookup,
                         chatTransmit: chatbox.onChatTransmit,
@@ -135,6 +141,12 @@ assert.equal(vm.popInt(), latest);
                         sent,
                         pmMounted: manager.interfaceParents.get((161 << 16) | 93)?.group,
                     };
+                    // Public button onOp runs 175 -> 184 -> CHAT_SETFILTER.
+                    for (const op of [5, 6, 4, 2, 3]) await client.runClientScript(175, [op, 2]);
+                    await client.runClientScript(3983, []);
+                    const effectsOff = client.cs2Vm.varManager.getVarp(171);
+                    await client.runClientScript(3983, []);
+                    return {...chat, effects: [effectsOff, client.cs2Vm.varManager.getVarp(171)]};
                 }""")
                 self.assertEqual(result, {
                     "gameTabOnOp": [175, -2147483644, 1], "pmUsesLookup": True, "keyScriptRequests": 0,
@@ -147,7 +159,10 @@ assert.equal(vm.popInt(), latest);
                         *({"type": "chat", "payload": {"text": text, "colorId": 0, "effectId": 0,
                                                       "messageType": "public", "chatType": 0}}
                           for text in ('::msg "a command"', "::bank")),
+                        *({"type": "chat_filter", "publicMode": mode, "privateMode": 0, "tradeMode": 0}
+                          for mode in (2, 3, 1, 4, 0)),
                     ],
+                    "effects": [1, 0],
                 })
             finally:
                 browser.close()

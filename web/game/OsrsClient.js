@@ -22,7 +22,8 @@ import { InteractionModes } from "./InteractionModes.js";
 import { GroundItemStore } from "./data/ground/GroundItemStore.js";
 import { minMenuSnapshot } from "../rs/cs2/minimenu.js";
 import { MenuTargetType } from "../rs/MenuEntry.js";
-import { applyOverheadChat } from "./ecs/PlayerEcs.js";
+import { listHasPlayer } from "../rs/cs2/SocialSort.js";
+import { applyOverheadChat, suppressPublicChat } from "./ecs/PlayerEcs.js";
 import { normalizePublicChatTextOsrs } from "../rs/chat/ChatText.js";
 import { handleInboundUi } from "../network/serverConnection/handlers/inboundUi.js";
 import { ChatHistoryStore } from "../rs/cs2/ChatHistory.js";
@@ -216,6 +217,8 @@ export class OsrsClient {
         this.npcTypes = new Map();
         this.groundItems = new GroundItemStore();
         this.visiblePlayers = new Map();
+        this.chatContacts = undefined;
+        this.optionChatVarp = undefined;
         this.localPlayerCombatLevel = 3;
     }
 
@@ -674,6 +677,8 @@ export class OsrsClient {
             getWeight: () => this.playerWeight,
             toggleDisplayFps: () => this.toggleDisplayFps(),
             sendChat: (...args) => this.sendChat?.(...args),
+            sendChatFilter: (...args) => this.sendChatFilter?.(...args),
+            getChatContacts: () => this.chatContacts,
             sendIfClose: () => this.closeModal?.(),
             executeScriptListener: this.executeScriptListener.bind(this),
             sendWidgetOp: (widget, opIndex) => {
@@ -1522,6 +1527,13 @@ export class OsrsClient {
         this.worldRenderer?.clearLocUpdates(zone);
     }
 
+    setChatContacts({friends, ignores}) {
+        this.chatContacts = {
+            friendList: friends.map(name => ({name})),
+            ignoreList: ignores.map(name => ({name})),
+        };
+    }
+
     applyChatFilter(modes) {
         if (!this.cs2Vm) return;
         Object.assign(this.cs2Vm, modes);
@@ -1539,13 +1551,17 @@ export class OsrsClient {
         if (packet.type === "player_public_chat") {
             // Movement copies the snapshots before queued widget work gets to run.
             const local = this.getPlayerPosition?.();
+            if (suppressPublicChat(local)) return;
             const lines = [];
             for (const message of packet.messages) {
+                if (listHasPlayer(this.chatContacts?.ignoreList, message.name)) continue;
                 const text = normalizePublicChatTextOsrs(message.text);
                 if (!text) continue;
                 if (Number.isInteger(message.serverId)) {
                     const player = local?.serverId === message.serverId ? local : this.visiblePlayers.get(message.serverId);
-                    applyOverheadChat(player, message, text, receivedAt);
+                    if (player?.isHidden) continue;
+                    const filter = player === local ? "" : this.cs2Vm?.messageFilter;
+                    applyOverheadChat(player, message, text, receivedAt, filter);
                 }
                 lines.push([text, message.name]);
             }

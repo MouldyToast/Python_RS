@@ -24,7 +24,7 @@ from websockets.datastructures import Headers
 from websockets.http11 import Response
 
 from api.combat.combat_commons.bas_anim_data import resolve_bas
-from api.config.refs import client_scripts, components, interfaces
+from api.config.refs import client_scripts, components, interfaces, varps
 from content.interfaces.settings_plugin import send_settings_catalog
 from api.instances.instance_region import in_instance_area
 from config import CURRENT_REVISION, PROJECT_ROOT, RSPROX_HOME
@@ -768,6 +768,7 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
     world = level = 0
     base = getattr(native, "npc_build_base", None)
     player_info_tick = 0
+    contacts = ((), ())
     origins = {}
     views = {}
     world_entity_rebuilds = []
@@ -913,6 +914,12 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                     if current_vars != previous_vars:
                         data["sceneryVars"] = previous_vars = current_vars
                 now = monotonic()
+                # This observer's own lists can change while a line is visible.
+                social = getattr(session, "_social", None)
+                current = (tuple(social.friends), tuple(social.ignores)) if social else ((), ())
+                if current != contacts:
+                    contacts = current
+                    data["chatContacts"] = {"friends": current[0], "ignores": current[1]}
                 data["position"] = browser_player_position(session, now, game)
                 players = []
                 for index in sorted(session.player_info_state._high_res_set - {session.player_index}):
@@ -1061,6 +1068,11 @@ async def relay_input(ws, native, session, game, widget_actions=None):
             continue
         if message.get("type") == "close_modal":
             await native.close_modal()
+            continue
+        if message.get("type") == "chat_filter":
+            modes = [message.get(key) for key in ("publicMode", "privateMode", "tradeMode")]
+            if all(type(mode) is int and 0 <= mode <= limit for mode, limit in zip(modes, (4, 2, 2))):
+                await native.set_chat_filter_settings(*modes)
             continue
         if message.get("type") == "chat":
             payload = message.get("payload")
@@ -1350,7 +1362,7 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):
         initial_vars = scenery_vars(session.varps, selectors) if session is not None and selectors is not None else None
         position = (browser_player_position(session, monotonic(), game) if session is not None
                     else {"x": x, "z": z, "level": level})
-        await send(ws, "login_ok", username=username, position=position,
+        await send(ws, "login_ok", username=username, position=position, optionChatVarp=varps.option_chat,
                    buildBase=getattr(native, "npc_build_base", None),
                    walking=session is not None, sceneryVars=initial_vars,
                    welcomeScreen=welcome_screen.awaiting_play(session))

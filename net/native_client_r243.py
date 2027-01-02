@@ -131,6 +131,11 @@ class NativeClientR243:
         self._writer.write(self._outbound.send_raw(ClientProt.CLIENT_CHEAT, payload.to_bytes()))
         await self._writer.drain()
 
+    async def set_chat_filter_settings(self, public, private, trade):
+        payload = bytes((public, private, trade))
+        self._writer.write(self._outbound.send_raw(ClientProt.SET_CHATFILTERSETTINGS, payload))
+        await self._writer.drain()
+
     async def message_public(self, chat_type, colour, effect, pattern, encoded_text):
         payload = bytes((chat_type, colour, effect, *pattern)) + encoded_text
         self._writer.write(self._outbound.send_raw(ClientProt.MESSAGE_PUBLIC, payload))

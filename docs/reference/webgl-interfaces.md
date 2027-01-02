@@ -287,7 +287,20 @@ without rebuilding the script graph for every key.
   Bind before movement copies the actor. Queue history separately. Removal, slot
   reuse and logout drop the association. Check [movement and replacement](../../tests/test_web_overhead_chat.mjs)
   alongside [observer inclusion](../../tests/test_web_browser_ticks.py).
-  Autochat, private, friends and clan messaging remain separate.
+- Public tab script 175 calls 184. [CHAT_SETFILTER](../../web/rs/cs2/handlers/ChatOps.js)
+  (5001) changes the three modes immediately. Send one SET_CHATFILTERSETTINGS
+  (49) with public, private and trade bytes in order. The existing social handler
+  echoes 21 and 66, as in OpenRune SetChatFilterSettingsHandler. The server
+  retains its existing persistence rules. Script 3983 toggles `option_chat`
+  (varp 171, clientcode 6). Use the login symbol mapping and live CS2 value.
+- At receipt exclude ignored speakers, hidden players and the client's restricted
+  areas. A failed message substring test suppresses only remote overhead text.
+  Use the viewer's own friend and ignore names, refreshed on change. At draw time
+  public On (0) and Hide (3) allow ordinary speech, Friends (1) requires a friend,
+  Off (2) hides it and Autochat (4) also permits automated speech. Script 2221
+  controls local overlays via RENDERSELF (3119). See [actor layout](webgl-actors.md#overhead-speech).
+  The public mask producer sends ordinary chat only. Autochat input, private,
+  friends and clan messaging and contact editing remain separate.
 
 ### Keyboard ownership
 

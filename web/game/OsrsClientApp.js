@@ -20,7 +20,7 @@ import { notifyTick } from "../network/serverConnection/timing.js";
 import { createWidgetsOverlay } from "../widgets/gl/widgetsOverlayFactory.js";
 import { openChooseOption } from "../widgets/gl/choose-option.js";
 import { CHATBOX_GROUP_ID, CHATBOX_PANE, PM_CHAT_GROUP_ID, PM_CHAT_PANE } from "../widgets/gl/chatbox.js";
-import { sendChat } from "../network/serverConnection/outgoing/inventoryChat.js";
+import { sendChat, sendChatFilter } from "../network/serverConnection/outgoing/inventoryChat.js";
 import { processWidgetKeyboardInput } from "./widgets/input/widgetKeyboardInput.js";
 import { InputManager } from "./InputManager.js";
 import { WidgetInputController } from "./widgets/WidgetInputController.js";
@@ -253,6 +253,7 @@ renderer.inputManager.onShiftChanged = () => osrsClient.onShiftChanged();
 renderer.inputManager.setIdleLogoutMinutes(osrsClient.deviceOptions.get(DEVICE_OPTION_AFK_MINUTES));
 osrsClient.bindFullscreen();
 
+osrsClient.sendChatFilter = (...args) => sendChatFilter(connection, ...args);
 osrsClient.sendChat = (...args) => sendChat(connection, ...args);
 osrsClient.sendWidgetAction = ({widgetId, opId, slot, itemId}, mountId) =>
     sendWidgetAction(connection, widgetId, opId, slot, itemId, 0, mountId);
@@ -297,6 +298,7 @@ function handleGameMessage(message, remember) {
             break;
         case "login_ok":
             osrsClient.resetSession();
+            osrsClient.optionChatVarp = message.optionChatVarp;
             renderer.inputManager.resetIdleLogout();
             handleInboundSync(message, osrsClient.clientState);
             osrsClient.localPlayerName = message.username;
@@ -316,6 +318,7 @@ function handleGameMessage(message, remember) {
         case "tick": {
             handleInboundSync(message, osrsClient.clientState);
             const receivedAt = performance.now();
+            if (message.chatContacts) osrsClient.setChatContacts(message.chatContacts);
             if (message.position) currentPosition = stampPlayerUpdate(message.position, receivedAt, currentPosition);
             if (message.players) {
                 visiblePlayers = message.players.map(player =>
@@ -383,6 +386,7 @@ function closeSession(socket, failure) {
     currentPosition = undefined;
     visiblePlayers = [];
     osrsClient.visiblePlayers.clear();
+    osrsClient.chatContacts = undefined;
     visibleNpcs = new Map();
     sceneryVars = {};
     walking = false;

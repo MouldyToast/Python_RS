@@ -1,3 +1,4 @@
+import {listHasPlayer} from "../../rs/cs2/SocialSort.js";
 import {clampPlane} from "../utils/PlaneUtil.js";
 import {glideOffset} from "./RenderGlide.js";
 
@@ -24,12 +25,30 @@ export function stampPlayerUpdate(position, receivedAt, previous) {
     return position;
 }
 
-export function applyOverheadChat(player, message, text, receivedAt) {
+// Client.inTutorialIsland is set by the viewport for these two chat exclusion areas.
+export function suppressPublicChat(local) {
+    if (!local || local.onWorldEntity) return false;
+    const {x, z} = local;
+    return (x >= 3053 && x <= 3156 && z >= 3056 && z <= 3136 && !(x >= 3139 && z <= 3062)) ||
+        (x >= 3072 && x <= 3118 && z >= 9492 && z <= 9535);
+}
+
+export function visibleOverheadChat(player, cycle, client) {
+    const chat = getOverheadChat(player, cycle);
+    if (!chat || chat.filtered || player.isHidden) return;
+    const mode = client.cs2Vm?.publicChatMode ?? 0;
+    if (mode === 4 || (!chat.autoChat && (mode === 0 || mode === 3 ||
+        (mode === 1 && listHasPlayer(client.chatContacts?.friendList, player.name))))) return chat;
+}
+
+export function applyOverheadChat(player, message, text, receivedAt, filter) {
     if (!player || player.serverId !== message.serverId || player.allocation !== message.allocation) return;
     player.overheadChat = {
         text, colorId: message.colorId, effectId: message.effectId, pattern: message.pattern,
         endCycle: Math.floor(receivedAt / CLIENT_CYCLE_MS) + 150,
     };
+    if (filter && !text.toLowerCase().includes(filter)) player.overheadChat.filtered = true;
+    if (message.autoChat) player.overheadChat.autoChat = true;
 }
 
 export function startForcedMovement(previousPosition, snapshot, now) {

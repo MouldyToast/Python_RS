@@ -16,7 +16,7 @@ from net.social_codecs import game_message
 from net.script_codecs import run_client_script
 from engine.game.npc_type_decoder import NpcTypeData, decode_npc
 from engine.routefinder.collision_map import CollisionFlagMap
-from net.browser_server import browser_player_position, relay_ticks, visible_browser_obj, visible_ground_items
+from net.browser_server import browser_player_position, relay_input, relay_ticks, visible_browser_obj, visible_ground_items
 from net.input_codecs import decode_set_heading
 from net.native_client_r243 import NativeClientR243
 from net.rebuild_r243 import encode_rebuild_normal_v3, encode_rebuild_region_v2
@@ -89,6 +89,21 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(packet, ClientProt.SET_HEADING)
             self.assertEqual(payload, bytes([128 - heading]))
             self.assertEqual(decode_set_heading(payload), heading)
+
+    async def test_public_filter_input_validates_modes_before_native_packet_49(self):
+        writer = SimpleNamespace(write=Mock(), drain=AsyncMock())
+        native = NativeClientR243(None, writer, [0] * 4, 1)
+        native._outbound = Mock()
+
+        async def stream():
+            for modes in ((True, 0, 0), (-1, 0, 0), (5, 0, 0), (1, 3, 0), (0, 0, 3), (4, 1, 2)):
+                yield json.dumps(dict(type="chat_filter", publicMode=modes[0], privateMode=modes[1],
+                                      tradeMode=modes[2]))
+
+        await relay_input(stream(), native, SimpleNamespace(), None)
+        self.assertEqual(ClientProt.SET_CHATFILTERSETTINGS, (49, 3))
+        native._outbound.send_raw.assert_called_once_with(ClientProt.SET_CHATFILTERSETTINGS, b"\x04\x01\x02")
+        writer.drain.assert_awaited_once()
 
     def test_public_chat_projection_follows_native_observer_visibility(self):
         registry = PlayerRegistry(huffman=HuffmanCodec(bytes([8]) * 256))

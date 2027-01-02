@@ -9,7 +9,7 @@ function pushHistory(ctx, identifier, message) {
     ctx.pushString(message?.prefix ?? "");
     ctx.pushString(message?.text ?? "");
     const sender = message?.sender;
-    const {friendList, ignoreList} = ctx;
+    const {friendList, ignoreList} = ctx.getChatContacts?.() ?? ctx;
     const senderStatus = listHasPlayer(friendList, sender) ? 1 : listHasPlayer(ignoreList, sender) ? 2 : 0;
     ctx.pushInt(senderStatus);
     ctx.pushString(""); // Timestamp display defaults to off.
@@ -17,6 +17,14 @@ function pushHistory(ctx, identifier, message) {
 }
 
 export function registerChatOps(handlers) {
+    handlers.set(Opcodes.CHAT_SETFILTER, ctx => {
+        ctx.intStackSize -= 3;
+        ctx.publicChatMode = ctx.intStack[ctx.intStackSize];
+        const privateMode = ctx.intStack[ctx.intStackSize + 1];
+        ctx.privateChatMode = privateMode >= 0 && privateMode <= 2 ? privateMode : 1;
+        ctx.tradeChatMode = ctx.intStack[ctx.intStackSize + 2];
+        ctx.sendChatFilter?.(ctx.publicChatMode, ctx.privateChatMode, ctx.tradeChatMode);
+    });
     handlers.set(Opcodes.CHAT_SENDPUBLIC, ctx => {
         const message = ctx.popString();
         const chatType = ctx.popInt();

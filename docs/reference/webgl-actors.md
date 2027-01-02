@@ -285,14 +285,30 @@ displayed sequence offset. This is a browser approximation for unprepared models
 Client.drawActorOverlays (`dg.au`) starts at −2, reserves 12 pixels for speech,
 then stacks bars and icons. ActorFacing.updateOverheadTextCount_Ag (`br.ag`)
 collects root and deck views, players before NPCs, local and target last.
-Keep the shared cap of 50. Within each NPC group the browser retains scene
-bundle order. [Bold font 496](../../web/ui/devoverlay/OverheadTextOverlay.js)
+Keep the shared cap of 50. Resolve NPC ties by the decoder's active indices
+within each view. [Bold font 496](../../web/ui/devoverlay/OverheadTextOverlay.js)
 uses kerning and baseline separation. Render over the resolved scene before
 widgets. Compare [TSPS player collection](https://github.com/RSPSApp/tsps/blob/c4a10936a05cd799ab19f63c9cb515bdc9688a7c/client/render/render/overlays3.ts).
 [Layout fixtures](../../tests/test_web_overhead_chat.mjs) cover cap, icons,
 world views and overlapping glyphs. [Live login](../../tests/test_web_welcome_login.py)
 checks speech after chat input. A separate Chromium 149 check on cache 2796
 showed browser and native speakers together and one history row per message.
+The ship transform and mixed NPC stacking have automated coverage. The live
+two-account capture was on land.
+
+[Text effects](../../web/ui/devoverlay/OverheadTextOverlay.js) use the 20 ms
+cycle for flashes and motion, and line age for glows, shake decay, scroll and
+slide. Cache glyph runs by line identity. FontTypeFace.resampleArray (`abq.wr`)
+uses float32 steps over the escaped length. Pattern bytes index
+ChatColoursAndModelMath.chatPatternColours (`aan.ao`). For rainbow, match
+ViewportColourHelpers (`gd.ag`) with fixed 0.95f gamma before rounding down.
+The [TSPS overlay](https://github.com/RSPSApp/tsps/blob/c4a10936a05cd799ab19f63c9cb515bdc9688a7c/client/ui/devoverlay/OverheadTextOverlay.ts)
+uses a shared HSL table. Keep scene brightness independent here. Injected
+FontTypeFace.drawCenteredWave (`ev.zh`), drawCenteredWave2 (`abq.bu`) and
+drawCenteredShake (`abq.ik`) agree with the browser offsets over the full
+lifetime. [Quad clipping](../../web/ui/devoverlay/Overlay.js) crops both
+shadows and glyphs without changing subsequent bar, hitsplat or prayer draws.
+With effects disabled use static yellow, including patterned lines.
 
 ## Steering and player regressions
 

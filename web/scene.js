@@ -13,7 +13,7 @@ import { GroundItemMeshes } from "./render/render/draw3.js";
 import { getGfxPlacement } from "./render/render/draw.js";
 import { buildNpcModelHighlightTriangles } from "./render/render/interact/highlight2.js";
 import { rebuildInstanceGeometry, loadInstanceScene, scheduleInstanceLocUpdate, clearInstance } from "./render/render/instance.js";
-import { getOverheadChat } from "./game/ecs/PlayerEcs.js";
+import { visibleOverheadChat } from "./game/ecs/PlayerEcs.js";
 import {
     drawActorOverlays, playerOverheadHeight, beginSceneFrame, prepareWorldFrame, checkFrameInteractions, finishSceneFrame, maskWorldImage, updateMapStreaming,
 } from "./render/render/frame/render.js";
@@ -1148,7 +1148,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             offset[0], offset[1] + height, offset[2], output.width, output.height);
         for (const player of [local, ...nearbyPlayers]) {
             const model = playerModels.get(player);
-            const chat = getOverheadChat(player, cycle);
+            const chat = visibleOverheadChat(player, cycle, renderer.osrsClient);
             if (!model && !chat) continue;
             const at = player === local ? localTile : actorPosition(player, now);
             const halfSize = footprintHalf(playerFootprint(player, now));

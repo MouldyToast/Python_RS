@@ -106,7 +106,8 @@ export function playerOverheadHeight(player, top, seqTypeLoader) {
 
 export function drawActorOverlays(renderer, draw, entries, cycle, local) {
     if (!entries.length) return;
-    const views = renderer.osrsClient.activeWorldEntityIds;
+    const client = renderer.osrsClient;
+    const views = client.activeWorldEntityIds;
     function order({player, viewId}) {
         if (player === local) return (views.length + 1) * 2;
         if (player && player.serverId === local.combatTargetPlayerIndex) return (views.length + 1) * 2 + 1;
@@ -114,13 +115,20 @@ export function drawActorOverlays(renderer, draw, entries, cycle, local) {
         return view * 2 + (player ? 0 : 1);
     }
     const texts = [], icons = [];
-    entries.sort((a, b) => order(a) - order(b));
+    entries.sort((a, b) => {
+        const difference = order(a) - order(b);
+        if (difference || !a.npc || !b.npc) return difference;
+        // Scene bundles group by mesh. Speech ties use the native observer list.
+        const slots = client.npcDecoders?.get(a.viewId ?? -1)?.npcIndices;
+        return slots ? slots.indexOf(a.npc.id & 65535) - slots.indexOf(b.npc.id & 65535) : 0;
+    });
     for (const {player, npc, type, chat, project, height} of entries) {
+        if (player === local && client.cs2Vm?.renderSelf === false) continue;
         let stack = -2;
         if (chat && texts.length < 50) {
             const point = project(height);
             if (point && point[0] >= 0) {
-                texts.push({...chat, point, stack});
+                texts.push({...chat, point, stack, source: chat});
                 stack += 12;
             }
         }
@@ -132,7 +140,10 @@ export function drawActorOverlays(renderer, draw, entries, cycle, local) {
         }
     }
     renderer.overheadPrayerOverlay?.draw(draw, icons);
-    renderer.overheadTextOverlay?.draw(draw, texts);
+    if (texts.length) {
+        const effectsOff = client.cs2Vm?.varManager?.getVarp(client.optionChatVarp) ?? 0;
+        renderer.overheadTextOverlay?.draw(draw, texts, cycle, effectsOff === 0);
+    }
 }
 
 export function updateMapStreaming(host, position, cameraX, cameraZ, inInstance, refresh, streamAroundPlayer = false) {
