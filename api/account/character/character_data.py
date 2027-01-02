@@ -29,10 +29,7 @@ Units/caveats carried from the entity contract (do not re-derive):
 
 from dataclasses import dataclass, field
 
-from engine.game.inv import INV_INVENTORY, INV_SIZES, INV_WORN
-
-# Container sizes live with the container (engine/game/inv.py
-# INV_SIZES), sourced from dump.inv. Row validation below reads them.
+from engine.game.inv import INV_INVENTORY, INV_WORN, inventory_size
 
 
 class Segment:
@@ -185,14 +182,12 @@ _LEGACY_INV_KEYS = (("debug_inv", INV_INVENTORY), ("worn", INV_WORN))
 
 
 def _inv_rows(rows, inv_id):
-    """[{slot, obj, count}] -> [InvRow], with the slot-range check the
-    per-container parsers used to do. Unknown inv ids skip the check
-    rather than guess a size."""
-    size = INV_SIZES.get(inv_id)
+    """Validate every slot before the applier clears any live container."""
+    size = inventory_size(inv_id)
     out = []
     for row in rows:
         slot = row["slot"]
-        if size is not None and not 0 <= slot < size:
+        if type(slot) is not int or not 0 <= slot < size:
             raise ValueError(
                 f"inv {inv_id} row slot {slot} outside container "
                 f"(0..{size - 1})")

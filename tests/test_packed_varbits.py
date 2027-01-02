@@ -88,6 +88,7 @@ class PackedVarbits(unittest.TestCase):
         root = Path(self.enterContext(TemporaryDirectory()))
         symbols = root / "symbols"
         symbols.mkdir()
+        (symbols / "inv.sym").write_text("0\tinv\n")
         parent = symbols / "varp.sym"
         parent.write_text("3\tbase\tint\n4\tprice\tlong\n")
         bits = symbols / "varbit.sym"

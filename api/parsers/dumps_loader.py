@@ -4,7 +4,7 @@ dumps_loader.py — Phase 1 of the osrs-dumps automation system.
 Parses the Joshua-F/osrs-dumps repo (deobfuscated client dump) into
 indexed Python structures:
 
-  - symbols/*.sym        → name<->id maps (varp, varbit, varc, component,
+  - symbols/*.sym        → name<->id maps (varp, varbit, inv, varc, component,
                            interface, clientscript)
   - interface/*.if3      → ComponentDef per component
   - script/*.cs2         → CS2Script per decompiled script, with varp
@@ -107,6 +107,8 @@ class DumpsLoader:
         # Symbol tables
         self.varp_names = {}        # {"option_run": 173}
         self.varp_ids = {}          # {173: "option_run"}
+        self.inv_names = {}         # name -> id
+        self.inv_ids = {}           # id -> name
         self.varbit_names = {}      # {"side_transparency": 4609}
         self.varbit_ids = {}        # {4609: "side_transparency"}
         self.varc_names = {}        # {"camera_zoom_small_min": 1338}
@@ -134,9 +136,10 @@ class DumpsLoader:
         self.enums = {}             # {enum_id: {"values": {0: "label", ...}}}
 
     # ------------------------------------------------------------------
-    def load(self, varbits=None):
+    def load(self, varbits=None, *, inv_capacities=None):
         # Symbols and packed definitions always belong to the current world.
         self._load_variables(varbits)
+        self._load_inventory_names(inv_capacities)
         cache_path = self.path / ".dumps_cache.pkl"
         if self._try_load_cache(cache_path):
             return self
@@ -171,7 +174,7 @@ class DumpsLoader:
             d = self.path / sub
             if d.is_dir():
                 for f in d.iterdir():
-                    if sub == "symbols" and f.name in ("varp.sym", "varbit.sym"):
+                    if sub == "symbols" and f.name in ("varp.sym", "varbit.sym", "inv.sym"):
                         continue
                     t = f.stat().st_mtime
                     if t > newest:
@@ -213,6 +216,12 @@ class DumpsLoader:
     # ------------------------------------------------------------------
     # Symbols
     # ------------------------------------------------------------------
+    def _load_inventory_names(self, capacities):
+        names, ids = read_symbol_maps(self.path, "inv.sym", required=capacities is not None)
+        if capacities is not None and ids.keys() != capacities.keys():
+            raise ValueError("inv.sym IDs differ from cache 2/5")
+        self.inv_names, self.inv_ids = names, ids
+
     def _load_variables(self, varbits):
         if varbits is None:
             # Standalone dump tools can compare historical, untyped symbols.

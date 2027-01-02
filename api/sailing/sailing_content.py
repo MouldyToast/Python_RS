@@ -59,7 +59,8 @@ def validate_sailing_boat_scenes(world_entity_types: WorldEntityRepository) -> N
 
 def load_sailing_content(
     cache: CacheStore, db: DbRepository, omnishop: CatalogTables, *,
-    npc_types, obj_types, dumps_path: Path, loc_types, multiloc_table, varbit_names=None,
+    npc_types, obj_types, dumps_path: Path, loc_types, multiloc_table,
+    varbit_names=None, inv_capacities=None,
 ) -> SailingContent:
     from content.skills.sailing.sailing_charting_defs import CHART_INTERACTIONS
 
@@ -84,7 +85,8 @@ def load_sailing_content(
         facilities=facilities,
         cargo_whitelist=load_sailing_cargo_whitelist(db),
         boat_parts=load_sailing_boat_parts(db, boats, schematics=schematics),
-        shops=load_sailing_shop_catalogs(cache, db, omnishop, boats, obj_types),
+        shops=load_sailing_shop_catalogs(cache, db, omnishop, boats, obj_types,
+                                         inv_capacities=inv_capacities),
         workbench=load_workbench_definitions(cache, obj_types, dumps_path),
         cargo_hold_loc_ids=load_cargo_hold_loc_ids(facilities, loc_types, multiloc_table),
         ledger_loc_ids=load_ledger_loc_ids(DOCK_LIST, loc_types, multiloc_table),

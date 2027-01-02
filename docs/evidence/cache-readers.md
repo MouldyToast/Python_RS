@@ -9,7 +9,7 @@ supersedes the short smart, packed integer and chat prefix findings.
 [Stage 2D](#stage-2d-verification) supersedes text, base action and hash findings.
 [Stage 2E](#stage-2e-verification) covers the complete binary inventory and combined replay.
 [Stage 3](#stage-3-verification) supersedes the JS5 file and chat source findings.
-[Stage 4](#stage-4-verification) supersedes the variable reader findings.
+[Stage 4](#stage-4-verification) supersedes the variable and inventory reader findings.
 Other definition comparisons come from the Stage 0 audit of
 `ed7c04add5d256ae9dda3ef2cab7a28c0485560f`.
 Migration of non-symbol dump reads remains open. The [runtime boundary](../plans/cache-readers.md#runtime-boundary)
@@ -2322,6 +2322,92 @@ saved differences. Bots use the same store. Commands, prayers and sailing
 retain their flush and resync points. Price 5753 is transient. The
 negative long in tax slot 5754 survives reload.
 
+### Packed inventory capacities
+
+[InvDefinition](../../api/cache/inv_type.py) starts at zero.
+The named and direct sources and injected `jb.al(II)Lok;` select
+config 2/5 by ID. In `ok.<init>(Lze;)V` read opcode 2 as unsigned
+short. Recover ok.aj by inverting −679776921 modulo 2³². Later
+assignments replace earlier sizes. Opcode 249 consumes a parameter
+block through lv.ao. Preserve the four-byte fast path for all 1,037
+real files. The injected result, direct unpack, both Python readers
+and the independent dump comparison agreed by ID and value. Zero
+missing, extra or changed entries. All sizes were positive.
+
+- In the original JVM, 00 yields zero, 02000502000700 yields seven,
+  and 02001cf901000000010000000700 yields 28 with integer parameter
+  1 equal to seven. The former Python reader rejected both longer
+  records. Use DefinitionBuffer and read_params to consume verified
+  widths for the capacity projection. General values remain for Stage 5.
+  A short field failed in the JVM. Unknown 0300 yielded zero there.
+  The server rejects unknown tags, truncation and suffixes. Keep zero
+  as the decoder default and reject it when loading usable capacities.
+- [GameServer](../../game_server.py) validates the entire group, then
+  checks every supported player container before publishing the resolver
+  or loading characters. An absent or different size now aborts startup.
+  [INV_SIZES](../../engine/game/inv.py) is the save layout contract for
+  21 player containers, including five 240-slot cargo holds. Allocation
+  and offline character loading can run without a world. Never register
+  an arbitrary client inventory as player storage merely because 2/5
+  has an entry. Unregistered IDs retain 28 slots. The static declaration
+  scan checks the selected Git source independently.
+- Read inv.sym once per world outside the pickle. Keep both directions,
+  aliases, unused names, ID zero and numeric inputs. All 1,037 IDs and
+  names agree with the text headers and packed ID set. No missing,
+  extra, conflicting or changed mappings. Preserve the dump as a separate
+  [offline comparison](../../tools/cache_diff.py). Remove the EntityDefs
+  text parse and the warning-only check. The [shipyard](../../api/sailing/boat_shop.py)
+  takes 969 → 5 from the same startup projection. Release the temporary
+  map after construction. Standalone callers may still request one ID.
+- Tournament preview 207 already has 42 slots (14 worn and 28 backpack).
+  Remove the import-time setdefault. Keep the current scope for
+  INV_PLAYER_TEMP and group storage, bank stacking and backpack/worn aliases.
+  The item picker owns a temporary display and the shipyard owns shared
+  stock. Neither belongs in character data. The eight exchange
+  collections retain three temporary slots each. Settlement pays to
+  slots zero and one. The exchange repository saves all three separately,
+  including offline payments. The third slot remains collectable.
+- At the pinned OpenRune revision, InventoryMap.getOrPut and InvMapInit
+  manage owned inventories and common aliases. CharacterInventoryApplier
+  restores individual slots, CharacterInventoryPipeline filters Perm
+  and PlayerInvUpdateProcessor handles full and partial sends. Python
+  retains numeric keys, explicit inv_send and JSON ownership. No change
+  to transaction copies, modified slots, tick order or transmission.
+
+The previous [save parser](../../api/account/character/character_data.py)
+skipped bounds for unregistered IDs. ID 99999 with slot −1 wrote to
+the last slot. Slot 28 or a fractional index failed after clearing live
+state. Validate integer slots against the allocation rule during parsing,
+before the applier mutates any segment. Reject booleans as well.
+[Tests](../../tests/test_packed_inventories.py) cover all boundaries,
+legacy rows, failed multi-container loads, retry, warm names and aliases.
+For an independent save replay fill every slot with item 995, count
+slot + 1. Restore 3,094 declared slots plus 28 fallback slots. Save and
+reload the 3,098 permanent slots. All contents matched. No temporary
+collection slots entered the character save.
+
+The static [declaration scan](../../tools/cache_diff.py) previously
+passed a null AST key for the unpacked cargo entry to literal_eval.
+Read the exact dict.fromkeys expansion and the selected tree's
+MappingProxyType slot range without importing that tree. Reject
+unrecognised forms. At `ee22ec39` all 21 declarations agree with the
+runtime map. Compare the `f6e9696b` dump with revision 243 using
+these declarations. Of 1,375 references, 1,050 matched without review
+and 325 reflected definition changes. The eight exchange capacities
+grew from two to three, verified independently. Leave the other
+315 components and two script signatures for Stage 8. These historical
+differences do not indicate missing revision 243 symbols.
+
+Repeat with the staged inventory sources and the same dump paths.
+The standalone and protocol-integrated reports agreed on all 1,375
+entries with no protocol issues. The size caller index now follows
+aliased inventory_size and verify_inv_sizes imports to the character
+parser and startup check. Against the historical `dd508020` Python
+declarations, compare old and new tools. All 1,245 rows agreed on
+identities, values and actions. Only the startup caller was added to
+16 inventory rows. Use the 239 tree for the old dump. Its own Python
+source predates the required interface alias table.
+
 ### Combined regression checks
 
 Repeat the [disk walk](#stage-1-verification) and [file checks](#independent-file-replay).
@@ -2340,8 +2426,9 @@ Use the local authenticated archive as the installer response in
 a temporary directory, verify all 25 files, reuse and explicit selection.
 Exercise HTTP damage, repair and retry on 2/14, repeat 2/5, test
 404s and an EOF range. Run a four-worker TCP server against a fresh
-dump root with dump.varbit, binary/huffman and pickle absent. Reject
-opens of the removed inputs. Log in twice via NativeClientR243 on
+dump root with dump.varbit, binary/huffman and pickle absent. On the
+inventory build also remove dump.inv. Reject opens of migrated data.
+Check one startup read each of 2/5 and 2/14 and ID zero by name. Log in twice via NativeClientR243 on
 one save, press Play on return, send chat, check bank slot 1409 and
 negative long 5754 after logout and reload. No further map reads
 before JS5 requests. Check all 3,002 TCP replies bytewise with
@@ -2360,16 +2447,27 @@ terrain tiles, water masks and 5,069,551 raw placements. Keep filtered
 world counts separate. The maps use the previously verified extraction
 rules, without running the graphical client.
 
-With map preparation stubbed, inject a missing 2/14 group, OSError,
+The inventory build produced byte-identical widget, script and map
+replay input including decoded placement and tile controls. The disk
+walk, combined projections, native and installer checks passed again.
+
+With map preparation stubbed, inject a missing group (2/14 and then
+2/5 on the inventory build), OSError,
 CancelledError and KeyboardInterrupt at read_group. All abort before
 resolver publication, discard startup state and close the store.
-A repository text and AST recheck found no runtime dump.varbit reader.
+A repository text and AST recheck found no runtime dump.varbit or
+dump.inv reader on the combined build.
 
 Full variable verification passed 2,809 Python and 641 Node tests
 plus the separate four-login sequence with no skips. The first run
 exposed a Hunter fixture lacking the shared server loader (41 errors).
 Supply it in common setup. All 31 StepAway tests passed unchanged
 in scope, followed by full discovery and the updated browser sequence.
+
+The inventory build passed 2,816 Python and 641 Node tests plus the
+separate four-login sequence with zero skips. After the offline
+caller-index adjustment, rerun the 19 affected audit, protocol,
+inventory and variable tests and both report commands. All passed.
 
 ### Stage 4 cost controls
 
@@ -2385,22 +2483,36 @@ tracemalloc pass per process. Times in ms, memory in bytes.
 |---|---:|---:|---:|---:|
 | Original variable work | 82.509 | 60.688 | 15,512,526 | 15,526,831 |
 | Shared variables | 54.167 | 43.702 | 6,328,902 | 6,988,998 |
+| Text inventory and packed shop | 2.392 | 2.265 | 556,479 | 2,297,752 |
+| Packed inventory and symbols | 1.206 | 1.049 | 188,103 | 1,741,441 |
 
 Include VarbitStore, names, the loader's variable loops and text
 tuples, and the schematic symbol pass. Clear the standalone symbol
 cache each time. Compare with constructing both owners and calling
 `_load_variables` with the packed store. Exclude unrelated loader work.
 At startup varbit.sym opens fell from three to one, varp.sym from
-two to one and dump.varbit from one to zero.
+two to one and dump.varbit from one to zero. Inventory migration
+replaces one dump.inv read with one inv.sym read.
+
+For inventory compare the variable build V with the combined build I
+in V I I V V I order. Pre-import both owners in both cases. The initial
+7.900 ms first result on I included the inv module import and was
+excluded from the matched rows above. Time the text parse plus single
+packed shop read on V against all packed sizes, verification, fresh
+name maps and the shared shop lookup on I. Traced live bytes include
+the temporary size map. Repeat integrated starts in reverse order.
 
 | Build | Wall s | CPU s | World s | Loader s | RSS / peak / stopped MiB |
 |---|---:|---:|---:|---:|---|
 | Control | 27.561 | 27.179 | 18.173 | 1.368 | 984.88 / 984.88 / 615.05 |
 | Variables | 29.650 | 28.197 | 21.048 | 1.871 | 974.66 / 974.66 / 637.79 |
+| Combined | 27.751 | 26.913 | 17.937 | 2.658 | 974.92 / 974.92 / 640.35 |
+| Combined repeat | 25.570 | 25.141 | 17.076 | 1.191 | 975.59 / 975.59 / 640.00 |
+| Variables repeat | 25.536 | 25.263 | 16.987 | 0.900 | 974.43 / 974.43 / 634.55 |
 
 All 2,964 map groups remained unique. Raw misses, hits and bytes
 were 2,977, 9 and 13,622,099. Both owners released after stop.
-The 2.088 s wall increase includes a 2.875 s increase in unchanged
+The first variable start took 2.088 s longer including 2.875 s more in unchanged
 map preparation. Stopped process RSS includes retained allocator
 pages and global application state. Treat these as observations.
 
@@ -2413,8 +2525,10 @@ placements. Outstanding work reached zero and eight respectively.
 |---|---:|---|---|
 | Control | 16.416 | 17.331, 17.007 | 275.73 / 289.82, 289.78 |
 | Variables | 18.059 | 16.278, 17.213 | 275.72 / 289.68, 290.49 |
+| Combined | 18.314 | 18.172, 16.348 | 275.61 / 289.84, 289.97 |
 
-The parallel intervals overlap. As in the [Stage 2E investigation](#timing-investigation)
+The reverse-order starts differed by 34 ms. Loader time includes
+unrelated interfaces and script parsing. The parallel intervals overlap. As in the [Stage 2E investigation](#timing-investigation)
 and [Stage 3 starts](#packed-chat-replay-and-costs), unrelated phases
 move independently. Retain the worker policy and scoped index. The
 component allocation reduction is measurable. Overall speed and
@@ -2587,19 +2701,19 @@ the disk reader or splitter.
   drops unresolved names and defaults omitted bits to zero. Keep this for
   [Snapshot](../../tools/cache_diff.py) and dump-only fixtures. No gameplay
   read of the duplicate `varbit_defs` dictionary was found.
-- **Retain [capacity reader](../../api/cache/inv_type.py) for the current
+- **Retain [capacity reader](../../api/cache/inv_type.py) for the Stage 0
   projection.** All 1,037 records in 2/5 are `02 u2 00` with positive size.
   Direct u2, `decode_inv_capacity` and `_parse_config_dump(dump.inv)`
   matched all IDs and sizes. All 21 declared `INV_SIZES` entries matched.
-  `load_shipyard_shop` uses 969 → 5. The reader accepts a lone 00 as zero
+  `load_shipyard_shop` uses 969 → 5. The Stage 0 reader accepts a lone 00 as zero
   but the loader rejects absent and nonpositive capacity. The client starts
   at zero, loops and accepts 249 parameters. Synthetic
   `02001cf901000000010000000700` means size 28 and integer parameter 1 = 7.
-  Python raises `ValueError`. No such record occurred here.
-- [Inventory](../../engine/game/inv.py) also verifies dump sizes at boot
-  with warnings, defaults unknown capacities to 28 in the common path,
+  Stage 0 Python raises `ValueError`. No such record occurred here.
+- [Inventory](../../engine/game/inv.py) originally verified dump sizes at boot
+  with warnings. It defaults unknown capacities to 28 in the common path
   and shares the table with [character validation](../../api/account/character/character_data.py).
-  Tournament preview registers via `setdefault`. Keep stack, temporary/shared
+  Tournament preview previously registered via `setdefault`. Keep stack, temporary/shared
   scope, exchange settlement and save bounds as server policy. Compare every
   saved slot and offline declaration before replacing the dump check.
 
@@ -2842,7 +2956,8 @@ fields, aliases and postprocessing need their own controls.
 ## Dump retirement and cost controls
 
 [EntityDefs](../../api/parsers/entity_defs.py) eagerly reparses `dump.obj`,
-`dump.npc`, `dump.loc` and `dump.inv`. Its UTF-8 reader warns and returns
+`dump.npc` and `dump.loc`. [Stage 4](#packed-inventory-capacities) retired
+the runtime `dump.inv` read. Its UTF-8 reader warns and returns
 empty for absent files. It keeps header symbols, string fields, parameters,
 repeated models and multilocs, otherwise last value, plus `objs_by_sym` and
 lazy loc pairing. Preserve fallback examines, name `null`, absent operations,
@@ -2915,7 +3030,8 @@ These checks describe Stage 0. Implementation results are recorded under
   symbol/varbit/interface loaders, parses inventory and selected scripts
   and compares references in Git. `tools.protocol_diff` can include it.
   Keep historical snapshots usable without a packed cache. The static
-  declaration scan is narrower than runtime `INV_SIZES` construction.
+  declaration scan now covers the [cargo expansion](#packed-inventory-capacities)
+  for the revision 243 layout.
   Weapon stance and attack importers read item text and seq symbols.
   Attacks also use synth and DB rows. The bolt defence, ranged defence and
   status immunity importers read NPC text. Preserve source pins and checks.

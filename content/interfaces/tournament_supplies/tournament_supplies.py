@@ -9,7 +9,7 @@ from api.player_output.interfaces import IfEvent
 from api.player_output.ui_api import if_set_events, if_set_text, mes, run_client_script
 from api.script.script_dsl import on_configured_button
 from engine.events.event_bus import PluginScript
-from engine.game.inv import INV_SIZES, INV_WORN, _get_inv, get_inv, inv_send
+from engine.game.inv import INV_WORN, _get_inv, get_inv, inv_send
 from content.interfaces.tournament_supplies.tournament_loadout_defs import (
     CS2_LOADOUT_CATALOGUE, INV_PREVIEW, INV_SIZE, LOADOUTS, WORN_SIZE,
 )
@@ -19,7 +19,6 @@ logger = logging.getLogger("rsprox.content.supplies")
 ENUM_ITEMS = 1124
 ENUM_BETA_EXTRA = 1906
 INCLUDE_BETA_EXTRA = False
-INV_SIZES.setdefault(INV_PREVIEW, WORN_SIZE + INV_SIZE)
 LIST_COMP = refs.components.tournament_supplies_list
 PREVIEW_ITEMS = refs.components.tournament_supplies_inv
 COMP_CATALOGUE_LIST = refs.components.tournament_supplies_catalogue_list

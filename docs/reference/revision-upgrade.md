@@ -119,6 +119,17 @@ Recheck signed reads, wire widths, first-write order, reset and save
 filters. Use a new world per snapshot. The offline audit reads
 `dump.varbit` independently of the runtime projection.
 
+For [inventory capacities](../evidence/cache-readers.md#packed-inventory-capacities),
+compare every 2/5 record with the target InvDefinition and every
+`inv.sym` row in both directions. Check the full runtime `INV_SIZES`
+table, including cargo holds, against packed sizes. The static audit
+reads the hold range from the selected Git revision without importing
+its code. Review any new declaration form before extending the scan.
+Startup rejects a mismatch before character loading. Investigate the affected saves
+and plan any conversion before changing a declaration. Recheck the
+unknown-ID fallback, preview layout, shared shop and temporary exchange
+storage separately. Keep `dump.inv` available for offline comparisons.
+
 ## Compare pinned protocol revisions
 
 Run `tools.protocol_diff` from Python_RS with a local rsprox checkout. Both revisions can come from the same rsprox commit when it contains both trees. Use a full Python_RS history for the pinned historical test.

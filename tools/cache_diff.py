@@ -6,10 +6,10 @@ from collections import defaultdict
 from dataclasses import asdict, dataclass
 import json
 from pathlib import Path
+import re
 import subprocess
 
 from api.parsers.dumps_loader import DumpsLoader
-from api.parsers.sym_resolve import load_sym_names
 from api.parsers.entity_defs import _parse_config_dump
 from tools.protocol_diff import GitTree
 
@@ -50,7 +50,31 @@ def static_value(node, known):
     return ast.literal_eval(node)
 
 
-def declarations(refs_source, inventory_source, inventory_symbols):
+def inventory_sizes(expr, known, read):
+    """Follow the cargo hold expansion in the selected Git tree without importing it."""
+    sizes = {}
+    for key, value in zip(expr.keys, expr.values, strict=True):
+        if key is not None:
+            sizes[static_value(key, known)] = static_value(value, known)
+            continue
+        expansion = re.fullmatch(r"dict\.fromkeys\(INV_CARGO_HOLD\.values\(\), (\d+)\)", ast.unparse(value))
+        if not expansion or read is None:
+            raise ValueError(f"Unsupported inventory expansion at {INVENTORY}:{value.lineno}")
+        cargo = dict(assignments(ast.parse(read("api/sailing/cargo.py")).body))
+        holds = re.fullmatch(
+            r"MappingProxyType\(\{slot: (\d+) \+ slot for slot in range\((\d+), (\d+)\)\}\)",
+            ast.unparse(cargo["INV_CARGO_HOLD"]),
+        )
+        if not holds:
+            raise ValueError("Unsupported INV_CARGO_HOLD declaration")
+        base, first, stop = map(int, holds.groups())
+        if not 0 <= base + first < base + stop <= 65536:
+            raise ValueError("Invalid cargo inventory range")
+        sizes.update(dict.fromkeys(range(base + first, base + stop), int(expansion[1])))
+    return sizes
+
+
+def declarations(refs_source, inventory_source, inventory_symbols, *, read=None):
     tree = ast.parse(refs_source)
     top = dict(assignments(tree.body))
     aliases = ast.literal_eval(top["_INTERFACE_ALIASES"])
@@ -86,7 +110,7 @@ def declarations(refs_source, inventory_source, inventory_symbols):
         if isinstance(expr, ast.Constant):
             known[name] = expr.value
         if name == "INV_SIZES":
-            for number, size in static_value(expr, known).items():
+            for number, size in inventory_sizes(expr, known, read).items():
                 refs.append(Reference("inv", ids.get(number, str(number)), number, f"{INVENTORY}:{expr.lineno}", "INV_SIZES", size))
             break
     return refs
@@ -116,8 +140,9 @@ def callers(tree):
                 elif node.module == "api.config.refs":
                     imports.update((alias.asname or alias.name, alias.name) for alias in node.names)
                 elif node.module == "engine.game.inv":
-                    imports.update((alias.asname or alias.name, alias.name)
-                                   for alias in node.names if alias.name == "INV_SIZES")
+                    imports.update((alias.asname or alias.name, "INV_SIZES")
+                                   for alias in node.names
+                                   if alias.name in {"INV_SIZES", "inventory_size", "verify_inv_sizes"})
             elif isinstance(node, ast.Import):
                 imports.update((alias.asname or alias.name, "")
                                for alias in node.names if alias.name == "api.config.refs")
@@ -190,7 +215,8 @@ class Snapshot:
         self.loader.varbit_defs = read_dump_varbits(self.loader)
         self.loader._load_interfaces()
         self.inv = _parse_config_dump(self.path / "config/dump.inv")
-        self.inventory_names = load_sym_names(path, "inv.sym")
+        self.loader._load_inventory_names(None)
+        self.inventory_names = self.loader.inv_names
         self.symbols = {
             "interface": self.loader.interface_names, "component": self.loader.component_ids,
             "varbit": self.loader.varbit_names, "varp": self.loader.varp_names,
@@ -278,6 +304,7 @@ def audit(python, old_path, target_path):
     target = old if Path(old_path).resolve() == Path(target_path).resolve() else Snapshot(target_path)
     references = declarations(
         python.read(REFS), python.read(INVENTORY), python.read("data/osrs-dumps/symbols/inv.sym"),
+        read=python.read,
     )
     report = compare(old, target, references, callers(python))
     return {"python_commit": python.commit, **report}

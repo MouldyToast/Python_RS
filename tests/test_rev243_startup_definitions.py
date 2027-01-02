@@ -14,7 +14,7 @@ from api.cache.enum_type import load_enum
 from api.combat.combat_weapon.special_attack_registry import SpecialAttackRegistry
 from api.grand_exchange import ge_repository as repository
 from api.grand_exchange.ge_offer import COLLECTION_INVS, COLLECTION_PAYOUT_SLOTS
-from api.parsers.entity_defs import EntityDefs
+from api.parsers.entity_defs import EntityDefs, _parse_config_dump
 from api.player.player import Player
 from config import DATA_DIR
 from content.consumables.consumable_defs import FOODS, INEDIBLE_FOODS, POTIONS
@@ -24,7 +24,7 @@ from content.interfaces import item_picker
 from content.interfaces.tournament_supplies import tournament_supplies
 from content.skills.prayer.prayer_defs import ALL_BONE_DEFS
 from engine.events.event_bus import EventBus
-from engine.game.inv import verify_inv_sizes
+from engine.game.inv import INV_SIZES
 from engine.game.obj_type_decoder import decode_all_objs, decode_obj
 from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
 from web.cache_transport import validate_cache
@@ -79,7 +79,8 @@ class StartupDefinitionTests(unittest.TestCase):
         cls.defs = EntityDefs(DATA_DIR / "osrs-dumps").load()
 
     def test_collection_capacities_match_the_dump(self):
-        self.assertEqual(verify_inv_sizes(SimpleNamespace(entity_defs=self.defs)), [])
+        definitions = _parse_config_dump(DATA_DIR / "osrs-dumps/config/dump.inv")
+        self.assertEqual(INV_SIZES, {i: int(definitions[i].raw["size"]) for i in INV_SIZES})
         player = Player()
         for offer_slot, inv_id in COLLECTION_INVS.items():
             with self.subTest(inv_id=inv_id):

@@ -100,8 +100,9 @@ def load_boat_stock(db: DbRepository, catalog: CatalogTables,
     return tuple(result)
 
 
-def load_shipyard_shop(cache, obj_types) -> ShopStock:
-    return ShopStock(INV_SHIPYARD_SHOP, load_inv_capacity(cache, INV_SHIPYARD_SHOP),
+def load_shipyard_shop(cache, obj_types, *, inv_capacities=None) -> ShopStock:
+    capacity = load_inv_capacity(cache, INV_SHIPYARD_SHOP, capacities=inv_capacities)
+    return ShopStock(INV_SHIPYARD_SHOP, capacity,
                      SHOP_STOCK, obj_types, sells_at=1300, buys_at=500)
 
 
@@ -112,6 +113,8 @@ class SailingShopCatalogs:
 
 
 def load_sailing_shop_catalogs(cache, db: DbRepository, catalog: CatalogTables,
-                               boats: Mapping[int, SailingBoatDefinition], obj_types) -> SailingShopCatalogs:
+                               boats: Mapping[int, SailingBoatDefinition], obj_types, *,
+                               inv_capacities=None) -> SailingShopCatalogs:
     """Load the ordered deeds and the world's shared supply stock at startup."""
-    return SailingShopCatalogs(load_boat_stock(db, catalog, boats), load_shipyard_shop(cache, obj_types))
+    return SailingShopCatalogs(load_boat_stock(db, catalog, boats),
+                               load_shipyard_shop(cache, obj_types, inv_capacities=inv_capacities))

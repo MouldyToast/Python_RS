@@ -35,6 +35,7 @@ __all__ = [
     "_get_inv",
     "_stackable_ids",
     "get_inv",
+    "inventory_size",
     "inv_add",
     "inv_add_all",
     "inv_plan_exchange",
@@ -73,10 +74,11 @@ INV_GROUP_STORAGE = 659
 INV_PLAYER_TEMP = 660
 INV_CAPACITY = 28
 
+# Player container contracts, checked against 2/5 before admitting players.
 INV_SIZES = {INV_INVENTORY: INV_CAPACITY, INV_WORN: 14, INV_BANK: 1410,
              INV_GROUP_STORAGE: 200, INV_PLAYER_TEMP: 28,
              INV_LOOTING_BAG: 28, INV_GRAVESTONE: 120,
-             **dict.fromkeys(INV_CARGO_HOLD.values(), 240),  # sailing boat holds (dump.inv)
+             **dict.fromkeys(INV_CARGO_HOLD.values(), 240),  # sailing boat holds
              207: 42,                 # trail_puzzlehintinv (loadout preview)
              # Revision 243 InvType capacity. GE payouts use slots 0 and 1.
              518: 3, 519: 3, 520: 3, 521: 3,   # tradingpost_sell_0..3
@@ -102,42 +104,17 @@ INV_SCOPE = {             # inv_id -> "temp" | "shared"    (default "perm")
              522: "temp", 523: "temp", 539: "temp", 540: "temp"}
 
 
-def verify_inv_sizes(server):
-    """Check INV_SIZES against dump.inv.  Returns the mismatches.
+def verify_inv_sizes(capacities):
+    """Reject a revision that would silently resize supported player saves."""
+    for inv_id, expected in INV_SIZES.items():
+        actual = capacities.get(inv_id)
+        if actual != expected:
+            raise ValueError(f"InvType {inv_id}: expected {expected} slots, cache has {actual}")
 
-    A tripwire, not a loader.  The literals above are rev-243 cache
-    facts (93=28, 94=14, 95=1410, all confirmed against dump.inv), and
-    sourcing them at runtime would need a boot-ordering dependency
-    get_inv(session, id) cannot express — it has no `server`, unlike
-    _stackable_ids(server).
 
-    It matters because character_data._inv_rows validates saved slot
-    rows against INV_SIZES: a container silently shrinking across a
-    cache revision bump would start rejecting saves rather than fail
-    visibly.  Call once at boot, after entity_defs loads.
-    """
-    defs = getattr(server, "entity_defs", None)
-    if defs is None:
-        logger.warning("inv: no entity_defs — sizes unverified")
-        return []
-    mismatches = []
-    for inv_id, size in sorted(INV_SIZES.items()):
-        defn = defs.invs.get(inv_id)
-        if defn is None:
-            logger.warning(f"inv: {inv_id} absent from dump.inv")
-            continue
-        raw = defn.raw.get("size")
-        if raw is None or not raw.isdigit():
-            logger.warning(f"inv: {inv_id} has no usable size= in dump.inv")
-            continue
-        actual = int(raw)
-        if actual != size:
-            logger.warning(
-                f"inv: {inv_id} SIZE MISMATCH — INV_SIZES has {size}, "
-                f"dump.inv has {actual}. Saved slot rows validate "
-                f"against INV_SIZES; fix before loading characters.")
-            mismatches.append((inv_id, size, actual))
-    return mismatches
+def inventory_size(inv_id):
+    """Keep the same fallback for unregistered player containers and their saves."""
+    return INV_SIZES.get(inv_id, INV_CAPACITY)
 
 
 class Inv:
@@ -336,7 +313,7 @@ def get_inv(session, inv_id):
     inv = session.invs.get(inv_id)
     if inv is None:
         inv = Inv(inv_id,
-                  INV_SIZES.get(inv_id, INV_CAPACITY),
+                  inventory_size(inv_id),
                   stack=INV_STACK.get(inv_id, "normal"),
                   scope=INV_SCOPE.get(inv_id, "perm"))
         session.invs[inv_id] = inv

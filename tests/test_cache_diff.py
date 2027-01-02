@@ -71,6 +71,15 @@ class CacheDiffTests(unittest.TestCase):
             report = compare(Snapshot(old_path), Snapshot(new_path), refs, {})
         self.assertEqual(report["summary"], {"missing": 1, "unassigned": 1})
 
+    def test_inventory_expansion_uses_selected_source_without_executing_it(self):
+        refs = "_INTERFACE_ALIASES = {}\nFRAME_TARGETS = {}\n_FRAME_IFACE_NAMES = {}"
+        inv = "INV_SIZES = {1: 2, **dict.fromkeys(INV_CARGO_HOLD.values(), 30)}"
+        cargo = "raise AssertionError()\nINV_CARGO_HOLD = MappingProxyType({slot: 7 + slot for slot in range(2, 4)})"
+        rows = declarations(refs, inv, "9\talpha\n10\tbeta", read={"api/sailing/cargo.py": cargo}.__getitem__)
+        self.assertEqual([(r.name, r.declared) for r in rows], [("1", 1), ("alpha", 9), ("beta", 10)])
+        with self.assertRaisesRegex(ValueError, "Unsupported"):
+            declarations(refs, inv, "", read=lambda _: "INV_CARGO_HOLD = unknown()")
+
     def test_static_inventory_name_and_alias_callers(self):
         refs = """
 _INTERFACE_ALIASES = {"worn": "equipment"}
@@ -98,11 +107,14 @@ _FRAME_IFACE_NAMES = {interfaces.worn: "equipment"}
                         "from engine.game.inv import INV_SIZES\n"
                         "a = settings.components.tooltip\n"
                         "b = widgets.tooltip\n"
-                        "c = INV_SIZES[518]\n")
+                        "c = INV_SIZES[518]\n"
+                        "from engine.game.inv import inventory_size as size, verify_inv_sizes\n"
+                        "d = size(518)\n"
+                        "verify_inv_sizes(packed)\n")
 
         self.assertEqual(callers(SourceTree()), {
             "components.tooltip": ["content/consumer.py:4", "content/consumer.py:5"],
-            "INV_SIZES": ["content/consumer.py:6"],
+            "INV_SIZES": ["content/consumer.py:6", "content/consumer.py:8", "content/consumer.py:9"],
         })
 
 

@@ -39,7 +39,7 @@ def loaded_dumps():
 @cache
 def entity_definitions():
     definitions = EntityDefs(DUMPS).load()
-    for name in ("npcs", "objs", "locs", "invs", "objs_by_sym"):
+    for name in ("npcs", "objs", "locs", "objs_by_sym"):
         setattr(definitions, name, MappingProxyType(getattr(definitions, name)))
     return definitions
 

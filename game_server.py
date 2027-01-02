@@ -145,14 +145,16 @@ class GameServer(WorldState):
         dumps_path = resolve_dumps_path()
         logger.info(f"osrs-dumps path: {dumps_path}")
         from api.parsers.dumps_loader import DumpsLoader
-        self.dumps_loader = DumpsLoader(dumps_path).load(self.varbit_store)
+        from api.cache.inv_type import load_inv_capacities
+        from engine.game.inv import verify_inv_sizes
+
+        inv_capacities = load_inv_capacities(self.cache)
+        verify_inv_sizes(inv_capacities)
+        self.dumps_loader = DumpsLoader(dumps_path).load(self.varbit_store, inv_capacities=inv_capacities)
         init_resolver(self.dumps_loader)
 
         # NPC definitions and spawns share the prepared collision map.
         self.entity_defs = EntityDefs(dumps_path).load()
-        # Tripwire: INV_SIZES literals vs dump.inv. Warns only.
-        from engine.game.inv import verify_inv_sizes
-        verify_inv_sizes(self)
         npc_types = decode_all_npcs(self.cache)
         self.npc_world = NpcWorld(entity_defs=self.entity_defs,
                                   collision=self.map_loader.collision,
@@ -282,7 +284,7 @@ class GameServer(WorldState):
         self.sailing_content = load_sailing_content(
             self.cache, db, self.omnishop_tables, npc_types=npc_types,
             obj_types=self.obj_types, dumps_path=dumps_path,
-            varbit_names=self.dumps_loader.varbit_names,
+            varbit_names=self.dumps_loader.varbit_names, inv_capacities=inv_capacities,
             loc_types=self.loc_world.loc_types, multiloc_table=self.interactions._multiloc_table,
         )
         del db

@@ -9,7 +9,6 @@ format as dump.varbit) into runtime lookup tables:
     dump.obj   33,736 item definitions — name, op/iop 1-5, desc (examine!),
                                           cost, wearpos, stackable
     dump.loc   62,193 loc definitions  — name, op1-op5, sizes
-    dump.inv       ~100 inventories    — size (inventory=28, bank=...)
 
 This is intentionally separate from dumps_loader.py: the game server needs
 these at runtime for interaction dispatch (fast — 3 flat files), while
@@ -165,7 +164,6 @@ class EntityDefs:
         self.npcs = {}     # {id: EntityDef}
         self.objs = {}     # {id: EntityDef}  (items)
         self.locs = {}     # {id: EntityDef}
-        self.invs = {}     # {id: EntityDef}
 
     def load(self):
         cfg = self.path / "config"
@@ -173,7 +171,6 @@ class EntityDefs:
         self.objs = _parse_config_dump(cfg / "dump.obj")
         self.locs = _parse_config_dump(cfg / "dump.loc")
         self.__dict__.pop("loc_pairs", None)
-        self.invs = _parse_config_dump(cfg / "dump.inv")
         # Reverse index: sym_name → ObjDef (for autocast enum resolution)
         self.objs_by_sym = {}
         for obj_id, defn in self.objs.items():
@@ -181,7 +178,7 @@ class EntityDefs:
                 self.objs_by_sym[defn.sym_name] = defn
         logger.info(
             f"EntityDefs: {len(self.npcs)} npcs, {len(self.objs)} objs, "
-            f"{len(self.locs)} locs, {len(self.invs)} invs"
+            f"{len(self.locs)} locs"
         )
         return self
 

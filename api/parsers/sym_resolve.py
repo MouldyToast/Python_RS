@@ -21,6 +21,10 @@ def resolve_sym(kind, name):
     if _loader is None:
         raise RuntimeError("Call init_resolver() before registering named handlers")
 
+    if kind == "inv":
+        if name not in _loader.inv_names:
+            raise KeyError(f"Unknown inv sym: {name!r}")
+        return _loader.inv_names[name]
     if kind in ("obj", "loc", "npc"):
         names = load_sym_names(_loader.path, f"{kind}.sym")
         if name not in names:
