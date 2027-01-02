@@ -91,7 +91,7 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(decode_set_heading(payload), heading)
 
     def test_public_chat_projection_follows_native_observer_visibility(self):
-        registry = PlayerRegistry()
+        registry = PlayerRegistry(huffman=HuffmanCodec(bytes([8]) * 256))
         sender, nearby, distant = (
             PlayerInfoState(index, name, registry)
             for index, name in enumerate(("Sender", "Nearby", "Distant"), start=1)
@@ -100,17 +100,16 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
             player._cur_x, player._cur_z, player._cur_level = x, 3218, 0
             registry.register(player.local_index, player)
             player.browser_chat_updates = {}
-        with patch.object(PlayerInfoState, "huffman", HuffmanCodec(bytes([8] * 256))):
-            sender.set_chat("Café!", colour=14, effect=1, pattern=b"\x01\x23")
-            for player in (sender, nearby, distant):
-                player.prepare_tick()
-            for player in (sender, nearby, distant):
-                player.encode_tick()
-            sender.clear_pending()
-            expected = {1: [{"name": "Sender", "text": "Café!"}]}
-            self.assertEqual(sender.browser_chat_updates, expected)
-            self.assertEqual(nearby.browser_chat_updates, expected)
-            self.assertEqual(distant.browser_chat_updates, {})
+        sender.set_chat("Café!", colour=14, effect=1, pattern=b"\x01\x23")
+        for player in (sender, nearby, distant):
+            player.prepare_tick()
+        for player in (sender, nearby, distant):
+            player.encode_tick()
+        sender.clear_pending()
+        expected = {1: [{"name": "Sender", "text": "Café!"}]}
+        self.assertEqual(sender.browser_chat_updates, expected)
+        self.assertEqual(nearby.browser_chat_updates, expected)
+        self.assertEqual(distant.browser_chat_updates, {})
 
     async def test_widget_packets_preserve_native_order_and_revision_243_fields(self):
         small = JagBuf()

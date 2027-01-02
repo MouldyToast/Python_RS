@@ -8,7 +8,7 @@ supersedes the short smart, packed integer and chat prefix findings.
 [Stage 2C](#stage-2c-verification) supersedes fixed-width and provider findings.
 [Stage 2D](#stage-2d-verification) supersedes text, base action and hash findings.
 [Stage 2E](#stage-2e-verification) covers the complete binary inventory and combined replay.
-[Stage 3](#stage-3-verification) supersedes the JS5 file findings.
+[Stage 3](#stage-3-verification) supersedes the JS5 file and chat source findings.
 Other definition comparisons come from the Stage 0 audit of
 `ed7c04add5d256ae9dda3ef2cab7a28c0485560f`.
 Runtime dump migration remains open.
@@ -1382,8 +1382,8 @@ parent. No remaining mismatch in the compared client fields.
   [player mask](../../net/player_masks.py) payload, colour and effect,
   chat prefixes and smart bounds. The pinned OpenRune
   [NetworkFactory.getHuffmanCodecProvider](https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/api/net/src/main/kotlin/org/rsmod/api/net/rsprot/NetworkFactory.kt)
-  uses DefaultHuffmanCodecProvider. Python still installs the matching
-  dump table on PlayerInfoState. Packed sourcing and lifetime are Stage 3.
+  uses DefaultHuffmanCodecProvider. Python used the matching dump table
+  on PlayerInfoState at Stage 2D. See [packed chat](#packed-chat-ownership).
 - Trace [protocol registrations](../../net/protocol.py) through
   PlayerInputProcess, public chat masks, [private delivery](../../api/social/social.py),
   echo, friends, ignores, filters, command flags, dialog resumes,
@@ -2084,6 +2084,157 @@ The parallel sample warrants tracking. No consistent penalty isolated
 to the new readers. Keep the coordinator, worker policy and hot loops.
 These measurements cannot establish free-threaded performance.
 
+### Packed chat ownership
+
+Base `03d5149fa8fadbf15acab1d5be6ea7d67e7604c3`. Start at
+[load_huffman](../../net/huffman.py) and the readable client loading
+stages. Use the D2 mappings with the injected 1.13.10 build.
+Client.runLoadingStages (`an.av(I)V`) assigns
+BufferTransformerTask.loginAndHuffmanArchive (`lv.hp:Lvv;`).
+At offsets 4574–4589 it tests IndexDataBase.tryLoadFileByNames
+(`vs.cg(Ljava/lang/String;Ljava/lang/String;I)Z`) on that archive.
+A miss reports loading progress and waits. At 4644–4658
+IndexDataBase.takeFileByNames (`vs.ce(Ljava/lang/String;Ljava/lang/String;B)[B`)
+supplies Huffman (`kw.<init>([B)V`). Both use lower-case group
+and file names. Huffman.setHuffman (`bl.ao(Lkw;I)V`) sets
+SharedStatics.huffman (`sn.ao:Lkw;`) before stage advance.
+The client process owns one codebook. Server worlds can overlap.
+
+- Decode 255/10 with nz. The signed hash of huffman is 1258058669,
+  the empty file name hashes to zero. Both lookups select 10/1/0.
+  The 256 file bytes matched the tracked binary and SHA-256
+  `779460467727aac19739d70d6b21afa911f01e1a66f7d826a2f0b79836111620`.
+  Keep the [codec and packet controls](#runtime-and-wire-ownership).
+  The [pinned OpenRune provider](https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/or-cache/src/main/kotlin/dev/openrune/net/CacheJs5GroupProvider.kt)
+  reads 10/1 and NetworkFactory supplies DefaultHuffmanCodecProvider.
+  Retain Python's demand-driven store and existing compression algorithm.
+- On the baseline install a valid codec, create a player, then install
+  the missing-table result for a second world. The first player's
+  codec became None. [GameServer](../../game_server.py) now loads
+  once at registry construction, after DB validation and before static
+  preparation. [PlayerRegistry](../../net/player_registry.py) owns
+  the codec. Login and bots supply this registry to
+  [PlayerInfoState](../../net/player_info.py), including its 243 alias.
+  There is no class write, process cache, retained store reference in
+  the codec or lazy reload on reconnect.
+- [Public input](../../engine/process/player_input_process.py) decodes
+  on the session. The [server relay](../../net/browser_server.py)
+  encodes validated browser text after the command branch.
+  [Masks](../../net/player_masks.py) use the same player's codec before
+  observer visibility and pending-state clearing.
+  [Social registration](../../api/social/social.py) passes the sender's
+  codec through decode, same-world recipient delivery and both echo
+  paths. Ignored PMs still echo, offline and malformed messages retain
+  their separate handling. Keep chat filters, persistence, packet
+  widths, tick order, login and browser rendering unchanged.
+- Validate the named group and sole file via ArchiveIndex and the
+  shared group reader. Check decoded bytes against the revision pin
+  before constructing the tree. This covers a different but valid
+  256-byte table too. No added global CRC requirement. Missing or
+  unreadable index or group disables chat with a warning. A malformed
+  populated reference, unexpected identity or wrong decoded payload
+  raises ValueError. OS errors propagate. Server construction failure
+  unwinds the store before listening. Retry with a fresh store for
+  repaired disk contents. A disabled world never borrows another
+  world's table. Stop releases the registry with the game.
+- [Packed fixtures](../../tests/test_packed_huffman.py) cover cold
+  stores, missing and corrupt data, independent worlds and browser
+  input. The only remaining Python reads of binary/huffman are offline
+  comparisons in test_smart_chat and test_cache_text. Keep the tracked
+  file. Other dump dependencies remain in the [plan](../plans/cache-readers.md).
+
+### Packed chat replay and costs
+
+Use the [headless setup](#fixed-widths-and-provider-selection). Keep
+the original injected classes. For the miss use an empty group slot.
+For named delivery initialise a concrete Archive instance with index 10,
+decode its reference and put the raw group into slot 1. A bare vs
+subclass cannot serve takeFileByNames because the injected overlay
+check casts to vv. The supplied JARs lack the launcher resource
+`/runelite/index`. Supply only its four-byte −1 terminator on the
+isolated classpath to select no overlays. No launcher overlay or
+network update was exercised. Call cg with 2090840888, ce with −87
+and bl.ao with −1568180574. Verify the missing result, then a hit,
+byte equality with the independent buildFiles replay and A€Ÿ from
+030680006a23e4e0. Repeat the 257 injected cases and all 1,482 cuts
+against a Python codec built from packed bytes.
+
+Repeat the [Stage 2E live owner vectors](#combined-population-replay).
+Reproduced all six object selection frames, 256 coordinate selectors,
+signed config selection, both update blocks and view cursors 24,
+11, 9, 3 ending empty. Cross all selectors and flags on the server
+in both positions. Rechecked the 92 text prefixes and 27 repeated
+action pairs using the injected readers and constructors.
+Run an independent startup fault at the group read with a valid
+container holding 256 zeros, OSError and CancelledError. Each failed
+before serving, cleared scoped state and closed every opened file.
+An existing player retained its original codebook and decoded hello.
+The codec did not keep its closed store alive.
+
+Repeat the [combined controls](#stage-3-combined-controls) on
+the final export. Match the same raw, master, index, name and
+ordered file digests before comparing against the injected output.
+Both config and derived reports matched the Stage 2E baseline.
+Repeat map, script, chain and wire checks, both pinned comparisons
+and all five pin tests. No changes to the generated cache manifest.
+Remove only binary/huffman in the isolated export. From before
+imports, record and reject open, stat, lstat or access on that path.
+Run the actual installer with the local ZIP, HTTP checks and a
+four-worker server. Both native logins at (3222,3218,0) delivered
+public hello, A€Ÿ and ? after a malformed prefix. Send a malformed
+then valid private packet to the same account. Check private delivery
+and echo payloads on both logins. Separate fixtures exercise another
+recipient and ignore. Preview and all 3,001 JS5 responses passed.
+No binary probe. Stop closed handles, drained handlers and released
+game, store and codec. The remaining dumps were available to other
+server readers. This does not establish the final dump-free goal.
+
+With offline controls present, `python -m tools.verify --full`
+passed 2,805 Python and 635 Node tests plus the separate complete
+first, Play, Escape and mobile sequence on one saved account.
+Zero failures, errors or skips. Same platform limits as JS5.
+
+Use the JS5 export C and packed chat export H. In a fresh process
+construct one codec and check hello against 05838c70. Repeat 101 times
+on the same store, timing just construction. Trace allocation separately
+after collection. In C H H C C H order the median first call was
+556 → 756 µs and median warm call 450 → 469 µs. Traced live / peak
+bytes 26,112 / 30,915 → 25,952 / 31,097. The added work replaces
+filesystem lookup and the dump read with named index selection, shared
+inflation and payload authentication. Production does it once per
+world. Two new cold reads, 255/10 and 10/1, add 241 admitted bytes
+(13,622,099 total, 2,977 misses and nine hits).
+
+Repeat the JS5 world probe on H. Zero and four workers took 17.325
+and 18.639 s at 275.78 and 289.97 MiB RSS/peak. Coverage matched in
+full, including 4,997,782 placements, 256,587 zones and all collision,
+scenery and water hashes. The eight-call median was 27.93 ms.
+Warm item, NPC, loc and DB reads were 370.74, 258.21, 250.25 and
+350.98 ms. Traced live bytes were unchanged. The four-worker time
+fell inside the range observed on the original parent.
+
+For integrated timing repeat the same fresh-start procedure in reverse
+order as well. B is Stage 2E. Time in seconds except index calls in ms.
+RSS, process peak and post-stop RSS in MiB. All releases succeeded.
+
+| Build | Wall | CPU | Prepare | Dump load | Index ms | RSS / peak / stopped |
+|---|---:|---:|---:|---:|---:|---|
+| B | 28.270 | 26.781 | 17.601 | 2.678 | 263.6 | 977.62 / 978.52 / 619.09 |
+| C | 26.339 | 25.108 | 16.988 | 2.366 | 43.6 | 981.93 / 981.93 / 612.98 |
+| H | 27.259 | 27.129 | 18.767 | 1.098 | 57.8 | 980.08 / 980.08 / 609.12 |
+| H | 24.362 | 24.230 | 16.200 | 0.967 | 53.7 | 981.39 / 981.39 / 609.43 |
+| C | 27.780 | 26.175 | 17.220 | 2.661 | 45.5 | 982.14 / 982.14 / 615.29 |
+| B | 29.451 | 27.876 | 17.736 | 2.850 | 266.2 | 975.71 / 978.48 / 611.91 |
+
+The H export lacks the binary comparison fixture. C and B keep it.
+All use the same remaining dump inputs and bypass pickle load and
+save. The observed dump-load difference greatly exceeds codec cost.
+The packed codec loads before that phase. No dump loader changes
+were made. World time varied by 2.57 s on H alone. These observations
+support a reduction in repeated parsing and split allocations, with
+a small increase in process peak compared with B. They do not
+establish an end-to-end performance guarantee.
+
 ## Binary and JS5 comparisons
 
 These are Stage 0 observations. See [the large smart replay](#stage-2a-verification),
@@ -2422,16 +2573,15 @@ fields, aliases and postprocessing need their own controls.
   `fo` reads sprite u2 first. Check sprite references in 8, including
   missing IDs, independently of rendering. Keep client model dispatch
   and server animation choices with their owners.
-- **Replace the [Huffman table source](../../net/huffman.py), retain the
-  codec.** Archive 10 hash 1258058669 for `huffman` selects group 1.
+- **Historical [Huffman source](../../net/huffman.py) control.**
+  See [packed chat](#packed-chat-ownership) for the replacement.
+  Archive 10 hash 1258058669 for `huffman` selects group 1.
   Its 256 bytes match `binary/huffman` exactly, SHA-256
   `779460467727aac19739d70d6b21afa911f01e1a66f7d826a2f0b79836111620`.
   The existing smart-prefixed bit codec round-tripped repeated ASCII A
-  at lengths 0, 1, 127, 128 and 255. `PlayerInfoState.huffman` is shared
-  by player input, extended masks, private messaging and the browser bridge.
-  Missing file currently warns and disables chat. Test corrupt and absent
-  tables, CP1252 and independent wire vectors, cross-world isolation and
-  both clients before removing that path.
+  at lengths 0, 1, 127, 128 and 255. The class setting once served
+  player input, extended masks, private messaging and the browser
+  bridge. A missing binary disabled chat across worlds.
 
 ### Interfaces, scripts and symbols
 

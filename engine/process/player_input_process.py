@@ -151,8 +151,7 @@ class PlayerInputProcess:
         elif name == "WINDOW_STATUS":
             logger.debug("[%s] WINDOW_STATUS", session.username)
         elif name == "MESSAGE_PUBLIC":
-            from net.player_info import PlayerInfoState
-            codec = PlayerInfoState.huffman
+            codec = getattr(session.player_info_state, "huffman", None)
             if codec is None:
                 logger.warning("public chat received but huffman codec not loaded")
                 return

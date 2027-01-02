@@ -129,6 +129,7 @@ class PlayerInfoState:
 
         # --- Multi-player state (rsprot PlayerInfo) ---
         self.registry = registry       # shared PlayerRegistry
+        self.huffman = registry.huffman if registry is not None else None
         self._high_res_set = set()     # indices currently in our high-res
         self._high_res_set.add(local_player_index)
         # Pre-computed movement buffer: (opcode_bits, value_bits) or None
@@ -163,11 +164,6 @@ class PlayerInfoState:
         # only re-sent to existing observers when it changes.
         self._known_move_speed = -1     # -1 = never sent
         self._known_face_entity = None  # None = never sent; -1 = reset sent
-
-    # HuffmanCodec used by the CHAT extended-info block. Set once at
-    # server startup (game_server loads it from osrs-dumps/binary/huffman).
-    # Class attribute — shared by every player's info state.
-    huffman = None
 
     # (dx,dz) → 3-bit walk direction used by the client.
     # Source: PlayerInfoClient.kt getHighResolutionPlayerPosition, opcode 1

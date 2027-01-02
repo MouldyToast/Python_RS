@@ -5,8 +5,8 @@ Public chat text is Huffman-compressed on the wire in both directions:
   - client → server: MESSAGE_PUBLIC payload (after type/colour/effect bytes)
   - server → client: PLAYER_INFO CHAT extended-info block
 
-The 256-byte code-length table ships in the cache (archive 10, group
-"huffman") and is also dumped verbatim at osrs-dumps/binary/huffman.
+The 256-byte code-length table ships in the cache (archive 10, group 1
+"huffman", file 0).
 This module loads that table and builds the codeword + lookup-tree
 structures the same way the client does.
 
@@ -19,16 +19,16 @@ Wire format of a Huffman-encoded string:
 
 Usage:
     from net.huffman import HuffmanCodec, load_huffman
-    codec = load_huffman(dumps_path)     # reads binary/huffman
+    codec = load_huffman(cache)
     data  = codec.encode("hello")        # bytes (len prefix + bits)
     text  = codec.decode(data)           # "hello"
 """
 
 import logging
 import struct
-from pathlib import Path
+from hashlib import sha256
 
-from api.cache.cache_store import read_short_smart
+from api.cache.cache_store import ArchiveIndex, name_hash, read_group_files, read_short_smart
 from api.cache.text import decode_cp1252, encode_cp1252
 
 logger = logging.getLogger("rsprox.huffman")
@@ -208,10 +208,24 @@ class HuffmanCodec:
         return decode_cp1252(out)
 
 
-def load_huffman(dumps_path) -> "HuffmanCodec | None":
-    """Load the codec from osrs-dumps/binary/huffman. None if missing."""
-    path = Path(dumps_path) / "binary" / "huffman"
-    if not path.exists():
-        logger.warning(f"huffman table not found at {path} — chat disabled")
+# Revision 243, cache 2796. A different codebook silently changes wire text.
+_TABLE_SHA256 = "779460467727aac19739d70d6b21afa911f01e1a66f7d826a2f0b79836111620"
+
+
+def load_huffman(cache) -> "HuffmanCodec | None":
+    """Build one world codec. Missing chat data disables chat for that world."""
+    index = ArchiveIndex.parse(cache, 10)
+    if not index.group_file_ids:
+        logger.warning("Missing Huffman index 255/10 — chat disabled")
         return None
-    return HuffmanCodec(path.read_bytes())
+    group = index.name_to_group.get(name_hash("huffman"))
+    if group != 1 or index.group_file_ids.get(group) != [0]:
+        raise ValueError("Unexpected Huffman reference, expected 10/1 file 0")
+    try:
+        table = read_group_files(cache, 10, index, group)[0]
+    except ValueError as error:
+        logger.warning("Huffman table unavailable — chat disabled: %s", error)
+        return None
+    if sha256(table).hexdigest() != _TABLE_SHA256:
+        raise ValueError("Invalid revision 243 Huffman table at 10/1 file 0")
+    return HuffmanCodec(table)

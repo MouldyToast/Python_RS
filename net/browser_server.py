@@ -1079,7 +1079,7 @@ async def relay_input(ws, native, session, game, widget_actions=None):
                 if command:
                     await native.client_cheat(command)
                 continue
-            codec = PlayerInfoState.huffman
+            codec = getattr(session.player_info_state, "huffman", None)
             if codec is None:
                 continue
             try:

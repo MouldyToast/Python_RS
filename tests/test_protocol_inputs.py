@@ -9,7 +9,6 @@ from engine.process.player_input_process import PlayerInputProcess
 from net.huffman import HuffmanCodec
 from net.input_codecs import decode_message_public, decode_teleport
 from net.native_client_r243 import NativeClientR243
-from net.player_info import PlayerInfoState
 
 
 class InputTests(unittest.IsolatedAsyncioTestCase):
@@ -22,7 +21,7 @@ class InputTests(unittest.IsolatedAsyncioTestCase):
         self.session = SimpleNamespace(username="test", cur_x=3200, cur_z=3201,
                                        cur_level=0, player_info_state=Mock())
         self.codec = HuffmanCodec(bytes([8]) * 256)
-        self.enterContext(patch.object(PlayerInfoState, "huffman", self.codec))
+        self.session.player_info_state.huffman = self.codec
         self.jump = self.enterContext(patch.object(worldmap, "telejump"))
         self.enterContext(patch.object(worldmap, "mes"))
         self.client = NativeClientR243(None, Mock(drain=AsyncMock()), [1, 2, 3, 4], 1)

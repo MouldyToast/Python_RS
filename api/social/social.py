@@ -24,7 +24,6 @@ import logging
 from net import social_codecs as wire
 from net.protocol import register_social_handler
 from api.player_output.output import _send
-from net.player_info import PlayerInfoState
 from engine.events.event_bus import PluginScript
 from api.account.character.persistence_registry import PersistenceSegment
 
@@ -240,7 +239,7 @@ def handle_ignorelist_del(session, name, players_dict):
 
 def handle_message_private(session, message, players_dict):
     name, huff_data = message
-    codec = PlayerInfoState.huffman
+    codec = getattr(session.player_info_state, "huffman", None)
     if codec is None:
         logger.warning("PM received but huffman codec not loaded")
         return
@@ -263,7 +262,7 @@ def handle_message_private(session, message, players_dict):
     target_social = get_social(target)
     if session.username.lower() in (k.lower() for k in target_social.ignores):
         # Silently drop — sender still gets echo (OpenRune behavior)
-        _send_pm_echo(session, name, text)
+        _send_pm_echo(session, name, text, codec)
         return
 
     # Deliver to the target
@@ -272,7 +271,7 @@ def handle_message_private(session, message, players_dict):
           f"PM_RECV(from={session.username})")
 
     # Echo back to sender (MessagePrivateEcho)
-    _send_pm_echo(session, name, text)
+    _send_pm_echo(session, name, text, codec)
 
 
 def handle_set_chatfiltersettings(session, filters, players_dict=None):
@@ -294,8 +293,8 @@ def _send_social_message(session, text):
     _send(session, *wire.game_message(text), "SOCIAL_MSG")
 
 
-def _send_pm_echo(session, recipient, text):
-    _send(session, *wire.echo(recipient, text, PlayerInfoState.huffman), f"PM_ECHO(to={recipient})")
+def _send_pm_echo(session, recipient, text, codec):
+    _send(session, *wire.echo(recipient, text, codec), f"PM_ECHO(to={recipient})")
 
 
 def _send_full_ignore_snapshot(session):

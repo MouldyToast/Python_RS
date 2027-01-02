@@ -43,7 +43,8 @@ class PlayerRegistry:
     PlayerInfoRepository (info lookup by index).
     """
 
-    def __init__(self):
+    def __init__(self, *, huffman=None):
+        self.huffman = huffman
         # index → PlayerInfoState (set by GameServer.add_player / disconnect)
         self.infos = {}
         self._allocations = [0] * PROTOCOL_CAPACITY

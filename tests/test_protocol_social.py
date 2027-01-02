@@ -6,7 +6,6 @@ from unittest.mock import Mock, patch
 from api.social import social
 from engine.packet_handler_registry import PacketHandlerRegistry
 from engine.process.player_input_process import PlayerInputProcess
-from net.player_info import PlayerInfoState
 
 
 class SocialPackets(TestCase):
@@ -50,7 +49,8 @@ class SocialPackets(TestCase):
 
     def test_private_delivery_ignore_and_failed_decode(self):
         codec = Mock(decode=lambda data: data.decode("ascii"), encode=lambda text: text.encode("ascii"))
-        with patch.object(PlayerInfoState, "huffman", codec), patch.object(social, "_pm_counter", 0xffffff):
+        self.sender.player_info_state = SimpleNamespace(huffman=codec)
+        with patch.object(social, "_pm_counter", 0xffffff):
             self.send(27, b"Bob\0 hi ")
             self.assertEqual(self.sent, [
                 ("Bob", (69, -2), b"A\0\0\1\0\0\2\0hi"),

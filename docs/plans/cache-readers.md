@@ -1,6 +1,6 @@
 # Revision 243 Cache and Definition Reader Migration
 
-**rev243_pure_python · Stage 3 in progress**
+**rev243_pure_python · Stage 3 verified · Stage 4 next**
 
 **End goal · Zero server dependency on `osrs-dumps`.** Keep
 [`data/osrs-dumps`](../../data/osrs-dumps) in Git for AI tracing, manual
@@ -16,13 +16,16 @@ benchmark tools, protocol redesign and revision upgrades outside this plan.
 
 ## Current checkpoint
 
-**Stage 3 · Packed chat.** Start at [load_huffman](../../net/huffman.py).
-Compare the named archive lookup, original Huffman constructor and
-packet consumption with packed archive 10 group 1 file 0. Trace server
-construction through player state, public and private delivery, masks,
-browser input and teardown. Check missing and damaged tables, retry,
-overlapping worlds and release before retiring the runtime dump read.
-Repeat the combined replay, matched controls and both clients.
+**Next · Stage 4, varbits.** Start at
+[VarbitStore._load](../../engine/game/varbits.py). Compare 2/14 with
+the injected constructor, load_names and
+[DumpsLoader._load_varbit_defs](../../api/parsers/dumps_loader.py).
+Reconcile all 19,926 tuples, reverse names and the 118 long markers
+absent from 2/16. Verify missing and malformed data, bit bounds,
+signed writes, dirty order, resync and saves before consolidating
+runtime readers. Preserve offline comparisons. Then check 2/5 and
+inventory bounds against the [Stage 0 controls](../evidence/cache-readers.md#varbits-and-inventory).
+Repeat matched world trials, tracking [four-worker variation](../evidence/cache-readers.md#js5-matched-costs).
 
 ## Runtime boundary
 
@@ -64,7 +67,7 @@ satisfy a row without a rewrite. Keep one responsibility active at a time.
 | 2C | [Fixed widths and provider dispatch verified](../evidence/cache-readers.md#stage-2c-verification). 1,126 item weights and 201 normal-detail loc model lists corrected. All 160,509 records checked. | `cache_store` and `definition_reader` replace duplicate scalars, cursors, 249 and operation layouts. Preserve contextual errors, direct bytes, bulk reads, terrain and packet state. |
 | 2D | [Text and signed hashes verified](../evidence/cache-readers.md#stage-2d-verification). Only hidden NPC and item ground slots changed in the packed replay. | `api.cache.text` and `definition_reader` replace duplicate scans, conversions and base action handling. Preserve counted chat, world and inventory rules, credential bytes and packet failures. |
 | 2E | [Binary inventory verified](../evidence/cache-readers.md#stage-2e-verification). Direct object selection rejects bad widths. World membership reads signed types and both optional blocks. | Packet framing and callers share widths and transforms. Keep stream and error contracts, optimised maps, bulk and offline formats. Injected replay, combined populations and both clients passed. |
-| 3 | [JS5 files verified](../evidence/cache-readers.md#stage-3-verification). All ordered files matched the injected client. Packed Huffman 10/1 remains open. | CacheStore shares one config decode during startup with private projections. Shared inflation and checked splitting retire duplicate codecs and unused sizing. Keep raw delivery, optional CRCs and map profiling. |
+| 3 | [JS5 files](../evidence/cache-readers.md#stage-3-verification) and [packed chat](../evidence/cache-readers.md#packed-chat-ownership) verified. All ordered files matched the injected client. Each world uses 10/1/0 without the binary dump. | CacheStore shares one config decode during startup with private projections. Shared inflation and checked splits retire duplicate codecs and unused sizing. PlayerRegistry replaces global chat state. Keep raw delivery, optional CRCs and map profiling. |
 | 4 | Varbits and inventories. Reconcile all 19,926 tuples and 1,037 capacities, missing IDs, names, long markers and save bounds. Defer general inventory parameters to Stage 5. | Reuse the packed readers. Remove duplicate runtime tuples, symbol scans and dump size checks. Preserve offline snapshots. |
 | 5 | Enums, structs and parameters. Build on shared 249 widths. Check typed consumers and inventory parameters. Check struct and parameter defaults, quoted symbols, enum order, repeated keys and lookup semantics. | Replace runtime dump lookups. Share equivalent typed reads and avoid repeated full splits for single lookups. Preserve the first matching entry where the client uses it. |
 | 5A | DB and world entities. Check schema defaults, unknown types, optional fields, sailing joins, music table 44 and all derived indexes. | Reuse verified projections before releasing DB state. Remove the runtime music text scan and duplicate indexes where equivalent. |

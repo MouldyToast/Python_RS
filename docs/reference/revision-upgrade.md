@@ -8,7 +8,9 @@ Use the exact reference SHA for each input. Keep all research trees outside Git.
 
 1. Use the latest complete owner-supplied revision 243 archive. Check the
    root `handoff_rev243_deob.md` and `named/README.md` when available.
-   The readable names here were checked against the `af462cc9` build
+   For the [current D2 archive](../evidence/cache-readers.md#inputs-and-reproduction)
+   use `tools/d2/README.md` and the matching embedded mapping files.
+   The older client archive checks used the `af462cc9` build
    (archive SHA-256 `b26c14efbceeac0edca68ef03e3b9558e842578f29e9207c9784859d279e6e4d`).
    For each build, record its digest, use its matching mappings and run
    `python tools/verify_bundle.py` from an untouched extraction.
@@ -62,6 +64,14 @@ against IndexDataBase.decodeIndex (`vs.nz(Lvs;[BB)V`) and buildFilesInternal
 CRC coverage, disk trailers and every file in stripe order. The world
 store shares the admitted config reference only during construction.
 Use a fresh store for each snapshot. Recheck both master and raw ranges.
+
+For [packed chat](../evidence/cache-readers.md#packed-chat-ownership)
+follow Client.runLoadingStages (`an.av(I)V`) through the named group
+and empty file lookup. Verify the archive, file order, 256 bytes and
+injected wire vectors before replacing the revision pin in
+[load_huffman](../../net/huffman.py). Each world's player registry owns
+one codec. Test public, private and browser delivery with the tracked
+binary absent. Keep the binary for independent offline comparisons.
 
 When upgrading revisions, compare RuneLite’s latest [regions.txt](https://github.com/runelite/runelite/blob/master/runelite-client/src/main/resources/net/runelite/client/plugins/gpu/regions/regions.txt) with the importer’s pin. Review the changes, update the [importer pin](../../web/scripts/runelite/import-map-areas.mjs) and [BSD notice](../../web/render/LICENSE-mapAreas.txt) together, then run `node web/scripts/runelite/import-map-areas.mjs` from the repository root. Repeat with `--check` to compare against the pin.
 Extract the new disk cache and generate the replacement JSON from the repository root.

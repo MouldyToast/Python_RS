@@ -11,7 +11,7 @@ from typing import Optional
 from net.crypto import RSAPrivateKey, load_or_generate_rsa_key, get_modulus_hex
 from net.game_login import handle_game_login
 from net.js5 import handle_js5
-from net.player_info import PlayerInfoState
+from net.huffman import load_huffman
 from api.cache.cache_store import CacheStore
 from engine.map.map_loader import GameMapLoader
 from engine.game_cycle import GameCycle
@@ -90,7 +90,7 @@ class GameServer(WorldState):
         self.revision = revision
         # Multi-player: shared registry for PLAYER_INFO encoding
         from net.player_registry import PlayerRegistry
-        self.player_registry = PlayerRegistry()
+        self.player_registry = PlayerRegistry(huffman=load_huffman(cache))
         # Tick loop — engine/game_cycle.py (GameCycle.kt). Created in
         # start_tick_loop, once npc_world/loc_world exist. The mapClock
         # lives on it; see the `tick` property below.
@@ -148,11 +148,6 @@ class GameServer(WorldState):
         from api.parsers.dumps_loader import DumpsLoader
         self.dumps_loader = DumpsLoader(dumps_path).load()
         init_resolver(self.dumps_loader)
-
-        # Huffman codec for public chat (MESSAGE_PUBLIC decode + CHAT
-        # extended-info encode). Table: osrs-dumps/binary/huffman.
-        from net.huffman import load_huffman
-        PlayerInfoState.huffman = load_huffman(dumps_path)
 
         # NPC definitions and spawns share the prepared collision map.
         self.entity_defs = EntityDefs(dumps_path).load()
