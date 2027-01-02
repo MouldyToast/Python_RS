@@ -1,8 +1,12 @@
 # Sailing implementation and client acceptance
 
-**Next — §1.4 schematic gates.** Start at [load_sailing_schematics](../../api/sailing/facility_definitions.py).
-Trace both `dumps_path` and the separate `_DUMPS` lookup for the wind mote.
-Finish §1.4 before §2.2. Keep the [catalogue, packed boundaries and server controls](../reference/sailing.md)
+**Next · [0.1 Packed tables and columns](#0-investigate-sailing-before-implementation).**
+Start at [load_sailing_content](../../api/sailing/sailing_content.py) and
+follow its shared [DbRepository](../../api/cache/db_repository.py) back to
+cache 2796. All six investigations are open. Complete and verify them
+before resuming §1.4. Keep new Sailing features on hold through §1.
+
+Keep the [catalogue, packed boundaries and server controls](../reference/sailing.md)
 as the regression baseline. This plan covers sailing gameplay and cache readers. See [minimap and camera](../reference/minimap-camera.md) for navigation and [actor rendering](../reference/webgl-actors.md) for poses. The [scene plan](webgl-scene.md) owns WebGL architecture.
 
 - Follow [project instructions](../../AGENTS.md) for branch selection and verification. Recheck the current gameplay paths before using earlier evidence.
@@ -27,6 +31,95 @@ as the regression baseline. This plan covers sailing gameplay and cache readers.
 - **Feature accepted:** implementation is complete, persisted state and protocol behavior tested, and actual revision-243 client acceptance performed. If the client cannot be run, mark *implemented — acceptance pending*, not finished gameplay.
 - **Unimplemented:** no runtime consumer, or incomplete execution. Do not upgrade this status for loading a reader, moving data, or adding tests of the reader alone.
 
+## 0. Investigate Sailing before implementation
+
+This phase covers existing, partial and planned Sailing systems. Investigate
+and document only. Keep application code, tests, tracked data and other
+roadmaps unchanged. Apply the working contract’s implementation steps when §1 resumes.
+A blocked investigation stays open. Independent research may continue within
+§0, but no later section can bypass an open investigation.
+
+Verify the branch and the [revision 243 input pins](../evidence/cache-readers.md#inputs-and-reproduction)
+for the work in scope. Use the matching client archive, cache 2796,
+`osrs-dumps` tree and pinned TSPS checkout above. Reuse evidence that still
+matches the inputs and callers. Where it is incomplete, record the exact
+source, check and result needed to reproduce the finding.
+
+**Permanent [symbol exception](../../AGENTS.md#revision-symbols).** Keep
+the full revision-matched `osrs-dumps` in Git and use its names, ID mappings,
+aliases and required symbol metadata at runtime, including long-varp markers.
+Preserve unused names, both lookup directions, numeric inputs and ambiguity
+handling. Follow the [runtime boundary](cache-readers.md#runtime-boundary)
+for header-only names. Keep shipped properties and script logic separate
+from names. Never replace readable names with hardcoded IDs or a copied
+registry. Carry this exception into every continuation prompt.
+
+- [ ] **0.1 Packed tables and columns.** Inventory every Sailing table and
+  column in archive 2, groups 39 (schemas) and 38 (rows). Start with table
+  166 and its [boat reader](../../api/sailing/boat_definitions.py). Use the
+  39 `sailing_` table symbols as leads. Follow typed references, shared
+  tables, script and widget uses, unnamed records and callers beyond that
+  prefix, including port tasks 197 and board layout 198. Cover trials 143,
+  combat 162/164/165, crew 173, hazards 200 and the other deferred systems.
+  Reconcile IDs, tuple order, types, defaults, row counts, missing values,
+  empty tables and joins against actual bytes. For each column identify
+  its consumers or record that none were found. Separate loaded data from
+  live gameplay. Revisit the inventory if later investigations expose new
+  references.
+- [ ] **0.2 Compiled client scripts.** Find every relevant archive 12 script
+  through symbols, archive 3 listeners, call chains and data references.
+  Include unnamed and shared procedures. Trace branches, defaults, switch
+  targets, variable reads and writes, interface effects and packet requests.
+  Start with [script 9078](../../tests/test_sailing_build_lifecycle.py)
+  and reproduce all 28 row checks against 12 unlock varbits. Follow the
+  shipyard, dock, repair, payment, charting and task flows. Compare packed
+  instructions with the client interpreter and the live Python path. Record
+  which decisions require server validation.
+- [ ] **0.3 Variables and symbols.** Trace every associated varbit, varp
+  and symbolic reference from scripts, widgets, registrations and
+  [saved boat state](../../api/sailing/sailing_state.py). Include computed
+  slot and hotspot IDs. Compare both symbol directions, aliases and types
+  with the configured dump root. Check parent varps and inclusive ranges
+  in 2/14, value widths, writers, synchronisation, login and save restoration.
+  Flag collisions, missing names and unresolved links individually.
+- [ ] **0.4 Original client behaviour.** Start in `named/src` and verify
+  live owners, descriptors and execution order against mappings, direct
+  sources and injected bytecode using the [client guide](../../AGENTS.md#client-and-rendering-references).
+  Trace movement, steering, world-entity updates, interpolation, hulls,
+  nested world views, coordinate transforms, boarding, interaction targets
+  and teardown. Compare packet producers and both clients. Distinguish
+  presentation from server decisions. Record differences and capture gaps.
+- [ ] **0.5 Hardcoded data in Python_RS and TSPS.** Trace constants, tables,
+  JSON, inline rules and duplicate readers in both projects to their actual
+  consumers. Compare each candidate with the packed field, script or derived
+  result across the full relevant population. Check units, defaults,
+  ordering and exceptions. Identify the shared owner and affected callers
+  for each proven replacement. Retain symbol lookups and record mismatches
+  before proposing any removal.
+- [ ] **0.6 Server-authored rules and data.** Review what remains after
+  0.1–0.5. Check reward weights, XP, recovery fees and payment rules,
+  crew assignment, combat, quest gates, placements and tick timing.
+  Separate packed inputs from the decisions that use them. For example,
+  table 166 column 18 supplies a retrieval cost. Trace when it is charged
+  separately. Document the sources searched, pinned implementation or
+  capture, Python owner and verification needed for each server rule.
+  Keep unsupported assumptions explicitly unresolved.
+
+**Completion and handover.** For each investigation keep reproducible
+evidence with the [Sailing reference](../reference/sailing.md) or linked
+project evidence. Record scope, coverage, discrepancies, exclusions and
+the next check for each gap. Keep this plan as the single status owner.
+Mark an investigation complete only when its scope has been checked and
+its evidence verified. A missing source or an untraced dependency keeps
+the affected check open. An investigated but unproven gameplay rule stays
+blocked in its owning task. Preserve verified work across sessions.
+
+After all six checks pass, reconcile the findings with §§1–5, identify
+which values to read from cache, which symbols to retain and which rules
+the server owns. Keep unverified features and client acceptance open.
+Hand over to §1.4 first. Complete §1 before §2 and retain §3's existing
+prerequisites.
+
 ## 1. Architecture consolidation (do not add gameplay features in this phase)
 
 **Exit condition:** existing readers and live behavior are preserved; redundant ownership and imports are removed; startup has a single sailing-content owner; no duplicate packed or supplemental catalogs. A module-count target is guidance, not permission to erase distinct responsibilities or prepared evidence.
@@ -35,7 +128,9 @@ as the regression baseline. This plan covers sailing gameplay and cache readers.
 
 **Owner decision.** Keep the complete dump tree committed. Resolve symbols on the server. Clients continue to receive packed assets and gameplay packets. Keep verified server supplements with their existing owners.
 
-Complete these scoped corrections before continuing new sailing gameplay. Reuse the existing owners and shared readers; no feature-specific symbol loader, duplicated decoder or copied packed dataset.
+After §0, start at [load_sailing_schematics](../../api/sailing/facility_definitions.py).
+Trace both `dumps_path` and the separate `_DUMPS` lookup for the wind mote.
+Complete these scoped corrections before §2.2. Reuse the existing owners and shared readers; no feature-specific symbol loader, duplicated decoder or copied packed dataset.
 
 - [ ] **Schematic/facility gates:** `facility_definitions.py` currently reads `[proc,sailing_customisation_return_unlocked].cs2` and `dbrow.sym` / `varbit.sym` / `obj.sym` at startup. Keep shared symbol lookups, including the wind mote under the configured root. Decode the actual compiled CS2 9078 (script archive 12) through the shared packed cache code; extract its switch/varbit gates, validating expected instruction shapes. Preserve exactly 28 gated rows and 12 learned varbits; identify schematic items and captured wind mote using verified revision-specific references and actual packed ObjTypes. The item-to-learned-bit association and authored text remain TSPS supplemental data if absent from cache; the row-to-gate mapping must come from packed script bytes, not a hand-maintained list, JSON export or runtime regex on the dump. Keep the existing shared descriptor and item/build behavior.
 - [ ] **Port rewards and workbench:** `port_task_tables.py` and `workbench_definitions.py` currently call `load_sym_names` over dump symbols. Resolve packed bag identities and operations, recipe product level/skill, tool/loc/sequence/sound references using existing cache types and shared verified IDs. Resolve TSPS loot and recipe names through the matching dump symbols. Keep the original pinned supplemental source and validate all IDs. Preserve the 155 bag Open operations, 95 authored reward tables, supported workbench products, ingredient counts, XP, timing and retained tools. Do not derive authored weights or recipes from unrelated packed fields.
