@@ -7,7 +7,9 @@ can construct the specific scene. Only after publication can normal packet
 processing expose the server's Welcome interfaces. A browser can have a valid
 session, a committed terrain grid and even a visible interface without proof
 that the local player has drawn. That last distinction is the main correctness
-risk. Intermittent progress before renderer crashes leaves the complete live sequence unresolved.
+risk. The [four-login control](../evidence/browser-entry.md#runner-diagnosis-and-entry-control)
+passed after freeing memory on the runner. Its input assertions establish
+later interaction. They do not establish the exact first frame.
 
 See the [evidence and raw descriptor index](../evidence/browser-entry.md)
 for the exact source snapshot, direct declarations, bytecode E1–E9, packed
@@ -214,7 +216,7 @@ text box instead. All y values below are logical, not CSS element tops.
 | 2 | Response triplet as above. White login label C−110, text C−70, password C−108, field baselines 253/268. Field clicks in [y−12,y+2). Width cap 200 pixels. Yellow cursor when cycle mod 40 <20. Remember and Hide at C−117 and C+24,y277 with 0/2/4/6 radio sprites and plain yellow labels offset width+5,y+13. Login/Cancel 321. Plain help link 357 varies with support type. |
 | 3 | Invalid credentials, retry and support at 276/326. |
 | 4 | Six-digit authenticator, trust region C−9 through C+130,y263–296, Continue/Cancel 321, assistance 357. |
-| 5 | Recovery entry and paired controls 321. Draw and input exist. Live inbound route remains unverified. |
+| 5 | Recovery entry and paired controls 321. Draw and input exist. No stock inbound path found in the injected scan. |
 | 6 | Response with Back 321. Vertical hit test, Enter or Escape. |
 | 7 | Eight DOB cells in C−150 through C+155,y231–271 or external prompt according to capability. Submit/Cancel 321. Valid local submission enters 50. |
 | 8, 9 | Privacy/Back 321 versus retry 311. |
@@ -223,7 +225,7 @@ text box instead. All y values below are logical, not CSS element tops.
 | 14 | Restriction-specific appeal/recovery 276, Back 326. |
 | 24, 32 | Logout notice OK 301 versus web DOB/Back 321. |
 | 33, 34 | Launcher or change-world action 276, Back 326. |
-| 38, 40 | Migration information 291, download/login pair or mandatory download at 321. Check Escape separately. |
+| 38, 40 | Migration information 291, download/login pair or mandatory download at 321. Escape resets both. Enter prompts for credentials at 38 and opens the download at 40. |
 
 Login.resetLoginScreen (`nv.av`) selects terms 12, token 10 or 0.
 Login.promptCredentials (`lr.as`) can route to 10, blocked 40 or 2.
@@ -238,8 +240,19 @@ the entire candidate before appending. An invalid character routes to 3.
 Turning Remember off removes an existing stored name immediately.
 Turning Hide off clears both current and saved name and recomputes focus.
 In index 2, Escape and Cancel return to 0 and clear name, secret, OTP
-and trust choice (reset to true). No literal setter or direct assignment of
-5 surfaced in the named tree. Check indirect callers before excluding it.
+and trust choice (reset to true). Index 4 Cancel and Escape also clear the strings and numeric OTP but
+do not explicitly reset trust. In the [focus replay](../evidence/browser-entry.md#focus-and-cancellation)
+DOB Escape retained the fields. Cancel cleared the cells but left the
+cursor index unchanged on return to credentials. [Injected dispatch](../evidence/browser-entry.md#title-dispatch-checks)
+found no internal entry to 5. Preserve the distinction between retained
+code and an available service.
+
+After warnings, parameter 15 modes 2 and 4 select the credential helper.
+Other modes select 38 or 40 according to the migration flag (parameter 30).
+The credential helper itself can still redirect. [Proxy configuration](../../main.py)
+rewrites 12 and 17, leaving 15 and 30 dependent on the supplied config.
+The [matched replay](../evidence/browser-entry.md#matched-title-and-input-replay)
+chooses a branch explicitly. See also [link hit regions](../evidence/browser-entry.md#link-hit-regions).
 
 The above is a draw and dispatch inventory. It does not establish that every
 index can be reached from Python_RS or that each external link still works.
@@ -275,8 +288,14 @@ manager access, keyboard accessibility, responsive layout and gesture rules.
 retains title resources across the login substates and releases titlebox,
 button, backgrounds, logo, mute, rune buffers and related sprites on the
 exit branch. It clears music with (0,100), signals JS5 and clears wide art.
+LoginScreenAnimation.draw (`cy.aj`) is gated by
+Client.setShouldRenderLoginScreenFire. It advances by positive cycle deltas,
+discarding gaps of at least 256 cycles. The second side uses the same cycle.
 The browser retains the DOM. Its MutationObserver and motion listener stop
-or restart the flame frame when hidden, loading or reduced motion changes.
+or restart flame frames when hidden, loading or reduced motion changes.
+The browser consumes elapsed time in 20 ms steps capped at 500 ms per
+frame. It paints the same resulting buffer twice and resets the timestamp
+on suspension. Pause recovery therefore differs from native cycle handling.
 [MusicSystem.playLoginMusic](../../web/game/audio/MusicSystem.js) caches
 the pending track, drops failures and rechecks intent before starting.
 prepareLoginScreen stops playback on transitions out of title other than
@@ -318,15 +337,26 @@ rows = (472−23−a)/h truncated. Use two columns or 552/tileWidth when the
 compact flag is set and count exceeds two columns. After removing grid
 origin and header, map a cell to page×rows×columns + column×rows + row.
 The page bound uses ((count−1)/rows−1)/columns with integer division.
-Check the final clamp after paging. The [injected grid test](../evidence/browser-entry.md#packed-selector-and-title-inputs) gave 21 rows and two or six columns. Exact persistence and edge-page pixels
-remain open.
+The [injected grid test](../evidence/browser-entry.md#packed-selector-and-title-inputs)
+gave 21 rows. The [input replay](../evidence/browser-entry.md#selector-input-replay)
+verified that the next page is clamped back when the excess over a full
+page is just 1–21 worlds. A simultaneous key and click can still commit
+a transient target. This is a reference quirk to document before considering
+any browser behaviour. The controller and its sort, page, compact and
+filter settings are discarded on close. The [painted controls](../evidence/browser-entry.md#selector-images-and-flags)
+showed Page 1/1 with the partial last column absent at 43 and 127.
 
 World.setWorld (`pp.aa`) invalidates membership-sensitive item definitions
 on change, picks deadman, seasonal, speedrunning or UGC logo_hcmain with
 logo fallback, sets host, id, location, properties, beta cache suffix, game
 and JS5 ports (43594/443 live or 40000+id/50000+id), resets current port
-and reloads on crossing beta mode. Current in-memory selection does not
-prove persistence through restart. Client.processServerPackets (`client.jz`)
+and reloads on crossing beta mode. Client.postWorldChanged (`client.ap()V`) follows that
+branch. The logo tests in priority order use bits 536870912, 1073741824,
+256 and 2048. World.isBetaWorld (`cu.ae`) uses 65536. The local
+`WorldFlag.BETA_WORLD` value 33554432 is mapped to NOSAVE_MODE and is
+the no-save warning bit, distinct from beta cache selection. The private
+world has only bit 1. Current in-memory selection does not prove persistence
+through restart. Client.processServerPackets (`client.jz`)
 has a transfer path to 45 that closes the old connection and changes world.
 Persisted selection, reconnect and a server-issued hop are different contracts.
 
@@ -337,7 +367,11 @@ That zero is configuration, not live occupancy. Loopback address mapping
 does not provision additional worlds. The browser launcher uses a different
 HTTP path and same-origin /game. [logout_tab](../../content/interfaces/logout_tab.py)
 and [browser_widget_actions](../../net/browser_widget_actions.py) do not
-supply a working browser hop. A selector needs a configured source and
+supply a working browser hop. The [world switcher listener](../evidence/browser-entry.md#world-switcher-listener)
+on 69:0 reaches unsupported opcode 6500 in packed script 747. Native
+Interpreter.handleWorldListOpcode (`cp.br(ILbm;ZB)I`) polls the same
+World.loadWorlds operation as title selection. Opening the switcher and
+using logout succeeded despite this error. A selector needs a configured source and
 honest availability, a switch needs an authorized destination and orderly
 session transfer, and reconnect needs server support. Only display of
 existing configuration is in scope without those dependencies.
@@ -377,8 +411,11 @@ include 3→3, 4/18/32→14, 12→34, 16→33, 55→8, 56/57→state 11,
 61/71→7, 72→32, 73→6 and 76→40. Distinguish timeout/no reply,
 already online 5, desktop update 6, full 7, offline 8, limit 9, session
 10, restriction 11/17/19/26/31/37/38/74, server 13/14/20/22–25/27,
-attempt 62/63/65/67 and 68's first reload. A text response does not
-establish that the local server can issue it.
+attempt 62/63/65/67 and update 68. In this build
+Client.markGameUpdateReloadAttempted (`client.ax(I)V`) sets the flag on
+entry. Even the first 68 shows the restart response in the
+[dispatcher replay](../evidence/browser-entry.md#title-dispatch-checks).
+A dispatch result alone does not establish local server support.
 
 ### Python_RS transport and presentation boundary
 
@@ -388,6 +425,10 @@ establish that the local server can issue it.
    hint. This transport welcome is unrelated to the game interface.
    Clear the captured password on send/close. Error and login_error lead
    to close. Browser cancellation closes this attempt.
+   The OPEN check drops subsequent messages on a closing socket. A
+   [synthetic duplicate welcome](../evidence/browser-entry.md#isolated-wire-and-lifecycle-replay)
+   caused a second send on the same open socket after the captured password
+   was cleared. The current bridge sends one transport welcome.
 2. [authenticate and handle_browser](../../net/browser_server.py) wait
    30 seconds for the first message, validate local name (1–20 permitted
    characters with an alphanumeric) and printable password. [NativeClientR243.connect](../../net/native_client_r243.py)
@@ -522,10 +563,17 @@ ground items, effects, projectiles, world entities and minimap providers.
 jobs. Follow [SceneBuilder](../../web/rs/scene/SceneBuilder.js) and
 [SdMapDataLoader](../../web/render/loader/SdMapDataLoader.js) through terrain,
 locations, missing models, meshes, collision, material and minimap results.
-A missing model can set scene.missingModel then square.incomplete.
-buildCompletedSquare clears attempt.key on incomplete. Prohibiting reuse
-does not itself prohibit installation. A reachable visible omission still
-needs a controlled miss through the downstream install path.
+SceneBuilder.readSceneFile distinguishes an unindexed hole (no missing
+flag), empty indexed or unknown file (missingFile) and a thrown read
+(propagated). A RangeError near the archive end can set shortTerrain.
+These flags mark an incomplete square. A missing model on the rest-pose
+path can also set missingModel and then incomplete. On an ordinary miss,
+buildCompletedSquare clears attempt.key, still derives compact resident
+data outside location updates and proceeds to terrain. The
+[dispatch control](../evidence/browser-entry.md#independent-controls)
+confirmed the loss of the key and retention of the compact input. Neither
+this dispatch nor the compact shape proves installation or a visible gap.
+Check a required model separately from optional borders and unindexed holes.
 
 MapManager.isTargetGridReady checks every target. isTargetMapReady accepts
 known invalid IDs or requires source, mesh, near-detail suitability, current
@@ -545,9 +593,17 @@ materials in batches, advances effects and samples camera/bridge heights.
 Masks can cover the result after drawing. See [actors](webgl-actors.md)
 and [minimap and camera](minimap-camera.md). Plane, teleport, dynamic
 location, template and deck changes require their own invalidation checks.
-A browser equivalent of the native build-completion packet was not found
-on this route. The server's native acknowledgement handler has no proved
-entry-gating role. Do not invent an extra wait.
+The native [MAP_BUILD_COMPLETE](../../net/protocol_defs_r243.py) is
+opcode 61 with zero payload. [Input processing](../../engine/process/player_input_process.py)
+admits it even during Welcome and publishes map_build_complete. The only
+production subscriber found is [ConstructionPlugin._on_map_built](../../content/skills/construction/construction.py).
+It requires a pending house, closes its loading overlay, plays the entry
+sound and applies nexus overrides. Browser house ticks instead call the
+same operation for a pending in-bounds browser occupant once root_scene is
+`(None, active.region.uid, True, True)`. [Build area processing](../../engine/process/player_build_area_processor.py)
+sets that tuple after queuing the pinned region rebuild. This says nothing
+about GL completion. Neither route gates ordinary login or Welcome on an
+acknowledgement. Preserve the house distinction without adding an entry wait.
 
 ## Welcome through the first interaction
 
@@ -595,6 +651,16 @@ works and no prior account input can execute.
 | Logout | Client.logOut (`iy.ay`) closes, Client.clearAllCaches (`lv.bf`) clears selected repositories, WorldViewManager.clear (`cr.on`) retains the cleared primary, WorldView.clear (`df.pf`) clears contents. Slots reset before 10. | closeSession clears camera, sound, minimap, widget/loc state, visible actors, contacts and mask, aborts pending work, disposes scene and clears frame. Page resources survive. Verify late script jobs and ownership of retained state. |
 | Subsequent login | No ordinary repeat of the entire archive bootstrap. Cleared products can decode again. | resetSession calls resetWidgetSession again. loadScene on hasLoadedScene calls pool.initCache without cacheFiles. Pool advances epochs, cancels poses and queued jobs. Worker closes sparse coordination and replaces state. Startup GL bundle has already been consumed and deleted with the prior scene. |
 | Shutdown | GameEngine.kill (`uu.ahq`) → Client.shutdown (`client.iv`), task closure and final hook. | Scene disposal removes resize callback, queues, maps, effects, buffers, textures, samplers and program. Pool termination, worker failure, startup disposal and page unload are distinct. Explicit loss/restoration and complete listener cleanup remain unverified. |
+
+The [same-page replay](../evidence/browser-entry.md#same-page-and-account-changes)
+confirmed that the two later scene initializations omitted cacheFiles
+even with the original page intact. The worker module’s initCache closes
+sparse coordination and passes an undefined reader into the new factory.
+CacheIndex then defaults to fetchGroup on non-preloaded misses. Preloaded
+data and completed squares can still succeed. This explains why a working
+second login does not demonstrate retention of the original cache binding.
+The four-login test creates a new page each time, so it cannot cover this
+transition.
 
 ### What clearing releases
 
@@ -644,7 +710,7 @@ improvement are preservation decisions.
 | T4 · S4 | Missing · high | E4 ex.ab → LoginState and form only remember after success, no hide | Exposed username and stale remembered choice possible | Verify clearing and masking on form, connection and shared machines. Preserve local rules. |
 | T5 · S5 | Browser-specific requirement · high | E4 nv.av/lr.as → openForm handles local creation and ordinary sign-in | No account portal trip. Local validation differs | Retain local creation and autocomplete. Never redirect local credentials to external accounts. |
 | T6 · S5 | Missing · high | E4/E6 bx.az → LOGIN_ERRORS and show(form) flatten failures | No distinct retry, restriction or help presentation. Repeated attempts possible | Cover emitted codes first. Gate OTP, terms, recovery, migration, DOB and launcher paths on actual services. |
-| W1 · S6 | Missing · high | E5 wf.sv/wo.ac → main native provider only | No world control, loading, filters, flags, sorting, paging or tooltip | Bind only truthful configuration. Verify failure, empty list, keyboard and actual row states. |
+| W1 · S6 | Missing · high | E5 wf.sv/wo.ac → main native provider only | No title control. In-game 69:0 reaches unsupported list opcode 6500 | Bind only truthful configuration. Verify failure, empty list, keyboard and actual row states. |
 | W2 · S7 | Missing · high | E5 pp.aa/client.jz → fixed sendLogin, no selectable hop route | No host switch, warning, membership refresh or beta cycle | Require real routing and transfer first. Persistent selection open. |
 | L1 · S5 | Browser-specific requirement · high | E6 client.ie → sendLogin/authenticate/NativeClientR243.connect | Extra bridge and login_ready barrier, different checksum and timeout boundaries | Preserve packet and account compatibility. Verify slow, partial and stale socket paths. |
 | L2 · S7 | Missing · high | E6/E9 client.ie/xf.bg → closeSession and handle_game_login reject continuation | Disconnect requires a fresh build | Keep clean return. Require independently supported reconnect before exposing retry-as-resume. |
@@ -652,10 +718,10 @@ improvement are preservation decisions.
 | B1 · S8 | Unverified · medium | E7 rl4.zt → SdMapDataLoader and buildCompletedSquare can return an incomplete candidate | Possible transient missing scenery or later rebuild | Trace required versus optional misses to installation and pixels. Check non-cacheable output too. |
 | B2 · S8 | Partially matching · high | E7–8 rl4.rg/client.dh → MapManager, frame.render and enterWhenReady | Grid publication before following draw can precede visible poses | Require proof of local draw, mandatory NPCs and correct picks. Preserve incremental uploads. |
 | B3 · S8 | Partially matching · high | E7 group priority → startSparsePrefetchWhenSceneReady and streaming | Different order of adjacent and model work. First travel may encounter misses | Compare outer ring and optional expansion separately. Avoid delaying required jobs. |
-| B4 · S8 | Missing · medium | E8 client.nk()V → bridge lacks corresponding completion send | No established user impact. A new round trip could add delay | Verify actual server consumer before proposing any send. |
+| B4 · S8 | Browser-specific requirement · high | E8 client.nk()V → Construction uses root_scene on browser house ticks in place of packet 61 | House overlay release can precede presentation. Ordinary login has no such gate | Keep entry independent. Verify house overlay timing in its owner before changing the signal. |
 | U1 · S9 | Partially matching · high | E8–9 pb.ao/at → updateWidgetsOverlay uses replacement 378 and scene mask | Different backdrop and mounting, hidden GPU work possible | Keep single eligibility decision. Verify draw, ticks and script order before skipping work. |
-| U2 · S9 | Unverified · open | E9 client.iw/dp.ax → presentation waits on worldReady then restoration waits on chat | Possible delayed reveal or input race, browser crashed in control | Capture both first interactive frames, dismissal and delayed mounts. Preserve guards until proved redundant. |
-| R1 · S10 | Incorrect · high on binding | E2/E9 vv.rd/cr.on → loadScene repeats pool.initCache without files | Worker loses previous sparse source. Subsequent HTTP and visible delay unquantified | Separate session jobs from valid cache bindings under scene 3A. |
+| U2 · S9 | Unverified · open | E9 client.iw/dp.ax → presentation waits on worldReady then restoration waits on chat | Delayed mount race unproved. Membership text clipped in one captured frame | Capture both first interactive frames, dismissal and delayed mounts. Preserve guards until proved redundant. |
+| R1 · S10 | Incorrect · high on binding | E2/E9 vv.rd/cr.on → loadScene repeats pool.initCache without files | Worker lost its previous sparse source on both later entries. HTTP cost and visible delay unquantified | Separate session jobs from valid cache bindings under scene 3A. |
 | R2 · S10 | Unnecessarily duplicated · high on call sequence | E9 client.iv/iy.ay → closeSession then resetSession both reset widgets, GL program and texture storage recreated on next scene | Repeated setup and possible expensive shader work | Audit which resets protect intervening callbacks. Prove compatible reuse and invalidation before deletion. |
 | R3 · S10 | Unverified · open | E9 uu.ahq/client.iv → worker stop retains failure, disposeStartup differs from scene disposal | Potential rejected future work or orphan resources on partial initialization | Trace replacement, page exit, context loss, deferred listeners and second account. No confirmed leak. |
 | R4 · S10 | Intentional improvement · high | E7–8 client scene build → start_server prepares static collision independently | Avoids per-login server world preparation | Preserve server, packed readers, optimized terrain, scenery, workers and collision. Verify unchanged launch and movement. |

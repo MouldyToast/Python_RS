@@ -138,6 +138,167 @@ dimensions do not create a server listing.
   branch increments on ≤ and subsequently clamps. Test end-to-end page
   transitions before asserting accessibility of a partial final column.
 
+### Matched title and input replay
+
+Isolated injected software raster, with no login service. Use the packed
+groups above, archive 10 group 3 for the wide image, and decode font
+metrics from 13 with matching glyphs from 8. Bind the mirrored wide image
+as in `client.hx`, default logo, radio states, mute, runes and world assets.
+Set state 10, world 1, property bit 1, cycle zero and empty credentials.
+Use zero-initialized preferences and a client shell with inert event
+callbacks to isolate drawing and input from the applet. Bind a fresh RGB
+buffer in `zk.de`, call TitleScreenRenderer.drawTitle (`qx.ar`) with
+496/494/495, and inspect the resulting title and form pixels. These are
+still frames. They do not test the desktop window, plugin overrides,
+animated flame progression, audio output or preference writes.
+
+For the credential branch set `client.gp = ya.at` and `client.gx = true`.
+Supply the last left press to Login.loginScreen (`ex.ab`), resetting index
+0 per sample, or enqueue key 84 then 13 via `fn.ax` and advance `fn.al`
+before each dispatch. For Chromium use cache_server, device scale 1, no
+focused button, and resize the same page after the fixed-size test. Wait
+two animation frames after resize. Probe integer page coordinates with
+actual mouse clicks, using Back after each hit. Results below are sample
+edges, not a DOM rounding rule.
+
+| Viewport | Injected Existing User | Chromium Existing User |
+|---|---|---|
+| 765×503 | At y291 x386/538 missed and 387/537 hit. At x462 y270/312 missed and 271/311 hit. | At y290 x387/531 missed and 388/530 hit. At x459 y269/309 hit and 310 missed. |
+| 1000×640 | At y291 x503/655 missed and 504/654 hit. At x579 y270/312 missed and 271/311 hit. | At y359 x491/640 missed and 492/639 hit. At x566 y338/379 hit and 380 missed. DOM rect 492.5,338.5 at 147×41. |
+
+Enter reached index 2, Escape returned to 0 on both injected sizes. A
+separate non-credential mode with gx true reached 38. Chromium left the
+title and form respectively unchanged. The wide scene and paired buttons
+were visible on both paths. The injected frames included logo, world tile,
+Hide and help. Browser frames lacked these, with the right toolbar taking
+space at the larger size and the form shifted down. Compare the actual
+viewport and stage width before attributing a delta to the sprite.
+
+### Focus and cancellation
+
+For a separate credential replay initialize the applet shell with inert
+event callbacks, initialized preferences and a sink for asynchronous
+preference writes. Set 17×17 radio hit sizes. Draw index 2 before input
+to establish the centres. Use Login.promptCredentials (`lr.as`) with
+clearing enabled, and test only synthetic empty or nonempty values.
+
+- Empty name and no saved name selected field 0. Two Tab events moved to
+  1 then 0. Enter on the empty name selected 1. Enter there with no
+  credentials returned focus to 0 without leaving index 2.
+- Restoring a saved name into an empty field selected 1. Clicking Remember
+  at 265,277 removed the saved value while leaving the displayed value and
+  focus intact. A second click alone did not restore storage. With a saved
+  value supplied again, turning Hide on then off at 406,277 cleared both
+  values and selected field 0. No disk write or restart was tested.
+- With trust false and both fields occupied, Escape from 2 and 4 cleared
+  both fields and selected index 0. Only 2 reset trust to true. With local
+  DOB enabled and mobile false, Escape on 7 left the populated first
+  cell and cursor index 1 intact. Cancel at 462,321 returned to 2 and
+  replaced the eight cells with empty slots. Cursor index remained 1
+  immediately after dispatch.
+
+### Title dispatch checks
+
+- Scan the 769 injected classes for invocations of Login.setLoginIndex
+  (`sx.ay(II)V`) and writes to `by.cg:I`. There were 160 calls and 12
+  writes including duplicate bodies. Inspect actual operands and incoming
+  calls. No constant 5 setter. The live direct assignments outside the
+  setter initialize/reset to 0, set the string response to 6 and decline
+  terms to 13. For variable calls trace Login.resetLoginScreen (`nv.av`)
+  to 0/10/12 and Login.initializeLoginScreen (`gu.al`) to 0/12, 0 or 4
+  on connecting, 4 on authentication and 7 on DOB via `jw.au`. The
+  injected setLoginScreen hook forwards the current index. No internal
+  route into 5 was identified. This does not exclude external mutation.
+- Replay the response dispatcher (`bx.az`, guard −67767209) with empty
+  response fields and desktop mode. Preselect state 10/index 2 or state
+  11/index 4 for 56/57 to isolate response selection from loading. Start
+  each run with `client.kx` false. Client.markGameUpdateReloadAttempted
+  (`client.ax(I)V`) at dispatcher BCI 1 sets it true before the test at
+  291. Code 68 yielded the same restart prompt as 6 on the **first**
+  call. The reload branch in the method body is misleading in isolation.
+  These inputs exercise dispatch, not the network states before it.
+
+| Codes in order | Render target or response meaning in order |
+|---|---|
+| −3, −2, −1 | Timeout, connection error, no response |
+| 3, 4, 5, 6, 7, 8, 9, 10 | Invalid credentials, restriction 0, still logged in or prior world unavailable, restart, full, server offline, address limit, bad session |
+| 11, 12, 13, 14, 16, 17, 18, 19 | Password risk, membership required, incomplete login, update in progress, launcher after excess attempts, leave members area first, restriction 1, closed beta |
+| 20, 22, 23, 24, 25, 26, 27 | Invalid login server, disconnected, no reply with one-minute retry, profile failure, unexpected login-server reply, address blocked, service unavailable |
+| 31, 32, 37, 38, 55, 56, 57 | Set display name, restriction 2, temporarily inaccessible, vote, privacy, OTP requested, OTP rejected |
+| 61, 62, 63, 65/67, 68 | DOB format, attempt timeout, signed out, failed login, restart |
+| 71, 72, 73, 74, 76, 99 | DOB update failure, web DOB, awaiting review, restricted world, mandatory migration, unexpected reply fallback |
+
+### Selector input replay
+
+Use the [injected layout](#packed-selector-and-title-inputs) with WorldSelectController (`wf`), a fresh
+settings object, both location/category bitsets populated for one type,
+sequential distinct world IDs and identical global and filtered arrays.
+Send clicks via `wf.iw` through `yx.ao`, read selection with `wf.pm`.
+These are synthetic rows. No connection or service was attempted.
+
+- At (4,51), population −1, 0, 1980, 1981 and 2000 each selected row
+  zero and closed the controller. OFF and FULL are presentation here.
+- Advance key 97 alone, then click (4,51) in a second poll. Two columns
+  stayed at 0 for 42,43,63 and reached page 1/index 42 for 64. Compact
+  stayed at 0 for 126,127,147 and reached page 1/index 126 for 148.
+- At 43 and 127 the **same poll** with key 97 and the cell click instead
+  selected index 42 and 126 respectively. The row-click return precedes
+  clamping. Distinguish a transient input target from a displayed page.
+  Closing via Login.loginScreen clears `cg.dy`. A fresh controller allocates
+  new settings. This says nothing about persistence by an external launcher.
+- For a filter control set IDs 1–4 to populations −1,1981,0,1980,
+  locations 0,0,1,1 and properties 0,1,0,1. Call the filtered-list
+  rebuild (`wo.ab`) with settings from the controller. Population ascending
+  returned IDs 3,4,2,1 and descending 2,4,3,1. With that order, disabling
+  members gave 3,1, disabling both gave no rows and re-enabling members
+  gave 2,4. Location 1 left ID 4 alone. Clicking its first cell returned
+  original index 3. Clear the location bit to restore 2,4. In a separate
+  two-row control with selection 1, Escape and Confirm (712,3) each
+  returned false with selection 1 unchanged.
+
+### Selector images and flags
+
+Call WorldSelectController draw (`wf.ac`) at P,0 with 496/494, the
+injected sprite decoder and packed groups 814–817, 308/309 and radio
+variants 0/4/6. Use one category and location, sequential IDs starting
+at 1, alternating free/member, first populations −1 and 1981 and distinct
+sample activities. Select the first row, advance key 97 alone and hover
+(P+8,70). Inspect the 765×503 and 1000×640 rasters.
+
+- With 43 rows the two-column view showed IDs 1–42, activities inline
+  and Page 1/1. With 127 rows compact showed IDs 1–126 and Page 1/1.
+  The second entry was FULL and had its own hover tooltip in compact
+  mode. The selected header stayed on the first OFF entry. Both views
+  omitted the last row. The wider raster still used the 765×503 panel.
+- Invoke World.isBetaWorld (`cu.ae(I)Z`, guard 426327338) with separate
+  single-bit properties. Only 65,536 returned true among 1, 256, 2,048,
+  65,536, 33,554,432, 536,870,912 and 1,073,741,824. Compare the raw flag
+  read in World.setWorld (`pp.aa`) with Login.tryShowWorldWarning (`ga.ag`).
+  This is a property replay without live host changes or beta services.
+
+### Link hit regions
+
+With packed 494 and 495, evaluate FontTypeFace.getSubstringBounds
+(`abq.aa`) or getCenteredTextBounds (`abq.az`) with the strings, offsets
+and baselines passed by `ex.ab`. Enumerate integer points via Bounds.contains
+(`ve.aj`). At width 765 the following intervals include both ends. Add P
+to x on resize. No links were followed.
+
+| Index and control | x | y |
+|---|---|---|
+| 2 help, support type 1 / 2 | 325–439 / 317–447 | 346–360 |
+| 3 launcher inline | 381–459 | 231–242 |
+| 4 authenticator help | 348–416 | 351–363 |
+| 5 recovery help if prior bounds exist | 306–458 | 346–360 |
+| 12 terms / privacy / licence | 242–314 / 322–399 / 431–522 | 221–236 |
+| 12 licence continuation | 331–430 | 238–253 |
+| 38 / 40 information | 353–410 | 281–292 |
+
+Indices 2 and 5 instead use the stored centre and half-width from the
+form draw. Text widths were 115, 131 and 153. Index 4 uses constants.
+The index 2 default text alone does not guarantee an action. Check the
+support type at dispatch.
+
 ## Browser observations
 
 Use [cache_server](../../tools/profile_terrain_draw.py) with the extracted
@@ -182,6 +343,185 @@ click Existing User and press Escape in the username field. Do not log secrets.
   was still scenario first, before the returning Play check. The crash
   point varies. No unique causal connection to a widget or startup stage
   follows from these results.
+
+### Runner diagnosis and entry control
+
+The follow-up used `ae7047439807b81e1be7cf8f91d927ff26744b98`
+(tree `1de78fe906e5bc06fd4210f3f07601212d584f1f`), same symbol tree,
+packed 2796 and the project Chromium 149.0.7827.0 on Linux with SwiftShader.
+Use the shared browser slot. Run `python -m tools.verify tests.test_web_welcome_login`
+with `DEBUG=pw:browser`. Inspect python.log, scenario JSON and the masked
+screenshot when available. Sample the host's /proc/vmstat oom_kill,
+MemAvailable and individual Chromium VmRSS values outside the runner.
+
+- On the failing first login the client reached LOGGED_IN, passed the
+  bypass and minimap checks and sent 137:45. The page crashed during
+  verify_xp_orb, before a screenshot could be taken. Within 337 ms the
+  global kill counter went from 30 to 31 and one Chromium PID went from
+  1,189 MiB RSS to zero. The other six remained. That PID then vanished
+  and available memory went from 906,112 to 2,087,824 KiB. There was no swap.
+- This strongly implicates runner memory pressure. The counter is global
+  and the kernel victim log was unavailable. This does not identify the
+  victim with certainty or assign the same cause to every earlier failure.
+  The last widget action and interrupted cache requests do not establish
+  the cause of a page crash.
+- Move the audit's temporary reference copies, extracted copies and packed
+  cache from memory-backed storage to disk, preserving content and paths.
+  This freed about 1.2 GiB of memory-backed storage. Keep test inputs,
+  browser, renderer, timeouts, assertions and the serial browser lock intact.
+
+After disk staging, the unchanged full four-login discovery passed without
+skips or additional OOM kills. The host counter stayed at 31. No failure
+screenshot was generated on success. This is a working control on this
+runner. It is not hardware approval or proof of a unique crash cause.
+
+| Full control, one saved account and a fresh page per login | Last verified boundaries |
+|---|---|
+| First | login_ok without Welcome, visible gameframe, minimap click produced the expected walk tile, XP orb, world map, side frame, chat, equipment, fairy ring, combat-rejected logout and subsequent successful 69:25 logout to the title. |
+| Returning Play | With initial world held, 378 existed while login stayed visible and overlay stayed hidden. Release reached state 30, masked black and red Play pixels, minimap maps without click geometry and scene animation 478. Double click sent only child 72. Roots 161→378→161, same scene and prepared frame/chatbox, no login/session visibility toggle. Minimap walk, resize, side frame, chat and inventory checks passed. |
+| Returning Escape | Visible 378 in state 30. Escape sent only child 3, restored 161 and unmasked the same scene with prepared groups and no title flash in the observed attributes. |
+| Mobile flag | `?mobile=1` produced a visible session, no Welcome flag and no root 378. This exercises the mode flag in desktop Chromium, without mobile device or touch sign-off. |
+
+The [native comparison](#control-flow-checks) checks loader completion
+and base/scene publication before normal network processing. Browser
+login_ok and widget packets can arrive earlier. The Play hold demonstrates
+that the world gate actually delayed presentation. The first unsupported
+positive inference is that delivery of a packet, publication of a grid
+or state 30 alone proves a complete first image. Observed draws, screenshots and successful
+input checks establish later boundaries.
+
+
+### Separately seeded returning sessions
+
+After the concurrent cache and social updates, repeat the returning
+controls at `87c75f94769aa66c6a91e9f3723e52d569d42045` with the same
+cache and Chromium. Use `python -m tools.verify` with the three targets
+below. All passed without skips and the host kill counter remained at 31.
+This run includes the updated friend-dot handling. The full four-page
+sequence above is pinned to the earlier source.
+
+```text
+tests.test_web_welcome_login.WelcomeLoginTests.run_play
+tests.test_web_welcome_login.WelcomeLoginTests.run_escape
+tests.test_web_cs2_welcome
+```
+
+Each focused case creates its own native account, waits for fully_ready,
+stocks inventory, disconnects and enters through the browser. Play and
+Escape independently restored the prepared frame and scene. The packed
+Welcome script check ran separately. Chromium reported ReadPixels stalls
+in the log. There was no page crash. These messages alone cannot establish
+the cause of the earlier process loss.
+
+### Same page and account changes
+
+Separate diagnostic at `ae704743` with the [Welcome fixture](../../tests/test_web_welcome_login.py),
+temporary saves, both loopback servers, instrument_http and live_playwright.
+Keep one 1000×640 page and its context. Observe WebSocket message types and
+the existing sceneProbe hooks for pool initialization, grid, replies, upload,
+install, publish, draw and actorReady. Record first occurrences per step.
+Read game state, root, mask, minimap and loc via the fixture's accessors.
+Capture only after the session is visible. Use the 161:46 tab and 182:8
+logout, wait for disconnect and reuse the title. No scene or packet overrides.
+
+| Step | Observed result |
+|---|---|
+| Fresh save | login_ok with Welcome false. Both cacheFiles and sparse present on initCache. State 25, root 161 and hidden session during initial draw. Material preparation, queue, geometry slice, minimap 50,50 level 0, install 50,50 and apply preceded publication with four terrain entries. First observed ready unmasked draw had state 30 and root 161. The first observed NPC actorReady followed it. |
+| Logout and incorrect password | Successful logout returned state 10, root −1 and no current scene. login_error showed the incorrect-credentials message with password focused and empty, state 10, root −1. No new scene. |
+| Same save, valid retry | login_ok with Welcome true. Both binding fields absent. A worker load reply and installation preceded publication with four terrain entries. Ready draw under mask at 30/378, then animated NPC buffer notification, then unmasked draw at 30/161 after Play. Logout again returned 10/−1 and no scene. |
+| Different fresh save | login_ok with Welcome false. Both fields absent again. Bundled animated NPC buffer notification preceded centre installation. Publication with four entries, ready unmasked draw at 30/161 and clean disconnect. |
+
+All three successful entries exposed minimap maps and location 24970 at
+3205,3221 with sequence 478. Captures show the local character, paths,
+fountain, walls, minimap, side panel and chat after entry. The masked
+capture shows the red Play button, banner and message panels over black.
+Text at the top and bottom of the membership panel was cut off in this
+frame. Check animation, clipping and the corresponding native panel before
+classifying the difference. A screenshot after reveal cannot date the first
+player pixel. actorReady follows an NPC buffer upload and can occur on
+either side of a ready draw. It cannot identify the first local pose,
+visible NPC draw or correctness of every location. The worker binding loss
+was real even though these repeat entries succeeded. There was no measurement
+of request cost or assertion that a particular archive missed.
+
+### World switcher listener
+
+On the first account, inspect the console after opening group 69 from
+182:3 in verify_logout. OsrsClient.runWidgetListener warned that 69:0
+listener 747 stopped on unsupported opcode 6500 at instruction 133.
+Verify the distinction between opening the interface, filling the list
+and dispatching its logout button.
+
+1. Read cache 2796 archive 3 group 69 file 0 (149 bytes) and archive 12
+   group 747 file 0 (1,210 bytes). With [WidgetLoader.decodeWidget](../../web/widgets/WidgetLoader.js)
+   at UID 69 shifted left 16, onLoad has 19 entries starting with 747.
+   [parseScriptFromBytes](../../web/rs/cs2/Script.js) gives 186 instructions.
+   PCs 133–136 contain 6500, 0, 8, 6 with operands 0, 1, 1, 25.
+2. In Interpreter.handleWorldListOpcode (`cp.br(ILbm;ZB)I`) compare 6500
+   at BCI 1 and follow the valid guard to 1510. At 1532 it calls
+   World.loadWorlds (`aq.al`) and pushes a readiness integer. This is the
+   same underlying list poll used by the native title selector.
+3. [Cs2Vm](../../web/rs/cs2/Cs2Vm.js) has no registered handler on this
+   path. [OsrsClient.runWidgetListener](../../web/game/OsrsClient.js) reports
+   the error once per message and returns false. Logout through 69:25
+   still succeeded. This is a reproducible script gap, separate from
+   renderer loss, and proves neither populated rows nor a working hop.
+
+
+### Independent controls
+
+On `ae704743` and packed 2796, run `python -m tools.verify` with
+the following selections. All 78 Python and 61 Node checks passed without skips.
+
+```text
+tests.test_game_login tests.test_cycle_login tests.test_protocol_rebuild
+tests.test_protocol_session tests.test_web_cache_startup tests.test_web_asset_workers
+tests.test_welcome_screen tests.test_construction tests/test_web_sparse_dat2.mjs
+tests/test_web_scene_streaming.mjs tests/test_web_scene_frame_hold.mjs
+tests/test_web_instance_terrain.mjs tests/test_web_scenery_animation.mjs
+tests/test_web_completed_square.mjs
+```
+
+- The [Welcome input control](../../tests/test_welcome_screen.py) delivers
+  a synthetic MAP_BUILD_COMPLETE while rejecting unrelated gameplay.
+  [House palette control](../../tests/test_construction.py) keeps browser
+  pending_load true before the build, queues the dynamic rebuild and clears
+  pending_load on the following house tick. Stair and garden cases exercise
+  the event subscriber. None requires a new browser packet.
+- For an isolated missing input, use the delegated square/terrain fixture
+  in [completed squares](../../tests/test_web_completed_square.mjs), outside
+  the checkout. After a storage miss repeat the same ordinary build with
+  only `incomplete: true` on the square reply. At terrain dispatch the
+  ordinary key changed from present to undefined, resident stayed compact
+  and carried no incomplete flag. Both returned the fixture terrain result.
+  This checks the real map dispatch decision with substitute downstream
+  builders. It does not prove a missing required model reached a visible frame.
+
+### Isolated wire and lifecycle replay
+
+- Feed [NativeClientR243.initial_position](../../net/native_client_r243.py)
+  from asyncio.StreamReader using the project's PacketWriter and matched
+  fixture streams. Use [rebuild_login](../../net/rebuild.py) for slot 1
+  at 3200,3200,0. The framed message was 4,617 bytes. Whole delivery and
+  delivery split after bytes 1, 2, 3 and 4,616 gave the same position.
+  Yield to the task at each split and assert it is still pending. EOF
+  one byte short raised IncompleteReadError. A complete ordinary rebuild
+  in the first packet position raised ConnectionError on shape.
+- Call [handle_game_login](../../net/game_login.py) with a memory reader,
+  recording writer and no admission backend for the early rejection paths.
+  Frame a four-byte revision 242 payload under 18 then separately under 16.
+  The former returned 10 before revision handling, the latter 6.
+- In Node use the unmodified [sendLogin](../../web/network/serverConnection/login.js)
+  with an in-memory socket recording only message types. A protocol 1,
+  revision 243 welcome triggered one login. Mismatch in either field or
+  cancellation before welcome triggered none. login_error and a transport
+  error surfaced a reason at close. A login_ok delivered after setting
+  CLOSING did not reach onMessage. A duplicate valid welcome while OPEN
+  produced two sends. The [bridge](../../net/browser_server.py) sends one
+  welcome. Treat the duplicate as a synthetic robustness case, separate
+  from ordinary retry and the one-socket guard. No live external connection
+  was used for these checks.
+
 
 ## Declaration index
 
