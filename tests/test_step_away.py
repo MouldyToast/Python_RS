@@ -48,7 +48,7 @@ class StepAwayTest(BankTestCase):
         super().setUp()
         self.enterContext(patch.object(current_world(), "zone_updates"))
         self.server.tick = 100
-        self.server.varbit_store = self.store
+        self.server.dumps_loader = self.loader
         self.server.combat_system = SimpleNamespace(equip_ctx=SimpleNamespace(server=self.server))
 
     def setup_tile(self, blocked=(), flag=BLOCK_TILE):
@@ -337,7 +337,6 @@ class StepAwayTest(BankTestCase):
         world.begin_cycle(101)
         self.light_logs(player)
         self.bus.publish_unbound("player_tick", session=player, tick=101)
-        self.server.dumps_loader = self.loader
         camp = CampfirePlugin()
         camp.startup(self.bus, self.server)
         _get_inv(player)[0] = (1511, 1)
@@ -364,7 +363,6 @@ class StepAwayTest(BankTestCase):
         second.stats = init_stats()
         second.combat = CombatState()
         second.player_info_state = PlayerInfoState(2)
-        self.server.dumps_loader = self.loader
         camp = CampfirePlugin()
         camp.startup(self.bus, self.server)
         loc = camp._fire_to_campfire_id[5249]

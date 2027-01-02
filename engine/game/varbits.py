@@ -2,6 +2,9 @@ import logging
 from pathlib import Path
 from time import time
 
+from api.cache.cache_store import ArchiveIndex, U16, read_group_files
+from api.parsers.sym_resolve import read_symbol_maps
+
 logger = logging.getLogger("rsprox.varbits")
 
 
@@ -9,53 +12,46 @@ def epoch_minute():
     return int(time()) // 60
 
 
-class VarbitStore:
-    """Loads varbit→(varp_id, start_bit, end_bit) from archive 2, group 14.
+def _decode_varbit(fid, data):
+    # A later opcode 1 replaces the entire tuple. Never invent parent zero.
+    pos = 0
+    while pos < len(data) and data[pos] == 1:
+        if pos + 5 > len(data):
+            raise ValueError(f"Truncated varbit 2/14/{fid} at byte {pos}")
+        parent = U16.unpack_from(data, pos + 1)[0]
+        low, high = data[pos + 3], data[pos + 4]
+        if not low <= high < 32:
+            raise ValueError(f"Invalid varbit 2/14/{fid} bits {low}..{high}")
+        pos += 5
+    if not pos or pos + 1 != len(data) or data[pos] != 0:
+        raise ValueError(f"Invalid varbit 2/14/{fid} at byte {pos}")
+    return parent, low, high
 
-    Source format (from OpenRS2 VarbitType.kt):
-        loop: code=g1
-            0 = end
-            1 = baseVar=g2, startBit=g1, endBit=g1
-    """
+
+class VarbitStore:
+    """One world's packed 2/14 tuples and matching revision symbols."""
 
     def __init__(self, cache=None):
-        # {varbit_id: (varp_id, start_bit, end_bit)}
         self.defs = {}
+        self._varp_ids = None
         self.long_varps = set()
-
+        self.varp_names = {}
+        self.varbit_names = {}
         if cache is not None:
             self._load(cache)
 
     def _load(self, cache):
-        from api.cache.cache_store import ArchiveIndex, U16, read_group_files
-
-        idx2 = ArchiveIndex.parse(cache, 2)
-        try:
-            files = read_group_files(cache, 2, idx2, 14)
-        except ValueError as error:
-            logger.warning("Cannot load varbits: %s", error)
-            return
-
+        index = ArchiveIndex.parse(cache, 2)
+        files = read_group_files(cache, 2, index, 14)
+        parents = set(index.group_file_ids.get(16, ()))
+        definitions = {}
         for fid, data in files.items():
-            if not data:
-                continue
-            pos = 0
-            varp_id = 0
-            start_bit = 0
-            end_bit = 0
-            while pos < len(data):
-                code = data[pos]; pos += 1
-                if code == 0:
-                    break
-                elif code == 1:
-                    varp_id = U16.unpack_from(data, pos)[0]; pos += 2
-                    start_bit = data[pos]; pos += 1
-                    end_bit = data[pos]; pos += 1
-                else:
-                    break
-            self.defs[fid] = (varp_id, start_bit, end_bit)
-
-        logger.info(f"VarbitStore: loaded {len(self.defs)} varbit definitions")
+            definition = _decode_varbit(fid, data)
+            if definition[0] not in parents:
+                raise ValueError(f"Varbit 2/14/{fid} references missing varp {definition[0]}")
+            definitions[fid] = definition
+        self.defs = definitions
+        self._varp_ids = index.group_file_ids[16]
 
     def get(self, varbit_id):
         """Get (varp_id, start_bit, end_bit) for a varbit, or None."""
@@ -74,26 +70,22 @@ class VarbitStore:
         mask = ((1 << bits) - 1) << start_bit
         return (varp_id, mask, start_bit)
 
-
     def load_names(self, dumps_path):
+        root = Path(dumps_path)
+        longs = set()
+        varps, parents = read_symbol_maps(root, "varp.sym", required=True, long_varps=longs)
+        bits, names = read_symbol_maps(root, "varbit.sym", required=True)
+        if self._varp_ids is not None and parents.keys() != set(self._varp_ids):
+            raise ValueError("varp.sym IDs differ from cache 2/16")
+        if self.defs and self.defs.keys() != names.keys():
+            raise ValueError("varbit.sym IDs differ from cache 2/14")
+        for fid, (parent, _, _) in self.defs.items():
+            if parent not in parents or parent in longs:
+                raise ValueError(f"Varbit 2/14/{fid} requires an integer varp {parent}")
+        self.varp_names, self.varbit_names = parents, names
         self.long_varps.clear()
-        self.varp_names = {}    # {varp_id: name}
-        self.varbit_names = {}  # {varbit_id: name}
-        dumps_path = Path(dumps_path)
-        for filename, target in [("varp.sym", self.varp_names),
-                                 ("varbit.sym", self.varbit_names)]:
-            p = dumps_path / "symbols" / filename
-            if not p.exists():
-                logger.debug(f"Sym file not found: {p}")
-                continue
-            with open(p, encoding="utf-8") as f:
-                for line in f:
-                    parts = line.rstrip("\n").split("\t")
-                    if len(parts) >= 2:
-                        target[int(parts[0])] = parts[1]
-                        if filename == "varp.sym" and len(parts) > 2 and parts[2] == "long":
-                            self.long_varps.add(int(parts[0]))
-            logger.info(f"VarbitStore: loaded {len(target)} names from {filename}")
+        self.long_varps.update(longs)
+        return varps, bits
 
 
 # ---------------------------------------------------------------------------
@@ -137,7 +129,8 @@ class PlayerVarps:
         varp_id, start_bit, end_bit = defn
         bits = end_bit - start_bit + 1
         varp_val = self.varps.get(varp_id, 0)
-        return (varp_val >> start_bit) & _BIT_MASKS[bits]
+        # The final Java int mask is -1, so a full field stays signed.
+        return varp_val if bits == 32 else (varp_val >> start_bit) & _BIT_MASKS[bits]
 
     def set_varbit(self, varbit_id: int, value: int):
         """Set a varbit value within its parent varp."""

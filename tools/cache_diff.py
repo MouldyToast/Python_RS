@@ -137,6 +137,41 @@ def callers(tree):
     return {key: sorted(locations) for key, locations in result.items()}
 
 
+def read_dump_varbits(loader):
+    """Offline text comparison, including historical numeric parents and omitted bits."""
+    definitions = {}
+
+    def commit():
+        if current is None or parent is None:
+            return
+        number = loader.varp_names.get(parent)
+        if number is None:
+            try:
+                number = int(parent)
+            except ValueError:
+                return
+        definitions[current] = (number, low, high)
+
+    current = parent = None
+    low = high = 0
+    with (loader.path / "config/dump.varbit").open(encoding="utf-8") as source:
+        for line in source:
+            line = line.strip()
+            if line.startswith("// "):
+                commit()
+                current = int(line[3:]) if line[3:].isdigit() else None
+                parent = None
+                low = high = 0
+            elif line.startswith("basevar="):
+                parent = line[8:]
+            elif line.startswith("startbit="):
+                low = int(line[9:])
+            elif line.startswith("endbit="):
+                high = int(line[7:])
+    commit()
+    return definitions
+
+
 class Snapshot:
     def __init__(self, path):
         self.path = Path(path)
@@ -150,8 +185,9 @@ class Snapshot:
                 raise ValueError(f"Missing dump input {self.path / name}")
         self.loader = DumpsLoader(path)
         # These parsers only read source files. Avoid the runtime pickle cache.
+        self.loader._load_variables(None)
         self.loader._load_symbols()
-        self.loader._load_varbit_defs()
+        self.loader.varbit_defs = read_dump_varbits(self.loader)
         self.loader._load_interfaces()
         self.inv = _parse_config_dump(self.path / "config/dump.inv")
         self.inventory_names = load_sym_names(path, "inv.sym")

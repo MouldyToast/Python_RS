@@ -6,7 +6,6 @@ indexed Python structures:
 
   - symbols/*.sym        → name<->id maps (varp, varbit, varc, component,
                            interface, clientscript)
-  - config/dump.varbit   → varbit → (parent varp, start bit, end bit)
   - interface/*.if3      → ComponentDef per component
   - script/*.cs2         → CS2Script per decompiled script, with varp
                            reads/writes, proc calls, event-handler
@@ -22,14 +21,13 @@ Usage:
 No dependencies outside the stdlib. Load time ~2-5s for the full dump.
 """
 
-import hashlib
 import logging
 import pickle
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from api.parsers.sym_resolve import symbol_rows
+from api.parsers.sym_resolve import read_symbol_maps, symbol_rows
 
 logger = logging.getLogger("rsprox.dumps")
 
@@ -136,13 +134,14 @@ class DumpsLoader:
         self.enums = {}             # {enum_id: {"values": {0: "label", ...}}}
 
     # ------------------------------------------------------------------
-    def load(self):
+    def load(self, varbits=None):
+        # Symbols and packed definitions always belong to the current world.
+        self._load_variables(varbits)
         cache_path = self.path / ".dumps_cache.pkl"
         if self._try_load_cache(cache_path):
             return self
 
         self._load_symbols()
-        self._load_varbit_defs()
         self._load_interfaces()
         self._load_scripts()
         self._load_structs()
@@ -158,27 +157,28 @@ class DumpsLoader:
     # Pickle cache
     # ------------------------------------------------------------------
     _CACHE_FIELDS = (
-        "varp_names", "varp_ids", "varbit_names", "varbit_ids",
         "varc_names", "varc_ids", "script_names", "script_ids",
         "client_script_names",
         "interface_names", "interface_ids", "component_names", "component_ids",
-        "varbit_defs", "interfaces", "components", "scripts", "script_by_id",
+        "interfaces", "components", "scripts", "script_by_id",
         "structs", "enums",
     )
 
     def _dumps_fingerprint(self):
-        """Hash of newest mtime across the four source dirs/files."""
+        """Newest source mtime for the remaining cached projections."""
         newest = 0.0
-        for sub in ("symbols", "config", "interface", "script"):
+        for sub in ("symbols", "config/dump.struct", "config/dump.enum", "interface", "script"):
             d = self.path / sub
             if d.is_dir():
                 for f in d.iterdir():
+                    if sub == "symbols" and f.name in ("varp.sym", "varbit.sym"):
+                        continue
                     t = f.stat().st_mtime
                     if t > newest:
                         newest = t
             elif d.is_file():
                 newest = max(newest, d.stat().st_mtime)
-        return str(newest)
+        return f"content-v2:{newest}"
 
     def _try_load_cache(self, cache_path):
         if not cache_path.exists():
@@ -189,8 +189,7 @@ class DumpsLoader:
             if blob.get("fingerprint") != self._dumps_fingerprint():
                 logger.info("DumpsLoader: cache stale, rebuilding")
                 return False
-            for k in self._CACHE_FIELDS:
-                setattr(self, k, blob[k])
+            self.__dict__.update({k: blob[k] for k in self._CACHE_FIELDS})
             logger.info(
                 f"DumpsLoader (cached): {len(self.components)} components, "
                 f"{len(self.scripts)} scripts, {len(self.varbit_defs)} varbits"
@@ -214,17 +213,19 @@ class DumpsLoader:
     # ------------------------------------------------------------------
     # Symbols
     # ------------------------------------------------------------------
+    def _load_variables(self, varbits):
+        if varbits is None:
+            # Standalone dump tools can compare historical, untyped symbols.
+            self.varp_names, self.varp_ids = read_symbol_maps(self.path, "varp.sym")
+            self.varbit_names, self.varbit_ids = read_symbol_maps(self.path, "varbit.sym")
+            self.varbit_defs = {}
+            return
+        self.varp_names, self.varbit_names = varbits.load_names(self.path)
+        self.varp_ids = varbits.varp_names
+        self.varbit_ids = varbits.varbit_names
+        self.varbit_defs = varbits.defs
+
     def _load_symbols(self):
-        for parts in symbol_rows(self.path, "varp.sym"):
-            vid, name = int(parts[0]), parts[1]
-            self.varp_names[name] = vid
-            self.varp_ids[vid] = name
-
-        for parts in symbol_rows(self.path, "varbit.sym"):
-            vid, name = int(parts[0]), parts[1]
-            self.varbit_names[name] = vid
-            self.varbit_ids[vid] = name
-
         for parts in symbol_rows(self.path, "varc.sym"):
             vid, name = int(parts[0]), parts[1]
             self.varc_names[name] = vid
@@ -254,46 +255,6 @@ class DumpsLoader:
             k = (int(iface_s), int(child_s))
             self.component_names[k] = name
             self.component_ids[name] = k
-
-    # ------------------------------------------------------------------
-    # config/dump.varbit
-    # ------------------------------------------------------------------
-    def _load_varbit_defs(self):
-        p = self.path / "config" / "dump.varbit"
-        if not p.exists():
-            logger.warning(f"missing {p}")
-            return
-        cur_id = None
-        basevar = start = end = None
-        with open(p, encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if line.startswith("// "):
-                    self._commit_varbit(cur_id, basevar, start, end)
-                    try:
-                        cur_id = int(line[3:])
-                    except ValueError:
-                        cur_id = None
-                    basevar = start = end = None
-                elif line.startswith("basevar="):
-                    basevar = line[8:]
-                elif line.startswith("startbit="):
-                    start = int(line[9:])
-                elif line.startswith("endbit="):
-                    end = int(line[7:])
-        self._commit_varbit(cur_id, basevar, start, end)
-
-    def _commit_varbit(self, vid, basevar, start, end):
-        if vid is None or basevar is None:
-            return
-        # basevar may be a name ("chat_filter_assist") or raw id
-        varp_id = self.varp_names.get(basevar)
-        if varp_id is None:
-            try:
-                varp_id = int(basevar)
-            except ValueError:
-                return
-        self.varbit_defs[vid] = (varp_id, start or 0, end or 0)
 
     # ------------------------------------------------------------------
     # interface/*.if3
@@ -563,7 +524,6 @@ if __name__ == "__main__":
     # Smoke test: the run button chain
     print("orbs:runbutton →", loader.component_ids.get("orbs:runbutton"))
     print("option_run →", loader.varp_names.get("option_run"))
-    print("side_transparency →", loader.varbit_names.get("side_transparency"),
-          "def:", loader.varbit_defs.get(loader.varbit_names.get("side_transparency")))
+    print("side_transparency →", loader.varbit_names.get("side_transparency"))
     s = loader.get_proc("orbs_toggle_runmode")
     print("orbs_toggle_runmode writes:", s.var_writes if s else None)

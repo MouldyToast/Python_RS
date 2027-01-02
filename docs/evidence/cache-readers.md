@@ -9,6 +9,7 @@ supersedes the short smart, packed integer and chat prefix findings.
 [Stage 2D](#stage-2d-verification) supersedes text, base action and hash findings.
 [Stage 2E](#stage-2e-verification) covers the complete binary inventory and combined replay.
 [Stage 3](#stage-3-verification) supersedes the JS5 file and chat source findings.
+[Stage 4](#stage-4-verification) supersedes the variable reader findings.
 Other definition comparisons come from the Stage 0 audit of
 `ed7c04add5d256ae9dda3ef2cab7a28c0485560f`.
 Migration of non-symbol dump reads remains open. The [runtime boundary](../plans/cache-readers.md#runtime-boundary)
@@ -2237,6 +2238,188 @@ support a reduction in repeated parsing and split allocations, with
 a small increase in process peak compared with B. They do not
 establish an end-to-end performance guarantee.
 
+## Stage 4 verification
+
+### Packed variables and revision symbols
+
+The control at `7ef6e808` differs from Stage 3 only in guidance.
+Rechecked all [input pins](#inputs-and-reproduction), ZIP CRCs, unique
+paths, 2,499 identical named files, the D2 verifier, manifest, additional
+references and dump tree. The [symbol exception](../plans/cache-readers.md#runtime-boundary)
+remains permanent. No mapping was regenerated.
+
+Use named sources and mappings, direct methods and injected Textifier
+output. In the [headless JVM](#fixed-widths-and-provider-selection) pass
+each independently split record through the original constructor. Require
+`ze.ak * -836564043` to equal the record length in Java int arithmetic.
+The 167,344 previous config inputs plus 6,274 group 16 records consumed
+exactly. Compare by ID before comparing fields.
+
+- VarbitComposition (`pr.<init>(Lze;)V`) reads opcode 1 as unsigned
+  short parent and two unsigned bytes, last assignment wins. Compare
+  getIndex, getLeastSignificantBit and getMostSignificantBit against
+  direct unpack, both Python builds and the [text control](#varbits-and-inventory).
+  All 19,926 triples matched. For each insert the original object into
+  pr.ax with je.jc. Against −1, INT_MIN, 0, 0x12345678 and 0x87654321,
+  VarpStorage.getVarbitValue (`gm.al(IB)I`, −40) and
+  VarbitComposition.extractValue (`pr.uk(Lpr;IB)I`) agreed with arithmetic
+  right shift then the inclusive mask. Exclude null-only pr.al.
+  The mask at index 31 in ln.ac is −1. [PlayerVarps](../../engine/game/varbits.py)
+  now reads a full-width −1 as −1 instead of 4294967295. Only synthetic
+  input reaches width 32 here.
+- The interpreter calls VarpStorage.setVarbitValue (`bj.at(IIB)V`, 69).
+  With 010003040600, inputs −1, 7 and 9 read back 0, 7 and 0. For
+  010003001f00 even positive inputs clear the field because the signed
+  limit is −1. Client.setVarbitValue (`client.setVarbitValue([III)V`)
+  instead inserts the low bits. Set uu.rj to the calling thread, populate
+  client.ir with parent << 16, high << 8 and low combined by OR, and
+  start each parent at 0x87654321. All 99,630 writes agreed with
+  PlayerVarps for −1, 0, 9, INT_MAX and INT_MIN. Preserve this behaviour for
+  server edits, including signed writes. The server sends whole parents.
+  At the [OpenRune pin](../../AGENTS.md#setup-and-reference),
+  VarPlayerIntMapSetter.set checks bounds before withBits, records
+  pre-tick changes and applies transmit policy. Python retains coalescing
+  in first-write order, explicit resync and separate login flushes.
+- VarpDefinition.getVarpDefinition (`hk.al(II)Lop;`) selects 16/id.
+  Decode `op.aj` by inverting 1713788819 modulo 2³². Only 17 records
+  carry opcode 5. All 118 long markers select terminator-only files.
+  Client.processServerPackets (`client.jz(Ldo;B)Z`) reads the long via
+  Buffer.readLongME (`ze.fd(B)J`) then the little-endian ID before
+  setting aao.aj and updating the server and local values. The packet
+  supplies the width. Preserve the source annotations in `varp.sym`.
+
+The old reader accepted 7f00 as parent zero, inverted ranges, high bit
+32 and trailing bytes. A short second record could leave the first
+published. The JVM skips unknown tags, returns zeros on 00 and ignores
+suffixes. The server requires a complete known tuple, exact stop and
+valid parent before replacing the table. A missing group now aborts
+startup. Unknown gameplay IDs still read zero and ignore writes.
+
+[GameServer](../../game_server.py) passes the packed store to
+[DumpsLoader](../../api/parsers/dumps_loader.py). Read both files once
+per world through [shared resolution](../../api/parsers/sym_resolve.py).
+The loader shares tuples and reverse maps with the store. Hunter and
+sailing schematics use its forward map. Standalone schematic tools
+can still load the matching symbol file. Preserve numeric commands,
+varp before varbit before varc, exact aliases, last reverse label and
+unused symbols. Ambiguous names across IDs within a required file,
+incompatible widths, missing sources and mismatched IDs fail startup.
+Both directions of all 19,926 and 6,274 mappings and all long IDs
+matched. Zero missing, extra or changed entries.
+
+Only [offline comparison](../../tools/cache_diff.py) and test fixtures
+need the text tuples. A standalone DumpsLoader without a store exposes
+variable names only. Version the remaining pickle and read variables
+outside it on every boot. Ignore obsolete variable keys and gather all
+required cached fields before updating. This does not repair the
+newest-mtime limitation for unrelated cached content.
+
+[Regression fixtures](../../tests/test_packed_varbits.py) cover
+truncation, unknown opcodes, repeated tuples, failed publication and retry,
+alias conflicts, warm and stale pickle fields, signed parent boundaries,
+failed flush and JSON restoration. Login resets defaults before applying
+saved differences. Bots use the same store. Commands, prayers and sailing
+retain their flush and resync points. Price 5753 is transient. The
+negative long in tax slot 5754 survives reload.
+
+### Combined regression checks
+
+Repeat the [disk walk](#stage-1-verification) and [file checks](#independent-file-replay).
+All 488,228 sectors, 63,454 holes, 23 references, 121,759 groups and
+779,097 files matched including 24/19. Compare independent CRCs and
+all five pinned digests. Rebuild ordered projections before and after
+the change. Normalise dataclass fields, mappings in iteration order,
+sequences and sorted sets before hashing ID and value pairs. All
+160,509 records in the nine projections matched. So did 269 populated
+row indexes, catalogues 39–41, 4,891 multilocs, selector sets of
+2,333 varbits and 20 varps and all 15 sailing fields. This checks
+stability of the existing projections. It leaves later semantic work
+open.
+
+Use the local authenticated archive as the installer response in
+a temporary directory, verify all 25 files, reuse and explicit selection.
+Exercise HTTP damage, repair and retry on 2/14, repeat 2/5, test
+404s and an EOF range. Run a four-worker TCP server against a fresh
+dump root with dump.varbit, binary/huffman and pickle absent. Reject
+opens of the removed inputs. Log in twice via NativeClientR243 on
+one save, press Play on return, send chat, check bank slot 1409 and
+negative long 5754 after logout and reload. No further map reads
+before JS5 requests. Check all 3,002 TCP replies bytewise with
+alternating XOR keys, including master, references, maps, selected
+configs, 10/1 and 24/19. Check handler removal, file closure and
+weak owner release. The pinned 239 and 243 protocol reports had no
+issues. The dump snapshot and WebGL sources remain intact.
+
+Replay 27,208 widget records with the original decoders. Only
+19/19, 272/4, 415/70 and 428/4 still stop at 72 of 74 bytes.
+Leave these for Stage 8. Check 10,330 scripts with the injected
+parser against a separate operand walk (757,499 instructions,
+28,804 string operands). Verify group zero separately. Repeat the
+independent Java walk using original buffer methods for 48,545,792
+terrain tiles, water masks and 5,069,551 raw placements. Keep filtered
+world counts separate. The maps use the previously verified extraction
+rules, without running the graphical client.
+
+With map preparation stubbed, inject a missing 2/14 group, OSError,
+CancelledError and KeyboardInterrupt at read_group. All abort before
+resolver publication, discard startup state and close the store.
+A repository text and AST recheck found no runtime dump.varbit reader.
+
+Full variable verification passed 2,809 Python and 641 Node tests
+plus the separate four-login sequence with no skips. The first run
+exposed a Hunter fixture lacking the shared server loader (41 errors).
+Supply it in common setup. All 31 StepAway tests passed unchanged
+in scope, followed by full discovery and the updated browser sequence.
+
+### Stage 4 cost controls
+
+Use the [Stage 3 procedure](#js5-matched-costs) on Linux CPython
+3.12.16 with GIL, GC enabled and hash seed 42. Compare fresh processes,
+same key and prices, no pickle, coordinator map reads only. Check GC
+and file handles after stop. For components, parse index 2 first in
+each startup scope. Time the first result and the median of the next
+seven. Report the median of three processes, including a separate
+tracemalloc pass per process. Times in ms, memory in bytes.
+
+| Component | First | Repeated | Live | Peak |
+|---|---:|---:|---:|---:|
+| Original variable work | 82.509 | 60.688 | 15,512,526 | 15,526,831 |
+| Shared variables | 54.167 | 43.702 | 6,328,902 | 6,988,998 |
+
+Include VarbitStore, names, the loader's variable loops and text
+tuples, and the schematic symbol pass. Clear the standalone symbol
+cache each time. Compare with constructing both owners and calling
+`_load_variables` with the packed store. Exclude unrelated loader work.
+At startup varbit.sym opens fell from three to one, varp.sym from
+two to one and dump.varbit from one to zero.
+
+| Build | Wall s | CPU s | World s | Loader s | RSS / peak / stopped MiB |
+|---|---:|---:|---:|---:|---|
+| Control | 27.561 | 27.179 | 18.173 | 1.368 | 984.88 / 984.88 / 615.05 |
+| Variables | 29.650 | 28.197 | 21.048 | 1.871 | 974.66 / 974.66 / 637.79 |
+
+All 2,964 map groups remained unique. Raw misses, hits and bytes
+were 2,977, 9 and 13,622,099. Both owners released after stop.
+The 2.088 s wall increase includes a 2.875 s increase in unchanged
+map preparation. Stopped process RSS includes retained allocator
+pages and global application state. Treat these as observations.
+
+Run the same gc_probe world trials with zero workers and twice with
+four. Compare every coverage field and trial_errors against the first
+control. All matched, including collision, water, scenery, zones and
+placements. Outstanding work reached zero and eight respectively.
+
+| Build | Sequential s | Four workers s | Sequential / parallel peak MiB |
+|---|---:|---|---|
+| Control | 16.416 | 17.331, 17.007 | 275.73 / 289.82, 289.78 |
+| Variables | 18.059 | 16.278, 17.213 | 275.72 / 289.68, 290.49 |
+
+The parallel intervals overlap. As in the [Stage 2E investigation](#timing-investigation)
+and [Stage 3 starts](#packed-chat-replay-and-costs), unrelated phases
+move independently. Retain the worker policy and scoped index. The
+component allocation reduction is measurable. Overall speed and
+free-threaded Windows behaviour remain unproven.
+
 ## Binary and JS5 comparisons
 
 These are Stage 0 observations. See [the large smart replay](#stage-2a-verification),
@@ -2373,11 +2556,11 @@ lookup directions when consolidating readers.
 | [varp.sym](../../data/osrs-dumps/symbols/varp.sym) | 6,274 | Column three marks 118 IDs as `long`, including `ge_newoffer_price` at 5753. |
 | [inv.sym](../../data/osrs-dumps/symbols/inv.sym) | 1,037 | `trawler_rewardinv` resolves to 0. Check capacities separately against 2/5. |
 
-These source counts do not establish Stage 4 runtime parity.
+These Stage 0 counts are controls for the [Stage 4 comparison](#stage-4-verification).
 
 For record comparisons below use the independent split from the complete
 snapshot. Compare key differences in each direction before comparing common
-keys. To replay the production side without reading or writing the pickle,
+keys. To replay the Stage 0 production side without reading or writing the pickle,
 create `DumpsLoader(Path("data/osrs-dumps"))` and call `_load_symbols`,
 `_load_varbit_defs`, `_load_enums`, `_load_structs`, `_load_interfaces` and
 `_load_scripts` directly. For the packed side use a closing store with
@@ -2398,8 +2581,8 @@ the disk reader or splitter.
   **Keep the long markers.** Login creates `PlayerVarps` from the store.
   Ordinary writes wrap to i32, long writes do not. Preserve unknown read
   zero/write no-op, dirty order, resync, reset, persistence and `encode_varp`.
-  Missing groups currently warn and leave an empty store. Unknown opcodes
-  can publish a partial/default tuple. Enforce format and bit bounds before
+  At Stage 0 missing groups warned and left an empty store. Unknown
+  opcodes could publish a partial/default tuple. Enforce format and bit bounds before
   making this the sole source. Dump parsing resolves named or numeric parents,
   drops unresolved names and defaults omitted bits to zero. Keep this for
   [Snapshot](../../tools/cache_diff.py) and dump-only fixtures. No gameplay

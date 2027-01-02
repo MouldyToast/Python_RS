@@ -144,9 +144,8 @@ class GameServer(WorldState):
 
         dumps_path = resolve_dumps_path()
         logger.info(f"osrs-dumps path: {dumps_path}")
-        self.varbit_store.load_names(dumps_path)
         from api.parsers.dumps_loader import DumpsLoader
-        self.dumps_loader = DumpsLoader(dumps_path).load()
+        self.dumps_loader = DumpsLoader(dumps_path).load(self.varbit_store)
         init_resolver(self.dumps_loader)
 
         # NPC definitions and spawns share the prepared collision map.
@@ -283,6 +282,7 @@ class GameServer(WorldState):
         self.sailing_content = load_sailing_content(
             self.cache, db, self.omnishop_tables, npc_types=npc_types,
             obj_types=self.obj_types, dumps_path=dumps_path,
+            varbit_names=self.dumps_loader.varbit_names,
             loc_types=self.loc_world.loc_types, multiloc_table=self.interactions._multiloc_table,
         )
         del db

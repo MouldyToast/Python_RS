@@ -63,9 +63,11 @@ class SailingSchematics:
         return (schematic.learned_varbit,) if schematic else ()
 
 
-def load_sailing_schematics(db, dumps_path=_DUMPS, *, obj_types=None):
+def load_sailing_schematics(db, dumps_path=_DUMPS, *, obj_types=None, varbit_names=None):
     symbols = {kind: load_sym_names(dumps_path, kind + ".sym")
-               for kind in ("obj", "varbit", "dbrow")}
+               for kind in ("obj", "dbrow")}
+    if varbit_names is None:
+        varbit_names = load_sym_names(dumps_path, "varbit.sym")
     source = Path(dumps_path) / "script" / "[proc,sailing_customisation_return_unlocked].cs2"
     gates = {}
     for row_names, learned in re.findall(
@@ -80,7 +82,7 @@ def load_sailing_schematics(db, dumps_path=_DUMPS, *, obj_types=None):
             for row in db.get_rows(table)}
     for entry in json.loads(_PART_DATA.read_text(encoding="utf-8"))["schematic_items"]:
         item_id = symbols["obj"][entry["gameval"]]
-        learned = symbols["varbit"][entry["learned"]]
+        learned = varbit_names[entry["learned"]]
         build_rows = gates.pop(entry["learned"])
         if not build_rows or any(row not in rows or row in by_row for row in build_rows):
             raise ValueError(f"Invalid schematic build rows for {entry['gameval']}")

@@ -39,27 +39,46 @@ def resolve_sym(kind, name):
     raise ValueError(f"resolve_sym: unknown kind {kind!r}")
 
 
-def symbol_rows(root, filename):
+def symbol_rows(root, filename, *, required=False):
     path = root / "symbols" / filename
-    if not path.is_file():
+    if not required and not path.is_file():
         logger.warning("Missing %s", path)
         return
-    with path.open(encoding="utf-8", errors="replace") as source:
+    with path.open(encoding="utf-8", errors="strict" if required else "replace") as source:
         for line in source:
             parts = line.rstrip("\n").split("\t")
+            if required and (len(parts) < 2 or not parts[0].isdigit() or not parts[1]):
+                raise ValueError(f"Malformed symbol in {path}: {line!r}")
             if len(parts) >= 2:
                 yield parts
 
 
-@cache
-def _symbol_maps(root, filename):
+def read_symbol_maps(root, filename, *, required=False, long_varps=None):
+    """Read both directions together. Aliases retain the last reverse label."""
     by_name, by_id = {}, {}
-    for key, name, *_ in symbol_rows(root, filename):
-        if key.isdigit():
-            symbol_id = int(key)
-            by_name[name] = symbol_id
-            by_id[symbol_id] = name
+    for parts in symbol_rows(root, filename, required=required):
+        key, name = parts[:2]
+        if not key.isdigit():
+            continue
+        symbol_id = int(key)
+        if required and name in by_name and by_name[name] != symbol_id:
+            raise ValueError(f"Conflicting {filename} symbol {name!r}")
+        if long_varps is not None:
+            if required and (len(parts) < 3 or not parts[2]):
+                raise ValueError(f"Missing varp type for {name!r}")
+            is_long = len(parts) > 2 and parts[2] == "long"
+            if symbol_id in by_id and is_long != (symbol_id in long_varps):
+                raise ValueError(f"Conflicting varp width for {symbol_id}")
+            if is_long:
+                long_varps.add(symbol_id)
+        by_name[name] = symbol_id
+        by_id[symbol_id] = name
+    if required and not by_id:
+        raise ValueError(f"Empty {filename}")
     return by_name, by_id
+
+
+_symbol_maps = cache(read_symbol_maps)
 
 
 def load_sym_names(dumps_path, filename):

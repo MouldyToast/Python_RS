@@ -111,6 +111,14 @@ declared references and compare the full symbol sets separately. Repeat
 the [runtime checks](../plans/cache-readers.md#runtime-acceptance) for
 migrated readers with the new snapshot and clean process state.
 
+For [player variables](../evidence/cache-readers.md#stage-4-verification),
+compare every 2/14 tuple with VarbitComposition (`pr.<init>(Lze;)V`).
+Check 2/16 parent IDs and both symbol maps before starting a world.
+Preserve `varp.sym` long markers even when the packed type is empty.
+Recheck signed reads, wire widths, first-write order, reset and save
+filters. Use a new world per snapshot. The offline audit reads
+`dump.varbit` independently of the runtime projection.
+
 ## Compare pinned protocol revisions
 
 Run `tools.protocol_diff` from Python_RS with a local rsprox checkout. Both revisions can come from the same rsprox commit when it contains both trees. Use a full Python_RS history for the pinned historical test.

@@ -325,8 +325,7 @@ class HunterPlugin(PluginScript):
         # Ops register on the SHARED multiloc children — the
         # dispatcher resolves the per-player varbit and hands us the
         # child id with the base pit's tile in info x/z.
-        varbit_by_name = {v: k for k, v in getattr(
-            server.varbit_store, "varbit_names", {}).items()}
+        varbit_by_name = server.dumps_loader.varbit_names
         try:
             for pd in hd.PIT_PREY:
                 rp = _RPitPrey(

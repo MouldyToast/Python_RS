@@ -29,7 +29,11 @@ def item_definitions():
 
 @cache
 def loaded_dumps():
-    return DumpsLoader(DUMPS).load()
+    from tools.cache_diff import read_dump_varbits
+
+    loader = DumpsLoader(DUMPS).load()
+    loader.varbit_defs = read_dump_varbits(loader)
+    return loader
 
 
 @cache

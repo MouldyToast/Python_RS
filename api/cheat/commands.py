@@ -407,7 +407,7 @@ def cmd_msg(session, server, args):
 
 def _resolve_var(server, token):
     """token -> ('varp'|'varbit', id). Numeric = varp id; names resolve
-    through DumpsLoader (dump.varp + dump.varbit names)."""
+    through DumpsLoader (varp.sym and varbit.sym)."""
     loader = getattr(server, "dumps_loader", None)
     if token.lstrip("-").isdigit():
         return "varp", int(token)

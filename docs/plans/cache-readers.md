@@ -1,6 +1,6 @@
 # Revision 243 Cache and Definition Reader Migration
 
-**rev243_pure_python · Stage 3 verified · Stage 4 next**
+**rev243_pure_python · Stage 4 varbits verified · Inventory next**
 
 **Goal · Packed definitions with revision-matched symbols.** Keep the full
 [`data/osrs-dumps`](../../data/osrs-dumps) snapshot in Git on every revision
@@ -16,30 +16,25 @@ benchmark tools, protocol redesign and revision upgrades outside this plan.
 
 ## Current checkpoint
 
-**Next · Stage 4, varbits.** Start at
-[VarbitStore._load](../../engine/game/varbits.py). Compare 2/14 with
-the injected constructor, load_names and
-[DumpsLoader._load_varbit_defs](../../api/parsers/dumps_loader.py).
-Reconcile all 19,926 packed tuples with the existing readers. Keep
-`varbit.sym` (19,926 names), `varp.sym` (6,274 names including 118 long
-markers absent from 2/16) and `inv.sym` (1,037 names) as the symbol sources.
-Verify missing and malformed data, bit bounds,
-signed writes, dirty order, resync and saves before consolidating
-runtime readers. Preserve offline comparisons. Then check 2/5 and
-inventory bounds against the [Stage 0 controls](../evidence/cache-readers.md#varbits-and-inventory).
-Repeat matched world trials, tracking [four-worker variation](../evidence/cache-readers.md#js5-matched-costs).
+**Next · Stage 4, inventories.** Start at
+[decode_inv_capacity](../../api/cache/inv_type.py), then trace
+[verify_inv_sizes](../../engine/game/inv.py), character validation and
+the shipyard. Compare 2/5 to InvDefinition and all dump controls.
+Keep every inv.sym mapping. Protect server scope, stack rules, unknown
+IDs and existing saves. Repeat the [variable controls](../evidence/cache-readers.md#stage-4-verification)
+with the combined checks below.
 
 ### Stage 4 continuation prompt
 
 ```text
-Begin Stage 4 of the Revision 243 Cache and Definition Reader Migration
+Complete the inventory responsibility in Stage 4 of the Revision 243 Cache and Definition Reader Migration
 on rev243_pure_python. Follow AGENTS.md, including incremental server
 improvements. Read docs/README.md, docs/plans/cache-readers.md,
 docs/evidence/cache-readers.md and docs/reference/revision-upgrade.md
 in full. Verify the remote branch and preserve work since Stage 3
 (45ac64924ae0840e8f587f01bf38ead863b6252c). Authenticate the latest
 complete r243.zip, named.zip, cache 2796 and matching osrs-dumps tree
-against the evidence. Confirm Stages 1, 2A–2E and 3 remain intact.
+against the evidence. Confirm Stages 1, 2A–2E, 3 and Stage 4 varbits remain intact.
 
 Keep osrs-dumps in Git for every revision. Its symbolic names, ID
 mappings, aliases and necessary symbol metadata are the sole permanent
@@ -51,19 +46,13 @@ Use packed definitions for properties. Retire only proven duplicates.
 Independently verify any necessary non-symbol data absent from the
 cache before retiring its existing source. Report unresolved cases.
 
-Start at engine/game/varbits.py VarbitStore._load. Trace equivalents,
-aliases, callers, registrations, fallbacks, ownership, cache lifetime,
-failure, retry, cancellation and cleanup. Include load_names,
-DumpsLoader._load_varbit_defs, PlayerVarps, dirty tracking, login,
-resynchronisation, persistence and save validation. Start with named
-sources, then confirm owners, descriptors, arithmetic and execution
-order in mappings, direct sources and injected bytecode. Execute the
-original implementations independently wherever possible.
-
-Reconcile 19,926 packed 2/14 tuples, 19,926 varbit names, 6,274 varp
-names and 118 long markers by ID. Check inclusive ranges, signed and
-32-bit boundaries, unknown opcodes, missing IDs, malformed records and
-partial publication. Then check 1,037 packed 2/5 capacities and 1,037
+Start at api/cache/inv_type.py decode_inv_capacity and follow every
+runtime and offline consumer. Verify aliases, registrations, failure,
+retry, interruption, cancellation and cleanup. Start with named sources,
+then confirm direct sources, descriptors, arithmetic and injected code.
+Execute original methods independently wherever possible. Recheck the
+19,926 varbit tuples and names, 6,274 varp names and 118 long markers
+against Stage 4 controls. Check 1,037 packed 2/5 capacities and 1,037
 inventory names separately, INV_SIZES, unknown IDs, defaults, tournament
 registration, temporary and shared inventories, exchange settlement,
 shipyard callers and save bounds. Defer general parameters to Stage 5.
@@ -138,7 +127,7 @@ satisfy a row without a rewrite. Keep one responsibility active at a time.
 | 2D | [Text and signed hashes verified](../evidence/cache-readers.md#stage-2d-verification). Only hidden NPC and item ground slots changed in the packed replay. | `api.cache.text` and `definition_reader` replace duplicate scans, conversions and base action handling. Preserve counted chat, world and inventory rules, credential bytes and packet failures. |
 | 2E | [Binary inventory verified](../evidence/cache-readers.md#stage-2e-verification). Direct object selection rejects bad widths. World membership reads signed types and both optional blocks. | Packet framing and callers share widths and transforms. Keep stream and error contracts, optimised maps, bulk and offline formats. Injected replay, combined populations and both clients passed. |
 | 3 | [JS5 files](../evidence/cache-readers.md#stage-3-verification) and [packed chat](../evidence/cache-readers.md#packed-chat-ownership) verified. All ordered files matched the injected client. Each world uses 10/1/0 without the binary dump. | CacheStore shares one config decode during startup with private projections. Shared inflation and checked splits retire duplicate codecs and unused sizing. PlayerRegistry replaces global chat state. Keep raw delivery, optional CRCs and map profiling. |
-| 4 | Varbits and inventories. Reconcile all 19,926 tuples and 1,037 capacities, missing IDs, names, long markers and save bounds. Defer general inventory parameters to Stage 5. | Reuse the packed readers. Retire duplicate tuples and dump size checks. Share repeated symbol reads while preserving every mapping and long marker. Preserve offline snapshots. |
+| 4 | [Varbits verified](../evidence/cache-readers.md#stage-4-verification). VarbitStore owns 2/14. Runtime shares fresh symbols, including all long markers. Only offline checks parse dump.varbit. | Open inventory capacities. Compare all 1,037 records and names, defaults, registration and save bounds. Retire the duplicate dump size check and preserve offline comparisons. Defer general parameters to Stage 5. |
 | 5 | Enums, structs and parameters. Build on shared 249 widths. Check typed consumers and inventory parameters. Check struct and parameter defaults, quoted symbols, enum order, repeated keys and lookup semantics. | Replace dump value lookups. Keep symbol resolution. Share equivalent typed reads and avoid repeated full splits for single lookups. Preserve the first matching entry where the client uses it. |
 | 5A | DB and world entities. Check schema defaults, unknown types, optional fields, sailing joins, music table 44 and all derived indexes. | Reuse verified projections before releasing DB state. Remove the runtime music text scan and duplicate indexes where equivalent. |
 | 6 | Items, NPCs and scenery. Compare each family separately, including transforms, actions, examines, collision and server-owned overrides. | Migrate callers off parallel text definitions and fallback scans. Avoid duplicate entity graphs. Preserve terrain, scenery, collision and worker optimisations. |
