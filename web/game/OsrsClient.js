@@ -22,6 +22,7 @@ import { InteractionModes } from "./InteractionModes.js";
 import { GroundItemStore } from "./data/ground/GroundItemStore.js";
 import { minMenuSnapshot } from "../rs/cs2/minimenu.js";
 import { MenuTargetType } from "../rs/MenuEntry.js";
+import { applyOverheadChat } from "./ecs/PlayerEcs.js";
 import { normalizePublicChatTextOsrs } from "../rs/chat/ChatText.js";
 import { handleInboundUi } from "../network/serverConnection/handlers/inboundUi.js";
 import { ChatHistoryStore } from "../rs/cs2/ChatHistory.js";
@@ -1536,11 +1537,20 @@ export class OsrsClient {
             return this.enqueueWidgetWork(() => this.gamemodeContentStore.loadFromPayload(packet.payload));
         }
         if (packet.type === "player_public_chat") {
-            return this.enqueueWidgetWork(() => {
-                for (const {name, text} of packet.messages) {
-                    const normalized = normalizePublicChatTextOsrs(text);
-                    if (normalized) this.addGameMessage(normalized, 2, name);
+            // Movement copies the snapshots before queued widget work gets to run.
+            const local = this.getPlayerPosition?.();
+            const lines = [];
+            for (const message of packet.messages) {
+                const text = normalizePublicChatTextOsrs(message.text);
+                if (!text) continue;
+                if (Number.isInteger(message.serverId)) {
+                    const player = local?.serverId === message.serverId ? local : this.visiblePlayers.get(message.serverId);
+                    applyOverheadChat(player, message, text, receivedAt);
                 }
+                lines.push([text, message.name]);
+            }
+            return this.enqueueWidgetWork(() => {
+                for (const [text, name] of lines) this.addGameMessage(text, 2, name);
             });
         }
         if (!packet.type) return this.applyNpcInfo(packet, receivedAt, tick);

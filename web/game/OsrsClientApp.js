@@ -1,3 +1,4 @@
+import { stampPlayerUpdate } from "./ecs/PlayerEcs.js";
 import { getUiRenderMetrics } from "../ui/UiScale.js";
 import { DEVICE_OPTION_AFK_MINUTES } from "./settings/allSettingsClient.js";
 import { handleInboundSync } from "../network/serverConnection/handlers/inboundSync.js";
@@ -289,12 +290,6 @@ function startLogin(credentials, remember) {
     login.show("connecting", "Connecting to server…");
 }
 
-function stampPlayerUpdate(position, receivedAt) {
-    if (position.forcedMovement) position.forcedMovement.receivedAt = receivedAt;
-    if (position.action) position.action.receivedAt = receivedAt;
-    return position;
-}
-
 function handleGameMessage(message, remember) {
     switch (message.type) {
         case "logout_response":
@@ -321,9 +316,10 @@ function handleGameMessage(message, remember) {
         case "tick": {
             handleInboundSync(message, osrsClient.clientState);
             const receivedAt = performance.now();
-            if (message.position) currentPosition = stampPlayerUpdate(message.position, receivedAt);
+            if (message.position) currentPosition = stampPlayerUpdate(message.position, receivedAt, currentPosition);
             if (message.players) {
-                visiblePlayers = message.players.map(player => stampPlayerUpdate(player, receivedAt));
+                visiblePlayers = message.players.map(player =>
+                    stampPlayerUpdate(player, receivedAt, osrsClient.visiblePlayers.get(player.id)));
                 osrsClient.visiblePlayers = new Map(visiblePlayers.map(player => [player.id, player]));
             }
             const npcEcs = osrsClient.npcEcs;
@@ -386,6 +382,7 @@ function closeSession(socket, failure) {
     renderer.resetFollowFocal();
     currentPosition = undefined;
     visiblePlayers = [];
+    osrsClient.visiblePlayers.clear();
     visibleNpcs = new Map();
     sceneryVars = {};
     walking = false;

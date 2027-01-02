@@ -61,6 +61,13 @@ def encode_move_speed(speed):
     return bytes(((128 - speed) & 0xFF,))
 
 
+def chat_pattern(colour, pattern):
+    if 13 <= colour <= 20:
+        length = colour - 12
+        return bytes(pattern or ())[:length].ljust(length, b"\x00")
+    return b""
+
+
 def encode_chat(chat, codec):
     text, colour, effect, pattern = chat
     buf = JagBuf(capacity=96)
@@ -71,8 +78,7 @@ def encode_chat(chat, codec):
     buf.p1_alt3(len(huffman))
     buf.pdata_alt2(huffman[::-1])
     if 13 <= colour <= 20:
-        length = colour - 12
-        buf.pdata(bytes(pattern or ())[:length].ljust(length, b"\x00"))
+        buf.pdata(chat_pattern(colour, pattern))
     return buf.to_bytes()
 
 

@@ -66,7 +66,14 @@ class PlayerFrame:
             masks.write_flags(buf, flags)
             buf.pdata(data)
             if self.observer.browser_chat_updates is not None and flags & masks.EXT_CHAT:
-                self.chat.append({"name": player.username, "text": player.pending_chat[0]})
+                text, colour, effect, pattern = player.pending_chat
+                self.chat.append({
+                    "serverId": player.local_index,
+                    "allocation": self.registry.allocation(player.local_index) if self.registry else 0,
+                    "name": player.username, "text": text,
+                    "colorId": colour & 255, "effectId": effect & 255,
+                    "pattern": list(masks.chat_pattern(colour, pattern)),
+                })
         return buf.to_bytes()
 
     def _pass(self, buf, indices, stationary, write):

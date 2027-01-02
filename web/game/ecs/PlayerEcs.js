@@ -8,6 +8,30 @@ export function getLevel(player) {
 // Forced-movement offsets are relative to the synced tile and timed in 20 ms cycles.
 const CLIENT_CYCLE_MS = 20;
 
+export function getOverheadChat(player, cycle) {
+    const chat = player?.overheadChat;
+    return chat && cycle < chat.endCycle ? chat : undefined;
+}
+
+export function stampPlayerUpdate(position, receivedAt, previous) {
+    if (position.forcedMovement) position.forcedMovement.receivedAt = receivedAt;
+    if (position.action) position.action.receivedAt = receivedAt;
+    if (previous?.overheadChat && previous.serverId === position.serverId &&
+        previous.allocation === position.allocation) {
+        const chat = getOverheadChat(previous, Math.floor(receivedAt / CLIENT_CYCLE_MS));
+        if (chat) position.overheadChat = chat;
+    }
+    return position;
+}
+
+export function applyOverheadChat(player, message, text, receivedAt) {
+    if (!player || player.serverId !== message.serverId || player.allocation !== message.allocation) return;
+    player.overheadChat = {
+        text, colorId: message.colorId, effectId: message.effectId, pattern: message.pattern,
+        endCycle: Math.floor(receivedAt / CLIENT_CYCLE_MS) + 150,
+    };
+}
+
 export function startForcedMovement(previousPosition, snapshot, now) {
     const move = snapshot.forcedMovement;
     const decodedAt = move.receivedAt ?? now;

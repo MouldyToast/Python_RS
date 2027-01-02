@@ -106,7 +106,10 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
         for player in (sender, nearby, distant):
             player.encode_tick()
         sender.clear_pending()
-        expected = {1: [{"name": "Sender", "text": "Café!"}]}
+        expected = {1: [{
+            "name": "Sender", "text": "Café!", "serverId": 1, "allocation": 1,
+            "colorId": 14, "effectId": 1, "pattern": [1, 35],
+        }]}
         self.assertEqual(sender.browser_chat_updates, expected)
         self.assertEqual(nearby.browser_chat_updates, expected)
         self.assertEqual(distant.browser_chat_updates, {})

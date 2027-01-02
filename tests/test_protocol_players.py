@@ -117,7 +117,10 @@ class PlayerUpdates(unittest.TestCase):
         self.assertEqual(view._high_res_set, {1})
         self.assertFalse(any(view.stationary))
         self.assertEqual(view.encode_tick(), expected.encode_tick())
-        self.assertEqual(view.browser_chat_updates, {1: [{"name": "Test", "text": "Hello"}]})
+        self.assertEqual(view.browser_chat_updates, {1: [{
+            "name": "Test", "text": "Hello", "serverId": 1, "allocation": 1,
+            "colorId": 0, "effectId": 0, "pattern": [],
+        }]})
 
     def test_after_cleanup_new_observer_only_gets_persistent_state(self):
         self.other.set_sequence(1234, 5)

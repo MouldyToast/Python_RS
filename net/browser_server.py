@@ -628,6 +628,8 @@ def browser_player_position(session, now, game=None, observer=None):
         target = values.get(1075, -1)  # revision 243 playertarget
         position["combatTargetPlayerIndex"] = -1 if target == -1 else target & 0x7ff
     info = session.player_info_state
+    registry = getattr(info, "registry", None)
+    position["allocation"] = registry.allocation(info.local_index) if registry else 0
     prayer = getattr(info, "overhead_icon", None)
     if prayer is not None and prayer >= 0:
         position["headIconPrayer"] = prayer

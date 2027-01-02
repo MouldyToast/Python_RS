@@ -275,8 +275,19 @@ without rebuilding the script graph for every key.
   on 162:59 and scrollbar 162:560 (31 → 32–37), repeated arrows, track click 3109, thumb drag,
   first and last visible glyphs and world wheel outside. Suppress the browser context menu across
   title, world and widget surfaces. [Chromium tests](../../tests/test_web_chat_cs2.py) cover input and repaint.
-- The relay accepts public type 0. NPC overhead text and social CS2 queries do not establish
-  player overhead chat, autochat, private, friends or clan messaging.
+- Public type 0 follows the committed player mask (0x2000). PlayerUpdateManager.readPlayerMaskUpdate
+  (`db.ak`) calls PlayerSlot.applyOverheadChat (`cf.ay`). The high byte selects colour,
+  the low byte effect and colours 13–20 carry 1–8 pattern bytes. The server sends
+  ordinary player type and no autochat, consistent with OpenRune MessagePublicHandler.
+  The [observer projection](../../net/player_resolution.py) preserves the speaker slot
+  and allocation. No extra chat packet or local echo is needed.
+- [PlayerEcs](../../web/game/ecs/PlayerEcs.js) carries the line across snapshots for
+  150 client cycles of 20 ms, following CacheEntryComparator.updateOverheadCycle_Bt
+  (`rc.bt`) and [TSPS PlayerSyncManager](https://github.com/RSPSApp/tsps/blob/c4a10936a05cd799ab19f63c9cb515bdc9688a7c/client/game/sync/PlayerSyncManager.ts).
+  Bind before movement copies the actor. Queue history separately. Removal, slot
+  reuse and logout drop the association. Check [movement and replacement](../../tests/test_web_overhead_chat.mjs)
+  alongside [observer inclusion](../../tests/test_web_browser_ticks.py).
+  Autochat, private, friends and clan messaging remain separate.
 
 ### Keyboard ownership
 
