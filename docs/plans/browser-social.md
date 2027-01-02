@@ -13,21 +13,20 @@ independent. **Stage 1 is active.**
 
 ## Current checkpoint
 
-**1B · Server authorization.** Start with handle_message_private in
-api/social/social.py. Require the sender to list the target. An ignored
-sender gets the offline response without an echo. Check 49, the saved
-varp behind 13674, 21/66 and packed 924 before and after login. Verify
-against the injected client, TSPS and OpenRune with both gateways. In
-1C keep presence mode-based even for ignored viewers and retain the
-separate boarding restriction. Browser PM composition remains later.
+**1C · Presence.** Start at send_social_login in api/social/social.py.
+Reproduce the 1B trace first. Alice lists Dora M, who reconnects with
+private Off. Dora receives 66 02 while Alice still receives an online 29.
+Compare native FriendSystem and OpenRune snapshots with TSPS projections.
+Initial rows and changed edges need per-viewer worlds. Use the recipient
+mode without the ignore restriction for presence alone. Preserve the
+separate PM and boarding checks. Verify rapid transitions, authoritative
+login, incremental ignores and observer failures on both transports.
 
 The [reference](../reference/browser-social.md) supplies raw owners, descriptors,
 packet fields, existing callers and comparator rules for every item below.
 Use the [comparison revisions](../evidence/browser-social.md#inputs) and
 [packed callers](../evidence/browser-social.md#packed-call-sites) alongside it.
-The order below moves enforcement into Stage 1. Private Off already leaks
-through native traffic and packed setup can undo the setting. Waiting for a
-working browser sender would expose both failures to another client.
+Keep server enforcement independent of the later browser PM writer.
 
 ## Baseline and decisions
 
@@ -35,12 +34,12 @@ working browser sender would expose both failures to another client.
 |---|---|
 | Ordinary public type 0 | Verified within overhead A–C scope. Keep observer selection, allocation, history, timing, projection, effects, filters, clipping and reuse |
 | Native lists, PM and persistence | Working basic framing, delivery, echo, offline response, list save and restore. Partial validation, single-world presence, no previous names produced |
-| Server authority | Incorrect. Off and nonfriend delivery, hidden presence, unsaved modes, incomplete validation, incomplete ignore refresh. Both clients affected |
+| Server authority | PM gates verified. Hidden presence, list validation and ignore refresh still open |
 | Browser contacts | Partial change-only `chatContacts` for public/history. Duplicated access via disconnected VM fields. 3600 is a zero fallback. Native 74/29/121 discarded |
 | Friends and ignores | 429 mounts and prompts open. Valid rows, readiness, notifications, sort, friend transmit, switch receiver and mutations unavailable. 432 and row scripts exist behind missing dependencies |
 | Private history | Generic storage, script layout, colours, split and feedback exist. 69/6 dropped. No private decoder, duplicate ring, arrival or authoritative echo integration |
 | Composition | Packed prompt and keyboard partially usable. No 3609, 5009, browser private send or native bridge writer. No evidence for separate arbitrary recipient UI |
-| Preferences | 49/21/66 working transport. Private varbit inconsistent. Client display and server enforcement separate |
+| Preferences | 49/21/66 and private varbit round trip verified. Public and trade persistence still open. Client display and server enforcement separate |
 | Shared consumers | Friend dot priority implemented but data inaccessible and predicate incomplete. Menu scripts present, broken at relation tests. Preserve team/channel/clan fallbacks |
 
 Keep one authoritative server relation and preference state per account and
@@ -129,18 +128,10 @@ and `CentralSocialClientPackets`. Use 162/429/432 and 925/123/127 as readers.
   case scans without changing file keys. Native collision and reconnect
   probes and WebGL name vectors agree. Ambiguous owners remain unavailable.
   The server has no previous-name source. Preserve supplied client aliases.
-- [ ] **1B · Server authorization and preference round trip.** Start at
-  `api/social/social.py` `handle_message_private`. Trace `is_visible_to`,
-  `handle_set_chatfiltersettings`, `SocialPersistence`, login varps, 113,
-  184 and 924. Apply target mode and ignore before 69. Validate native 49
-  alongside browser validation. Keep 21/66, 13674 and restored preference
-  consistent before UI setup with one durable source. Remove unchecked
-  sends, contradictory defaults and routine cleartext PM logging. Compare
-  27/69/6/119 for On, Friends both directions, Off, ignored, self, offline,
-  unknown, malformed and blank. Verify no prohibited bytes reach the
-  recipient and 924/relogin never relaxes Off. Enforce the confirmed sender-list
-  and offline-style ignore policy. Failed writes must
-  not leave a permissive fallback. Stop before presence publication.
+- [x] **1B · Server authorization and preference round trip.** The registered 27 handler
+  gates delivery and echo. Both routes validate 49. Saved chat_filter_clan
+  restores 13674 before UI setup. Native reconnect and WebGL 924 retain
+  Off without a second preference or cleartext PM log.
 - [ ] **1C · Presence and list protocol.** Start at `api/social/social.py`
   `send_social_login`. Migrate add, delete, mode, ignore, both login
   directions and logout to consistent per-viewer visibility. Preserve
@@ -380,9 +371,9 @@ and `closeSession`. Follow `resetSession`, `resetWidgetSession`, native
 ## Stage 1 continuation prompt
 
 ```text
-Continue Stage 1 only of docs/plans/browser-social.md on rev243_pure_python.
-Follow AGENTS.md independently for 1B–1D. Start with api/social/social.py
-handle_message_private and the linked evidence. Preserve concurrent changes,
+Implement Stage 1C–1D of docs/plans/browser-social.md on rev243_pure_python.
+Follow AGENTS.md independently for 1C–1D. Start with api/social/social.py
+send_social_login and the linked evidence. Preserve concurrent changes,
 overhead A–C and the complete revision-matched osrs-dumps symbolic tree
 including aliases, ID mappings and metadata under 7ef6e808. Verify both
 clients, full suites, four logins and live multi-account controls. Update

@@ -38,6 +38,7 @@ from net.player_info import PlayerInfoState
 from net.native_client_r243 import LoginRejected, NativeClientR243
 from net.rebuild import npc_build_base
 from net.protocol_defs_r243 import ServerProt
+from net.social_codecs import valid_filters
 from net.session_codecs import LoginDisplay, decode_active_world
 
 logger = logging.getLogger(__name__)
@@ -1071,7 +1072,7 @@ async def relay_input(ws, native, session, game, widget_actions=None):
             continue
         if message.get("type") == "chat_filter":
             modes = [message.get(key) for key in ("publicMode", "privateMode", "tradeMode")]
-            if all(type(mode) is int and 0 <= mode <= limit for mode, limit in zip(modes, (4, 2, 2))):
+            if valid_filters(modes):
                 await native.set_chat_filter_settings(*modes)
             continue
         if message.get("type") == "chat":

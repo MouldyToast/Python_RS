@@ -21,6 +21,7 @@ Packet layouts and bindings live in net.social_codecs and net.protocol.
 
 import logging
 
+from api.config.refs import varbits, varps
 from api.social.identity import Contacts, SocialNames, display_key
 from net import social_codecs as wire
 from net.protocol import register_social_handler
@@ -79,6 +80,16 @@ def _next_pm_counter() -> int:
 #  Login initialisation — OpenRune writeCentralSocialSnapshot
 # ===================================================================
 
+def restore_private_filter(session, saved_varps):
+    """Read the saved preference before packet 66, ahead of the general varp overlay."""
+    if not saved_varps or varps.chat_filter_clan not in saved_varps:
+        return
+    pv = session.varps
+    pv.set_varp(varps.chat_filter_clan, saved_varps[varps.chat_filter_clan])
+    mode = pv.get_varbit(varbits.chat_filter_private)
+    get_social(session).private_filter = mode if mode in (0, 1, 2) else 2
+
+
 def send_social_login(session, send):
     """Send the social-init packet sequence at login.
 
@@ -96,7 +107,7 @@ def send_social_login(session, send):
 
     Packet order (matches OpenRune commit bbf8e6a31):
         1. FRIENDLIST_LOADED
-        2. CHAT_FILTER_SETTINGS_PRIVATECHAT(0)
+        2. CHAT_FILTER_SETTINGS_PRIVATECHAT(restored mode)
         3. UPDATE_FRIENDLIST (with entries if any)
         4. UPDATE_IGNORELIST (with entries if any)
     """
@@ -206,62 +217,44 @@ def handle_ignorelist_del(session, name, players_dict):
 
 def handle_message_private(session, message, players_dict):
     name, huff_data = message
+    key = display_key(name)
+    if not key or not huff_data:
+        return
     codec = getattr(session.player_info_state, "huffman", None)
     if codec is None:
-        logger.warning("PM received but huffman codec not loaded")
         return
     try:
-        text = codec.decode(huff_data)
-    except Exception as e:
-        logger.warning(f"[{session.username}] PM huffman decode failed: {e}")
+        text = codec.decode(huff_data).strip()[:255]
+    except (IndexError, ValueError):
+        logger.warning("Malformed private message")
+        return
+    if not text:
         return
 
-    text = text.strip()[:255]
-    logger.info(f"[{session.username}] PM → {name!r}: {text!r}")
-
-    # Find the target session
+    if not get_social(session).friends.has(key):
+        _send_social_message(session, "Please add that player to your friends list first.")
+        return
     target = _find_session_by_name(players_dict, name)
-    if target is None or _owner_key(session) is None:
+    if target is None or target is session or not is_visible_to(target, session):
         _send_social_message(session, "That player is not online.")
         return
-
-    # Check if the target has us on their ignore list
-    target_social = get_social(target)
-    if target_social.ignores.has(_owner_key(session)):
-        # Silently drop — sender still gets echo (OpenRune behavior)
-        _send_pm_echo(session, name, text, codec)
-        return
-
-    # Deliver to the target
-    counter = _next_pm_counter()
-    _send(target, *wire.private(session.username, WORLD_ID, counter, 0, text, codec),
-          f"PM_RECV(from={session.username})")
-
-    # Echo back to sender (MessagePrivateEcho)
-    _send_pm_echo(session, name, text, codec)
+    _send(target, *wire.private(session.username, WORLD_ID, _next_pm_counter(), 0, text, codec),
+          "PM_RECV")
+    _send(session, *wire.echo(target.username, text, codec), "PM_ECHO")
 
 
 def handle_set_chatfiltersettings(session, filters, players_dict=None):
-    if filters is None:
+    if not wire.valid_filters(filters):
         return
-    public_filter, private_filter, trade_filter = filters
-    logger.info(f"[{session.username}] chat filter: "
-                f"public={public_filter} private={private_filter} "
-                f"trade={trade_filter}")
-
-    social = get_social(session)
-    social.private_filter = private_filter
-
-    _send(session, *wire.filters(public_filter, trade_filter), "CHAT_FILTER_ECHO")
-    _send(session, *wire.private_filter(private_filter), "CHAT_FILTER_PRIVATECHAT_ECHO")
+    public, private, trade = filters
+    session.varps.set_varbit(varbits.chat_filter_private, private)
+    get_social(session).private_filter = private
+    _send(session, *wire.filters(public, trade), "CHAT_FILTER_ECHO")
+    _send(session, *wire.private_filter(private), "CHAT_FILTER_PRIVATECHAT_ECHO")
 
 
 def _send_social_message(session, text):
     _send(session, *wire.game_message(text), "SOCIAL_MSG")
-
-
-def _send_pm_echo(session, recipient, text, codec):
-    _send(session, *wire.echo(recipient, text, codec), f"PM_ECHO(to={recipient})")
 
 
 def _send_full_ignore_snapshot(session):

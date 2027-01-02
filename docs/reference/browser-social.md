@@ -2,10 +2,9 @@
 
 [Implementation order](../plans/browser-social.md) · [Replays, pins and gaps](../evidence/browser-social.md) · [Shared input](webgl-interfaces.md#chat-and-keyboard-input)
 
-This describes the baseline identified in the replays. **The server already speaks the
-native social protocol.** The WebGL gateway consumes the feed without forwarding five
-packet types. Separately, the native server can deliver private text and presence to
-ineligible clients. A missing chat line on screen says nothing about disclosure on the wire.
+The native server checks private message eligibility. Presence still needs per-viewer
+updates. The WebGL gateway consumes five packet types without forwarding them.
+Always compare wire receipt and screen output separately.
 
 ## Current ownership
 
@@ -23,9 +22,16 @@ ineligible clients. A missing chat line on screen says nothing about disclosure 
    persistence segment preserves unknown fields, retaining malformed containers
    under unresolved keys. The server has no historical display-name source.
    Never derive a previous name from a login alias.
-   Empty state omits the segment. `private_filter` defaults to 0 and is never serialized.
-   Public and trade are echoed without storage here. Distinguish the later
-   `apply_varps` pass over the login baseline from social persistence.
+   Empty state omits the segment. The only durable private setting is
+   chat_filter_private (13674, packed parent chat_filter_clan 1054, bits
+   13–15). restore_private_filter reads the saved value before 66 even
+   without a social segment. Missing defaults to On, invalid modes to Off.
+   Login replays the field after reset before mounts, excludes the parent
+   from the default baseline and reconciles after the full overlay. This
+   preserves adjacent fields and unchanged nonzero settings across saves.
+   Public and trade retain their login defaults. During play the validated
+   handler updates the varbit and session mode before echoing 21/66. The
+   ordinary dirty flush carries the parent. No extra per-tick writer.
 3. [PlayerInputProcess](../../engine/process/player_input_process.py) handles the login gate
    and bounded input batch. [Protocol](../../net/protocol.py) binds `_SOCIAL` via
    `register_social_handler` and `_register_decoded`. [Codecs](../../net/social_codecs.py)
@@ -109,11 +115,14 @@ These indicate coverage of parts of a path, never full UI acceptance.
 
 Names use `decode_name`, which strips and also accepts an unterminated whole payload.
 PM requires a terminator. The native writer reserves two bytes, writes the recipient
-and compressed text, backfills body length and enqueues once. A missing codec or
-failed Huffman decode logs and drops. A bad recipient delimiter fails before the
-handler, subject to the input failure/logout policy. Python strips decoded text and
-slices to 255 code points, with no second blank check. The server logs clear names
-and PM text at info level. Avoid retaining message bodies in routine diagnostics.
+and compressed text, backfills body length and enqueues once. Missing delimiters
+raise the existing input error and cause logout. Missing codec or text,
+failed Huffman decode and blank trimmed text drop before
+delivery. Diagnostics omit the body. Keep the existing 255 code point
+limit. Only after passing the sender-list, online, self, identity and
+target visibility gates does a successful write of 69 lead to 6 with
+the target's displayed spelling. A raw 27 cannot change the sender's
+mode. Packed 681 can explicitly send 49 before 5009.
 
 ### Server to client
 
@@ -129,7 +138,7 @@ only the indicated native UI forms today.
 | UPDATE_FRIENDLIST | 29 S jo.bg | Repeat to frame end. u1 equal to 1 enables previous-name merge, Z current, Z previous, u2 world, u1 rank, u1 properties, if world positive then Z world name, u1 platform, i4 flags, finally Z note for every row | `friends` at login, add and presence. Incremental merge, sort, ready even when empty, invalidate and transmit. Dropped. P |
 | UPDATE_IGNORELIST | 121 S jo.ep | Repeat u1 kind, Z current. Exactly 4 removes without sending. Otherwise bit 0 enables merge, then Z previous, Z note | `ignores` emits only kind 0. Incremental merge and invalidate, no ready transition. Dropped. P |
 | MESSAGE_PRIVATE | 69 S jo.cq | Z sender, u2 world, u3 counter, u1 player type, H text | `private` → recipient ring and history 3 or 7. Dropped. P,H |
-| MESSAGE_PRIVATE_ECHO | 6 S jo.ab | Z recipient, H text | `_send_pm_echo → echo` → type 6. No ID or crown. Dropped. P,H |
+| MESSAGE_PRIVATE_ECHO | 6 S jo.ab | Z recipient, H text | `echo` → type 6. No ID or crown. Dropped. P,H |
 | CHAT_FILTER_SETTINGS | 21 fixed 2 jo.aa | u1 negated public, u1 trade | `filters` → `chat_filter_settings` → `applyChatFilter` assigns VM modes, marks chat. P,C,T |
 | CHAT_FILTER_SETTINGS_PRIVATECHAT | 66 fixed 1 jo.cs | u1 private | `private_filter` → `chat_filter_private` → same JS path. Raw enum lookup can be null. P,C,T |
 | MESSAGE_GAME | 119 B jo.em | smart type, u1 hasName, if 1 Z name, Z text | `game_message` for failures and other systems. `decodeMessageGame → addGameMessage` works. Missing named-sender ignore check before history. [Game messages](../../tests/test_web_game_message.mjs) |
@@ -402,8 +411,8 @@ matter. A database or separate service is unnecessary for this local server.
 | Login and presence | `sendSnapshot` projects visibility, `restorePanel`/`showPanel` restore 429/432 via 6516 | `CentralSocialClientPackets.kt` writes 74/66/29/121 with previous display names, real worlds and later presence | Initial zero worlds then unconditional reveals, even for hidden players. Compute per-viewer initial world and changed edges only |
 | Names and list edits | `handleRelationAction` resolves `typedAccount`. Relations validate and use fixed 200/100 | `FriendListAddHandler`, `FriendListDeleteHandler` and ignore equivalents call central. `CentralSocialMessages.kt` includes missing, self, duplicate, full and privacy failures | Clean-key duplicates and self rejected, conflict/nonexistent still possible, flat 400 each, misses silent. Validate independently of the UI. Use actual account membership. Current 400 matches the login flag, not both modes |
 | Ignore refresh | Complete projected lists | Successful ignore deletion requests a full social snapshot including 29 | `_send_full_ignore_snapshot` emits 74/121 alone. Use an incremental row and explicit removal, or a complete ready sequence with deletion reconciliation |
-| Filters | `setChatFilters` updates modes, 13674 and affected viewers | `SetChatFilterSettingsHandler` awaits success then echoes 21/66. Blank and failed requests are distinct | Browser checks integer ranges 0–4/0–2/0–2, native accepts arbitrary bytes. No social save of modes or watcher refresh. Restore before scripts and publish the effective setting once |
-| PM eligibility | `handlePrivateMessage` requires sender lists target. `canReceivePrivateMessageFrom` requires target visibility and no ignore. Offline-style denial. Off sender changed to Friends | `MessagePrivateHandler` trims to 255, passes sender crown. Service ignores blank input. Only Ok echoes. Ignored produces nothing, Failed uses social feedback | No sender-list, self or target-mode gate. Canonical target ignore suppresses 69 but sends 6. Missing recipient gets 119. Reject forbidden delivery before constructing 69. A service result named Ignored does not prove a particular ignore-list policy |
+| Filters | `setChatFilters` updates modes, 13674 and affected viewers | `SetChatFilterSettingsHandler` awaits success then echoes 21/66. Blank and failed requests are distinct | Both routes validate integer modes 0–4/0–2/0–2 with valid_filters. Private mode restored before scripts. Watcher refresh pending |
+| PM eligibility | `handlePrivateMessage` requires sender lists target. `canReceivePrivateMessageFrom` requires target visibility and no ignore. Offline-style denial. Off sender changed to Friends | `MessagePrivateHandler` trims to 255, passes sender crown. Service ignores blank input. Only Ok echoes. Ignored produces nothing, Failed uses social feedback | Sender must list target. Hidden, missing, ignored or ambiguous listed recipient gets the same 119 offline response to sender, no 69/6. Friends requires mutual membership |
 | PM content | `deliverPrivateMessage` normalizes server-side with 160 limit, custom 3/6, no native duplicate key | `writeCentralPrivateMessage`, hour-seeded atomic counter and server-supplied crown | Python starts a process-global counter at 0, increments modulo 24 bits, skips internal 0 then adds world modulo 24 bits. First wire value 2 on world 1. No session persistence. Crown always 0. Inspect reconnect, wrap and simultaneous worlds before changing allocation. Native client owns decoding and normalization |
 | Public and trade | Separate public recipient tests and trade settings | Filter handler transports all three preferences | Public is ordinary observer-mask traffic with client display and ignore checks. Trade filter affects packed history. No evidence that mode 49 alone enforces all gameplay trade requests. Do not conflate private eligibility with either |
 
@@ -420,7 +429,7 @@ explicitly describes anyone. Construction also has an unavailable visit option.
 Neither checks the list. Preserve these separate gameplay choices pending
 an instance or housing decision.
 
-The only production users found for `is_visible_to` are the two checks in
+PM and both invitation checks use `is_visible_to`. See
 [sailing boarding](../../content/skills/sailing/sailing_gangplank.py).
 They exclude ignored viewers. TSPS `isVisibleTo` uses mode and friendship
 alone for presence. Python's login, add and logout paths currently bypass

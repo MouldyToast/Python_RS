@@ -13,6 +13,7 @@ from net.protocol import encode_varp_reset
 from engine.process.player_post_tick_process import write_actor_updates
 from net.player_registry import PROTOCOL_CAPACITY
 from net import player_codecs as player_packets
+from api.social.social import get_social, restore_private_filter
 from api.config.refs import varbits, varps as _v
 from api.npc.npc_info import NpcInfoState
 from api.account.character.quest_completion_varps import QUEST_COMPLETION_VARPS
@@ -85,6 +86,9 @@ def send_login_packets(session, bus=None, *, write=None):
     _send(*encode_varp_reset())
     pv = session.varps
     pv.reset()
+    private = get_social(session).private_filter
+    if private:
+        pv.set_varbit(varbits.chat_filter_private, private)
     pv.set_varp(_v.date_minutes, epoch_minute())
     pv.set_varbit(varbits.side_journal_tab, 1)
     pv.set_varbit(4609, 1)  # side_transparency — dark opaque side panel
@@ -362,6 +366,7 @@ class PlayerLoginProcess:
 
         if loaded_save is not None:
             self.account_loader.apply_entity(session, loaded_save)
+            restore_private_filter(session, loaded_save.get("varps"))
 
         send_login_packets(session, bus=self.bus, write=session.writer.write)
         await session.writer.drain()
@@ -369,6 +374,8 @@ class PlayerLoginProcess:
         sync_run_varp_login(session)
 
         session._login_varp_baseline = dict(session.varps.varps)
+        # The private preference was restored early, so it is never a template default.
+        session._login_varp_baseline.pop(_v.chat_filter_clan, None)
 
         if loaded_save is not None:
             await self._restore_settings(session, loaded_save)
@@ -381,6 +388,9 @@ class PlayerLoginProcess:
 
     async def _restore_settings(self, session, loaded_save):
         self.account_loader.apply_varps(session, loaded_save)
+        # A corrupt saved mode must not reappear when the other parent bits are restored.
+        if _v.chat_filter_clan in (loaded_save.get("varps") or {}):
+            session.varps.set_varbit(varbits.chat_filter_private, get_social(session).private_filter)
         for prot, payload, desc in session.varps.flush_changed():
             send_packet(session, prot, payload, desc)
         await session.writer.drain()

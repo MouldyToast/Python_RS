@@ -346,3 +346,32 @@ and saved references cost about 35.6 KB excluding source strings. The
 startup index retains keys, never sessions. No new tick callback, queue
 or redraw. The existing gateway pair of tuples and minimap set remain
 until native list consumption.
+
+### Authorization and preferences
+
+TSPS main refreshed to `14c8bca5204c77b5f3aa7a9905c281724dd77367`.
+Only quest changes since the earlier comparison. Same original client,
+OpenRune, rsprox and DAT2. Feed 21 ff01 and 66 00, 01, 02 into the
+injected packet loop. 5000/5016 read 1 and 5005 moved from −1 to 0, 1,
+2. Pushing 1, 2, 1 into 5001 produced 49 010201. Packed 924 calls
+113:374–380, which invokes 184 on disagreement with 13674.
+
+Replay the [registered packet cases](../../tests/test_protocol_social.py).
+With Alice and Cara listing Bob-J and only Cara listed back, Friends
+delivered to Bob-J from Cara alone. Off rejected Cara before and after
+native reconnect. On with Alice ignored still accepted Cara and denied
+Alice. Check 119 on denial and absence of 69 and 6. A missing delimiter disconnected the bad client without delivery.
+Truncated text and whitespace did not deliver. On the rendered account
+set 1/2/1, replay 924 and repeat after two mobile reconnects without a
+contact segment. The first 66 carried 02 both times. Alice still received a
+positive world 29 when Dora M logged in while Off. This is a separate
+presence leak tracked in 1C. Compare VM, packed field, server mode and
+failed native send each time. Stage 1 does not include a browser writer.
+
+For Alice → Bob-J with the injected Huffman sample, count payload bytes,
+excluding framing. Before and after, allowed 69/6 used 28/22 bytes.
+Off went from the same disclosure to only 119 (29 bytes). CPython 3.12,
+best of three batches of 500 handler calls with packet capture in place
+of sockets, allowed 57.6 → 58.7 µs, Off 57.3 → 28.1 µs. A changed nonzero
+mode adds the ordinary six-byte parent payload when dirty. No new idle
+scan, redraw loop, queued callback or retained account object.

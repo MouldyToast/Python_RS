@@ -18,8 +18,15 @@ def decode_private(payload):
     return name, bytes(payload[end:])
 
 
+def valid_filters(modes):
+    return modes is not None and len(modes) == 3 and all(
+        type(mode) is int and 0 <= mode <= limit
+        for mode, limit in zip(modes, (4, 2, 2))
+    )
+
+
 def decode_filters(payload):
-    return tuple(payload[:3]) if len(payload) >= 3 else None
+    return tuple(payload) if len(payload) == 3 else None
 
 
 def loaded():

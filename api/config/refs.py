@@ -1077,6 +1077,7 @@ class varps:
     bank_locked_slots = 4611
     bank_viewcontainer_obj = 4385
     canoeing_menu = 675
+    chat_filter_clan = 1054
     chat_filter_assist = 1055
     depositbox_requestedquantity = 1794
     farming_tools = 615
@@ -1174,6 +1175,7 @@ NON_PERSISTENT_VARPS = frozenset((varps.option_run, varps.date_minutes, varps.mu
 
 class varbits:
     """Player varbits (osrs-dumps/symbols/varbit.sym)."""
+    chat_filter_private           = 13674
     shop_quantity                 = 6348
     # settings
     settings_category             = 9656
