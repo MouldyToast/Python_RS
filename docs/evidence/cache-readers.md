@@ -11,6 +11,7 @@ supersedes the short smart, packed integer and chat prefix findings.
 [Stage 3](#stage-3-verification) supersedes the JS5 file and chat source findings.
 [Stage 4](#stage-4-verification) supersedes the variable and inventory reader findings.
 [Stage 5](#stage-5-verification) supersedes the enum, struct and parameter findings.
+[Stage 5A](#stage-5a-verification) supersedes the original DB findings.
 Other definition comparisons come from the Stage 0 audit of
 `ed7c04add5d256ae9dda3ef2cab7a28c0485560f`.
 Migration of non-symbol dump reads remains open. The [runtime boundary](../plans/cache-readers.md#runtime-boundary)
@@ -2609,8 +2610,8 @@ groups together after validating symbols and the stored kinds.
   getDefaultValue (`ps.ax(B)Ljava/lang/Object;`). For each of 256 final
   bytes, test string and long selection through `if.al(IB)Laae;` and
   aaj.aj. The array has 220 entries. Only 36 selects a string. Share
-  49, 56, 71, 110, 115, 116 and 213 with the DB reader. Leave its separate
-  36/42 string rule and allowlist unchanged. Out-of-range final types
+  49, 56, 71, 110, 115, 116 and 213 with the DB reader. See the
+  [DB type replay](#db-rows-and-schemas) for the type 42 correction. Out-of-range final types
   fail at client lookup and are rejected during server load.
 - All 2,784 definitions matched the JVM including 1,612 empty records,
   862 integer and 310 string defaults and 64 cleared flags. Check all
@@ -2790,6 +2791,184 @@ released the world and store. Post-stop RSS includes allocator retention.
 As in [Stage 2E](#timing-investigation), [Stage 3](#js5-matched-costs)
 and Stage 4, map, loader, GC and allocator effects vary independently.
 Do not infer a startup gain, a four-worker regression or Windows timing.
+
+## Stage 5A verification
+
+### DB rows and schemas
+
+Repeat the [input checks](#inputs-and-reproduction) against Stage 5
+at 3a2de552. D2 verification, all 2,499 named files, injected JAR,
+mapping pins, cache and the full 11,434-file Git dump tree matched.
+Keep all of [the revision symbols](../reference/revision-upgrade.md#revision-symbols).
+No mapping was generated or retired.
+
+Trace the high-confidence named constructors to the original
+[DB loaders](#client-evidence). Check Interpreter.handleDbOpcode
+(`px.cr(ILbm;ZI)I`, 7502 and 7503) and DBRowConfig.getColumnValues
+(`aaf.iq(Laaf;II)[Ljava/lang/Object;`). Exclude the null-only aaf.ax.
+An explicit empty row column suppresses schema fallback. Preserve the
+server distinction between unavailable fields and caller-selected
+fallbacks. Do not synthesise CS2 stack values in the repository.
+
+Use a default-package JVM probe on the [independent split](#independent-file-replay).
+Pass each original Buffer, file ID and −1 to aaf and aas. Check end
+offsets, getTableID(), aaf.ac, aas.aj and aas.ac. For row type vectors
+pass a second buffer through hs.aj with two arrays of the declared
+size and compare the entire flattened value array to the first read.
+Regroup in tuple-major order. Check each view field against the row
+first, then its schema. Compare file order independently of column
+slot order.
+
+- Invoke jp.ax on count 1 and each type 0–220 with eight ff bytes and
+  zero. Follow if.al → aaj.aj → aae.fc. Only 36 reads text. The seven
+  [long types](#packed-structs-and-parameters) read signed i8. Other
+  non-null slots read signed i4, including 42. The previous text
+  fixture used 42 for the empty string. Keep that check using 36
+  alongside signed 42. No real DB field used 42. Reject null slots
+  (50, 123–208, 210–211, 215–216 and 218–219) and out-of-range types
+  at the type smart, even without values. The independent
+  [browser dispatch](../../web/rs/config/db/ScriptVarType.js) also
+  treats 42 as text. Recheck its typed-value reader with the signed
+  fixture before using such a field in the browser.
+- Row opcode 3 and schema opcode 1 each allocate fresh column slots.
+  Check the declared count after masking the schema default bit only.
+  Duplicate row values replace earlier values. A new schema type block
+  retains the independently allocated default array. Repeating a type
+  without a new default keeps the old value. Check the
+  [synthetic vectors](../../tests/test_packed_db.py) with both constructors.
+  The old server merged blocks, lost repeated defaults and admitted
+  out-of-bounds slots and suffixes. Reject incompatible retained types
+  and bytes beyond the stop as server validation. Preserve the signed
+  [bounded table ID](#packed-fields-and-packet-ownership) and missing −1.
+- All 17,249 rows, 274 schemas, 99,425 tuples and 129,949 values
+  matched. All 269 populated indexes agreed. Tables 17, 169, 183,
+  240 and 268 are schema-only. Checked 79,675 row fields, 37,946
+  inherited defaults and 98,619 absent fields. Zero missing, extra
+  or changed. Compare dbrow.sym and dbtable.sym both ways with headers.
+  Split dbcolumn.sym on tabs, then numeric paths on colons. Verify
+  each column and tuple position, symbolic path, reverse mapping and
+  type annotation. All 2,380 paths matched across 25 packed types.
+  Keep the composite namespace separate from simple integer IDs.
+
+[DbRepository](../../api/cache/db_repository.py) supplies ordered immutable
+row indexes to table views, part, facility and dock joins. Reuse an index
+only for the same source tuple in one repository. Duplicate or misplaced
+identities fail before publication. The 164 stats and 166 boat lookups
+are shared, as is 176 for facilities and appearance. Keep semantic ID,
+geometry, quest, widget, port, sea, chart, NPC, loc, crew, reward and
+shop indexes separate from row IDs. Preserve the three catalogue views
+(32 shops, 337 stock rows, 48 currencies), ordered multi-currency costs
+and [all sailing projections](../reference/sailing.md#catalog-and-saved-state).
+The server releases the temporary DB after building its consumers.
+The views hold selected rows without retaining that owner.
+
+At the [OpenRune pin](../../AGENTS.md#setup-and-reference),
+Omnishop.RawDbRow uses the row then the table default. OmnishopScript
+checks the active shop, selected stock and funds before applying
+payments. Python retains the existing fixed-price and sailing checks.
+The general shop script supplies no authority for authored ship layouts,
+quest gates, XP or timing. Keep the server supplements and the separate
+script migration. The weapon attack importer remains an offline DB text
+consumer. The Slayer reference is provenance only.
+
+### Stage 5A combined checks
+
+Repeat the [Stage 5 controls](#stage-5-combined-checks). Compare the
+physical walk with the three pinned digests and the server projections
+with Stage 5. The 488,228 sectors, 23 references, 121,759 groups and
+779,097 ordered files matched. No differences in the nine config
+projections, table order, catalogues, 4,891 multilocs, both selector
+sets, all 15 sailing fields or either settings list. Compare all ordered
+enums, structs and parameters with the JVM independently.
+
+Start the Java replay only after closing the split input. An early
+attempt at the script tail ended at 10,303 scripts. Replaying the
+completed file with explicit process exit produced the Stage 5 oracle
+byte for byte. The constructors consumed 173,701 config records.
+The same four [widget suffixes](#combined-regression-checks) remained
+among 27,208 records. The independent walk agreed on 10,330 scripts,
+757,499 instructions and 28,804 strings. Original buffer methods
+consumed 48,545,792 tiles and 5,069,551 raw placements.
+
+Check default installation from the verified ZIP, all 25 files,
+reuse, explicit selection and the browser manifest. Damage and repair
+2/5, 8, 11, 14, 34, 38, 39 and 72 in a disposable installation.
+HTTP failure, retry, warm reuse, exclusions, clipped range and executor
+cleanup passed. Inject a missing group, OSError, CancelledError and
+KeyboardInterrupt on each of 2/8, 11, 34, 38, 39 and 72 during startup.
+All 24 failures discarded the scoped index, closed the handles and
+preserved the previous symbol resolver. Both [pinned protocol reports](../reference/revision-upgrade.md#compare-pinned-protocol-revisions)
+retain the existing manual codec and minimap review items.
+
+On a fresh dump root without migrated data, reject opens before
+imports. Use a local key, temporary saves and four workers. Require
+one startup read per migrated config group and all 2,964 maps.
+NativeClientR243 reached (3222,3218,0) twice, including returning
+Play, restored bank slot 1409 and negative long 5754, and handled
+malformed then valid public chat. Check 3,003 alternating XOR
+responses, handler drain, file closure and weak release of game and
+store. Use the full suite with the pinned rsprox checkout and the
+separate four-login journey. Linux automation only.
+
+The first DB run ended during discovery after a skill callback error.
+The focused callback passed. First login also lost the Chromium renderer
+twice under memory pressure. The host OOM counter advanced during one
+crash. After releasing the Java replay and staging on disk, focused
+first login passed. On the final DB build, all 2,830 Python and 648
+Node checks passed with zero skips. The separate first, Play, Escape
+and mobile sequence passed in 144.1 s. No timeout or assertion changed.
+
+### Stage 5A matched costs
+
+Use [the Stage 5 process controls](#stage-5-matched-costs) with CPython
+3.12.16 and hash seed 42. In a scoped config index time one construction
+and the median of seven more, then retain a new result under tracemalloc.
+Take medians across three processes per build. Times in ms, traced bytes.
+
+| Component | First | Repeated | Live | Peak |
+|---|---:|---:|---:|---:|
+| Stage 5 DB | 295.37 | 296.14 | 30,194,497 | 35,009,392 |
+| Checked DB before scalar path | 333.49 | 327.71 | 27,058,145 | 31,873,040 |
+| Final DB | 277.61 | 360.85 | 27,058,145 | 31,873,040 |
+
+The DB construction samples include the new checks. Slotted records
+save 3,136,352 traced bytes. Measure join indexes separately from the
+initial repository. They are created only on demand and expire with
+their last consumer. No retained global cache. Replaying 17 index
+requests retained 870 entries across the views. Unique indexes fell
+from 17 to 13 and live bytes from 36,732 to 28,788.
+
+The 69,413 single-value columns can avoid two generators without
+changing the tuple shape. Check the spread separately since the final
+first-load samples ranged from 231 to 649 ms and the repeated median
+rose. Alternate Stage 5 and final in ABBA BAAB order in one process
+with the same scoped index. Collect before each construction and drop
+the first of four per block. The remaining twelve per build measured
+286–583 ms (median 338) and 231–584 ms (median 283) respectively.
+No consistent end-to-end speedup established.
+
+Check every gc_probe coverage field and trial_errors in fresh processes.
+Use zero workers and then four twice. For boot use the same key, prices,
+cold pickle and four-worker listener. Seconds and MiB below.
+
+| Build | Sequential | Four workers | Boot / CPU | Prepare / loader | Ready / stopped RSS |
+|---|---:|---|---|---|---|
+| Stage 5 | 16.651 | 19.735, 18.445 | 25.422 / 25.431 | 18.051 / 1.551 | 983.37 / 644.74 |
+| Before scalar path | 17.319 | 20.577, 24.795 | 29.489 / 29.207 | 20.632 / 2.427 | 982.40 / 644.42 |
+| Final DB | 16.761 | 25.818, 23.447 | 35.933 / 33.388 | 21.672 / 3.799 | 982.45 / 643.52 |
+
+Before the scalar path both four-worker trials had eight jobs at peak. Terrain waits rose
+from 0.431 to 1.398 s and GC pauses from 1.172 to 1.418 s. The slower
+trial used 19.202 terrain and 21.725 scenery thread CPU seconds.
+The probe does not instantiate the DB. Preparation and loader changes
+accounted for 3.46 s of the 4.07 s difference between the single boots.
+Final four-worker trials again peaked at eight jobs, with 2.431
+and 1.602 s terrain waits and 1.605 and 1.292 s GC pauses. The
+single final boot spent 25.471 s in preparation and loader alone.
+Raw admission stayed at 13,979,974 bytes. As in [Stage 2E](#timing-investigation),
+[Stage 3](#js5-matched-costs), [Stage 4](#stage-4-cost-controls) and
+Stage 5, separate variability in untouched work from reader costs.
+No worker policy change or Windows performance claim.
 
 ## Binary and JS5 comparisons
 
@@ -3024,28 +3203,9 @@ settings, smithing and emotes. Exercise long defaults and values synthetically.
 
 ### Database, world entities and music
 
-- **Retain [DbRepository](../../api/cache/db_repository.py).** The independent
-  file sets and dump header IDs match for 17,249 rows in 2/38 and 274
-  schemas in 2/39. The repository accepted all records across 269 populated
-  table IDs. Row 3 reads columns to 255 and 4 a little-endian base-128
-  table ID (`ze.mc(Lze;I)I`). Table 1 uses low seven bits for the column,
-  high bit for defaults and 255 to stop. Smart type IDs and tuple counts
-  preserve order. Keep the checked five-byte limit, type allowlist,
-  string types 36/42, signed i4 values, missing table ID −1, immutable
-  projections and file/offset errors. Unknown types abort. Declared column
-  count is discarded, duplicate columns can overwrite, final EOF is unchecked
-  and Stage 2C accepts seven verified long types. Test sparse, empty, defaulted and
-  repeated tuples and the client type dispatch before extension.
-- **Retain [catalogues](../../api/cache/catalog_tables.py) and [sailing
-  joins](../../api/sailing/sailing_content.py).** `read_db_table` validates
-  schema, rows and field shape. `read_catalog_tables(db,39,40,41)` passed
-  shop, stock and currency reference checks. These are DB table IDs, distinct
-  from archive group IDs. Consumers under `api/sailing` include appearance,
-  boat and part definitions, boat shop, cargo, charting, crew, docks,
-  facilities and port tasks. Keep ordered costs, explicit defaults, optional
-  versus required fields and empty schema-only tables. `load_workbench_definitions`
-  cross-checks 2, sound 938 in 4, item params and obj/loc/seq symbols.
-  Preserve the downstream views when the temporary repository goes away.
+See [Stage 5A](#db-rows-and-schemas) for the verified DB dispatch,
+bounds, defaults and shared sailing indexes.
+
 - **Retain the [world-entity projection](../../api/cache/world_entity_repository.py).**
   All 14 IDs in 2/72 match `dump.worldentity`. All loaded and
   `validate_sailing_boat_scenes` passed. Plane 2 is u1, offsets 4–7 signed

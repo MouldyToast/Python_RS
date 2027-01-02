@@ -217,7 +217,7 @@ def load_sailing_boat_parts(db: DbRepository, boats: Mapping[int, SailingBoatDef
     trim_xp = supplemental["trim_xp"]
     flag_materials = frozenset(supplemental["kept_flag_materials"])
     tables = (BOAT_TABLE, FACILITY_STATS_TABLE, *(columns[1] for columns in PART_COLUMNS.values()))
-    rows = {table: {row.id: row for row in db.get_rows(table)} for table in tables}
+    rows = {table: db.rows_by_id(table) for table in tables}
     catalog = {}
     for key, type_id in BOAT_TYPE_IDS.items():
         boat = rows[BOAT_TABLE][boats[type_id].row_id]

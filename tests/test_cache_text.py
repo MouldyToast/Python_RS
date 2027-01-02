@@ -151,10 +151,10 @@ class DefinitionTextTests(unittest.TestCase):
                 self.assertEqual(result["width"] if base == 100 else result.wearpos1, 3)
 
     def test_db_types_and_enum_default(self):
-        values = bytes([2, 36, 42, 1]) + FIELD + b"\0\xff\0"
+        values = bytes([3, 36, 36, 42, 1]) + FIELD + b"\0\x80\0\0\0\xff\0"
         row = self.prefixes(lambda b: load_db_row(3, b), b"\3\1\0" + values)
         schema = self.prefixes(lambda b: load_db_table(3, b), b"\1\1\x80" + values)
-        self.assertEqual(row.columns[0].values, (("€?Ÿ", ""),))
+        self.assertEqual(row.columns[0].values, (("€?Ÿ", "", -2147483648),))
         self.assertEqual(schema, row.columns)
         with (patch.object(enum_type.ArchiveIndex, "parse") as index,
               patch.object(enum_type, "read_group_files") as files):

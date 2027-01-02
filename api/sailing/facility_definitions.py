@@ -266,10 +266,10 @@ def load_sailing_facility_definitions(
         schematics = load_sailing_schematics(db)
     xp = json.loads(_PART_DATA.read_text(encoding="utf-8"))["facility_construction_xp"]
     wind_mote = load_sym_names(_DUMPS, "obj.sym")["captured_wind_mote"]
-    boat_rows = {row.id: row for row in db.get_rows(BOAT_TABLE)}
-    hotspot_rows = {row.id: row for row in db.get_rows(HOTSPOT_TABLE)}
-    facility_rows = {row.id: row for row in db.get_rows(FACILITY_TABLE)}
-    stat_rows = {row.id: row for row in db.get_rows(FACILITY_STATS_TABLE)}
+    boat_rows = db.rows_by_id(BOAT_TABLE)
+    hotspot_rows = db.rows_by_id(HOTSPOT_TABLE)
+    facility_rows = db.rows_by_id(FACILITY_TABLE)
+    stat_rows = db.rows_by_id(FACILITY_STATS_TABLE)
     hotspots_by_type = {}
     referenced_facilities = {}
     facilities = {}

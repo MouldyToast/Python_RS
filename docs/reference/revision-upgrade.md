@@ -152,6 +152,15 @@ keys, server missing values and the browser-only dialogue override.
 [World-local settings](../evidence/cache-readers.md#settings-catalogue-ownership)
 must use the current packed groups even on a warm start.
 
+For [DB rows and schemas](../evidence/cache-readers.md#db-rows-and-schemas)
+replay 2/38 and 2/39 with DBRowConfig and DbTableType. Compare every
+type dispatch slot, ordered tuple, schema default and absent column.
+Recheck dbrow.sym and dbtable.sym both ways and the composite paths and
+annotations in dbcolumn.sym. Compare catalogue and sailing indexes with
+the old snapshot before releasing the repository. Validate type 42
+independently in each client. Recheck [browser types](../../web/rs/config/db/ScriptVarType.js)
+before accepting any new wire type.
+
 ## Compare pinned protocol revisions
 
 Run `tools.protocol_diff` from Python_RS with a local rsprox checkout. Both revisions can come from the same rsprox commit when it contains both trees. Use a full Python_RS history for the pinned historical test.

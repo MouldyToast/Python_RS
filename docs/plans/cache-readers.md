@@ -1,6 +1,6 @@
 # Revision 243 Cache and Definition Reader Migration
 
-**rev243_pure_python · Stage 5 verified · Stage 5A next**
+**rev243_pure_python · Stage 5A in progress · World entities next**
 
 **Goal · Packed definitions with revision-matched symbols.** Keep the full
 [`data/osrs-dumps`](../../data/osrs-dumps) snapshot in Git on every revision
@@ -16,24 +16,23 @@ benchmark tools, protocol redesign and revision upgrades outside this plan.
 
 ## Current checkpoint
 
-**Next · Stage 5A, DB rows and schemas.** Start at
-[_DbBuffer.column_type](../../api/cache/db_repository.py). Trace
-load_db_table, load_db_row and DbRepository through catalogues and sailing.
-Compare type dispatch, declared bounds, duplicate columns, defaults and
-termination against the [client controls](../evidence/cache-readers.md#database-world-entities-and-music).
-Then review world entities and the music table 44 projection separately.
-Repeat the [combined checks](../evidence/cache-readers.md#stage-5-combined-checks)
-and [matched trials](../evidence/cache-readers.md#stage-5-matched-costs).
+**Next · Stage 5A, world entities.** Start at
+[load_world_entity_type](../../api/cache/world_entity_repository.py).
+Compare all fourteen definitions against WorldEntityConfig and verify
+ship, deck and browser consumers. Check file boundaries and shared
+cursor handling. Then migrate music separately before releasing the
+temporary DB. Repeat [combined checks](../evidence/cache-readers.md#stage-5a-combined-checks)
+and [matched trials](../evidence/cache-readers.md#stage-5a-matched-costs).
 Keep the [symbol exception](#runtime-boundary) in every handover.
 
 ### Stage 5A continuation prompt
 
 ```text
-Begin Stage 5A of the Revision 243 Cache and Definition Reader Migration
+Continue Stage 5A of the Revision 243 Cache and Definition Reader Migration
 on rev243_pure_python. Follow AGENTS.md, including incremental server
 improvements. Read docs/README.md, docs/plans/cache-readers.md,
 docs/evidence/cache-readers.md and docs/reference/revision-upgrade.md
-in full. Verify the remote branch, locate both verified Stage 5 commits
+in full. Verify the remote branch, locate the verified DB change
 and preserve subsequent work. Authenticate the latest complete r243.zip,
 named.zip, cache 2796 and matching osrs-dumps tree against the evidence.
 Confirm Stages 1, 2A–2E, 3, 4 and 5 remain intact.
@@ -49,21 +48,16 @@ Use packed definitions for properties. Retire only proven duplicates.
 Independently verify any necessary non-symbol data absent from the
 cache before retiring its existing source. Report unresolved cases.
 
-Start at api/cache/db_repository.py _DbBuffer.column_type. Trace
-load_db_table, load_db_row and DbRepository, all ordered and derived
-indexes, registrations, indirect callers, lifetimes and offline tools.
-Use named sources, then check mapping confidence, owners, descriptors,
-direct calls, null exclusions and injected bytecode. Execute originals
-independently where possible. Compare actual pinned OpenRune gameplay
-scripts and processors. Preserve the existing variable, inventory,
-ordered enum, parameter, struct and settings semantics.
-
-Reconcile all 17,249 rows in 2/38 and 274 schemas in 2/39 including
-269 populated indexes. Check dispatch, signed widths, type 42, long
-types, unknown types, sparse and empty tables, declared counts,
-duplicates, defaults, termination, tuple order, error offsets and
-immutability. Check catalogues 39–41 and every sailing join and
-derived index before releasing the temporary repository.
+Start at api/cache/world_entity_repository.py load_world_entity_type.
+Trace all callers, joins, registrations, indirect consumers, lifetimes
+and offline tools. Use named sources, then check mapping confidence,
+owners, descriptors, direct calls, null exclusions and injected
+bytecode. Execute originals independently where possible. Compare
+actual pinned OpenRune gameplay scripts and processors. Retain the
+verified DB dispatch, table defaults, field origins, ordering and
+shared indexes. Repeat the combined checks including all 17,249 DB
+rows, 274 schemas, 269 populated indexes, catalogues 39–41 and every
+sailing projection alongside earlier stage controls.
 
 Separately verify all 14 world entities in 2/72, optional fields,
 actions, flag 28, ship and deck consumers. Then replay all 893 music
@@ -145,7 +139,7 @@ satisfy a row without a rewrite. Keep one responsibility active at a time.
 | 3 | [JS5 files](../evidence/cache-readers.md#stage-3-verification) and [packed chat](../evidence/cache-readers.md#packed-chat-ownership) verified. All ordered files matched the injected client. Each world uses 10/1/0 without the binary dump. | CacheStore shares one config decode during startup with private projections. Shared inflation and checked splits retire duplicate codecs and unused sizing. PlayerRegistry replaces global chat state. Keep raw delivery, optional CRCs and map profiling. |
 | 4 | [Variables](../evidence/cache-readers.md#stage-4-verification) and [inventories](../evidence/cache-readers.md#packed-inventory-capacities) verified. All 19,926 tuples, 1,037 capacities, 27,237 names and 118 long markers matched. | Share packed tuples and fresh symbol maps. Check player sizes before registration, reuse 2/5 for the shipyard and share save bounds. Only offline comparisons read dump.varbit and dump.inv. |
 | 5 | [Enums](../evidence/cache-readers.md#stage-5-verification), [structs and parameters](../evidence/cache-readers.md#packed-structs-and-parameters) verified. All 47,682 ordered pairs, 20,921 struct values and 2,784 definitions matched. | One split per group replaces dump value reads and the tournament reread. Preserve symbolic views, first client matches, explicit server maps and the shared 249 reader. Both world-local settings lists matched. |
-| 5A | DB and world entities. Check schema defaults, unknown types, optional fields, sailing joins, music table 44 and all derived indexes. | Reuse verified projections before releasing DB state. Remove the runtime music text scan and duplicate indexes where equivalent. |
+| 5A | [DB rows and schemas](../evidence/cache-readers.md#db-rows-and-schemas) verified. All 129,949 values and derived indexes matched. World entities and table 44 remain open. | Share checked row indexes for catalogues and sailing. Keep validated defaults and signed type 42. Remove the runtime music text scan after replay. |
 | 6 | Items, NPCs and scenery. Compare each family separately, including transforms, actions, examines, collision and server-owned overrides. | Migrate callers off parallel text definitions and fallback scans. Avoid duplicate entity graphs. Preserve terrain, scenery, collision and worker optimisations. |
 | 7 | Animation and model data. Verify sequence delays and combat death timing, then frame, model and spot references. Leave client-only formats with their owners. | Replace runtime sequence text scans. Share derived delays and avoid loading full models for ID-only callers. |
 | 8 | Interfaces and CS2. Separate IF1, IF3 and script group zero. Check the [four unread IF3 suffixes](../evidence/cache-readers.md#constructor-and-population-replay). Verify component IDs, listeners, operands, jumps, switches, symbols, execution, settings and sailing gates. | Replace runtime text parsing with verified packed semantics or explicit server rules. Remove retained source text and repeated scans. Check loading and index lifetimes. |

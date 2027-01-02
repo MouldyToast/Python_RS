@@ -1,6 +1,6 @@
 """Revision-243 DB row and table loaders for JS5 config groups 38 and 39.
 
-Column layouts follow TSPS client/rs/config/db at 62775a1694d0 and the injected type table.
+Column layouts follow DBRowConfig, DbTableType and the injected aaj.aj type table.
 """
 
 import struct
@@ -13,22 +13,18 @@ from api.cache.cache_store import (
 )
 from api.cache.definition_reader import DefinitionBuffer, I64, LONG_TYPES
 
-_STRING_TYPES = frozenset({36, 42})
-# TSPS ScriptVarType plus integer-backed types present in the packed 2796 groups.
-_INT_TYPES = frozenset({
-    0, 1, 6, 7, 8, 9, 10, 11, 13, 14, 17, 22, 23, 25, 26, 28, 30, 31, 32,
-    33, 37, 39, 40, 41, 55, 59, 62, 73, 74, 118, 209,
-})
+# Non-null entries in aaj.aj. Only 36 selects a string, including in DB defaults.
+_VALUE_TYPES = frozenset(range(123)) - {50} | {209, 212, 213, 214, 217}
 DbValue = int | str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class DbColumn:
     types: tuple[int, ...]
     values: tuple[tuple[DbValue, ...], ...] = ()
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class DbRow:
     id: int
     table_id: int
@@ -58,55 +54,90 @@ class _DbBuffer(DefinitionBuffer):
         return value - 0x100000000 if value >= 0x80000000 else value
 
     def value(self, type_id: int) -> DbValue:
-        if type_id in _STRING_TYPES:
+        if type_id == 36:
             return self.string()
         return self.integer(I64 if type_id in LONG_TYPES else I32)
 
     def column_type(self) -> int:
         offset = self.offset
         type_id = self.smart()
-        if type_id not in _INT_TYPES and type_id not in _STRING_TYPES and type_id not in LONG_TYPES:
+        if type_id not in _VALUE_TYPES:
             raise self.error(f"unknown script variable type {type_id}", offset)
         return type_id
 
-    def column(self, has_values: bool) -> DbColumn:
-        types = tuple(self.column_type() for _ in range(self.integer()))
-        if not has_values:
-            return DbColumn(types)
+    def typed_values(self, types):
         count = self.smart()
-        return DbColumn(types, tuple(tuple(self.value(type_id) for type_id in types)
-                                     for _ in range(count)))
+        if not types:
+            return ()
+        # Most packed columns are single scalars. Keep the same tuple shape.
+        if count == 1 and len(types) == 1:
+            return ((self.value(types[0]),),)
+        return tuple(tuple(self.value(t) for t in types) for _ in range(count))
+
+    def columns(self, defaults: list[DbColumn | None] | None = None) -> Mapping[int, DbColumn]:
+        schema = defaults is not None
+        limit = self.integer()
+        columns = {}
+        while (setting := self.integer()) != 255:
+            column_id = setting & 127 if schema else setting
+            start = self.offset - 1
+            if column_id >= limit:
+                raise self.error(f"column {column_id} outside declared count {limit}", start)
+            width = self.integer()
+            types = (self.column_type(),) if width == 1 else tuple(self.column_type() for _ in range(width))
+            if not schema or setting & 128:
+                column = DbColumn(types, self.typed_values(types))
+                if schema:
+                    if not defaults:
+                        defaults.extend([None] * limit)
+                    if column_id >= len(defaults):
+                        raise self.error(f"column {column_id} outside default array", start)
+                    defaults[column_id] = column
+            else:
+                # aas replaces types but retains the independent default array.
+                column = defaults[column_id] if column_id < len(defaults) else None
+                if column is None:
+                    column = DbColumn(types)
+                if column.types != types:
+                    raise self.error(f"incompatible default for column {column_id}", start)
+            columns[column_id] = column
+        return MappingProxyType(columns)
+
+    def finish(self):
+        if self.offset != len(self.data):
+            raise self.error("trailing bytes")
 
 
 def load_db_row(file_id: int, data: bytes) -> DbRow:
     buffer = _DbBuffer(data, f"DB row {file_id}")
-    columns = {}
+    columns = MappingProxyType({})
     table_id = -1
     while opcode := buffer.integer():
         if opcode == 3:
-            buffer.integer()  # Declared column count
-            while (column_id := buffer.integer()) != 255:
-                columns[column_id] = buffer.column(has_values=True)
+            columns = buffer.columns()
         elif opcode == 4:
             table_id = buffer.packed_id()
         else:
             raise buffer.error(f"unknown opcode {opcode}", buffer.offset - 1)
-    return DbRow(file_id, table_id, MappingProxyType(columns))
+    buffer.finish()
+    return DbRow(file_id, table_id, columns)
 
 
 def load_db_table(file_id: int, data: bytes) -> Mapping[int, DbColumn]:
     buffer = _DbBuffer(data, f"DB table {file_id}")
-    columns = {}
+    columns = MappingProxyType({})
+    defaults = []
     while opcode := buffer.integer():
         if opcode != 1:
             raise buffer.error(f"unknown opcode {opcode}", buffer.offset - 1)
-        buffer.integer()  # Declared column count
-        while (settings := buffer.integer()) != 255:
-            columns[settings & 127] = buffer.column(has_values=bool(settings & 128))
-    return MappingProxyType(columns)
+        columns = buffer.columns(defaults)
+    buffer.finish()
+    return columns
 
 
 class DbRepository:
+    _indexes = None
+
     def __init__(self, cache: CacheStore):
         self.cache_dir = cache.cache_dir
         try:
@@ -125,6 +156,23 @@ class DbRepository:
 
     def get_rows(self, table_id: int) -> tuple[DbRow, ...]:
         return self._rows_by_table.get(table_id, ())
+
+    def rows_by_id(self, table_id: int) -> Mapping[int, DbRow]:
+        """Share ordered row identities across joins for this repository's lifetime."""
+        rows = self.get_rows(table_id)
+        if self._indexes is None:
+            self._indexes = {}
+        cached = self._indexes.get(table_id)
+        if cached is not None and cached[0] is rows:
+            return cached[1]
+        result = {}
+        for row in rows:
+            if row.table_id != table_id or row.id in result:
+                raise ValueError(f"Cache {self.cache_dir}: table {table_id}, row {row.id}: invalid row identity")
+            result[row.id] = row
+        index = MappingProxyType(result)
+        self._indexes[table_id] = rows, index
+        return index
 
     def get_column(self, row: DbRow, column_id: int) -> DbColumn | None:
         column = row.columns.get(column_id)
@@ -157,7 +205,7 @@ class DbRepository:
                           f"column {column_id}: {message}")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class DbField:
     """A field with its schema and origin preserved, even when it has no value."""
 
@@ -171,7 +219,7 @@ class DbField:
         return self.values[0][0]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class DbTableView:
     """Validated read-only view of a packed table, including schema-only tables."""
 
@@ -194,7 +242,6 @@ class DbTableView:
         if schema.values:
             return DbField(schema.types, schema.values, "default")
         return DbField(schema.types, (), "absent")
-
 
     def scalar(self, row_id: int, column_id: int, *, optional=False):
         field = self.field(row_id, column_id)
@@ -236,12 +283,9 @@ def read_db_table(db: DbRepository, table_id: int,
         if column_id not in schema or schema[column_id].types != types:
             raise ValueError(f"Cache {db.cache_dir}: table {table_id}, column {column_id}: "
                              f"expected column types {types}")
-    rows = {}
-    for row in db.get_rows(table_id):
-        if row.table_id != table_id or row.id in rows:
-            raise ValueError(f"Cache {db.cache_dir}: table {table_id}, row {row.id}: invalid row identity")
+    rows = db.rows_by_id(table_id)
+    for row in rows.values():
         for column_id, column in row.columns.items():
             if column_id not in schema or schema[column_id].types != column.types:
                 raise db._column_error(row, column_id, "row column does not match packed schema")
-        rows[row.id] = row
-    return DbTableView(db.cache_dir, table_id, MappingProxyType(dict(schema)), MappingProxyType(rows))
+    return DbTableView(db.cache_dir, table_id, MappingProxyType(dict(schema)), rows)

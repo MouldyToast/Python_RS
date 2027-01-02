@@ -109,7 +109,7 @@ def load_sailing_dock_definitions(db):
         raise ValueError(f"Cache {db.cache_dir}: missing entries for table {DOCK_TABLE}")
     definitions = {}
     dock_ids = set()
-    quest_rows = {row.id: row for row in db.get_rows(QUEST_TABLE)}
+    quest_rows = db.rows_by_id(QUEST_TABLE)
     for row in rows:
         dock_id = db.require_scalar(row, 0, 0)
         if dock_id in dock_ids:
