@@ -13,6 +13,10 @@ tree `25432444c848b889de45ff1eae7d5c0b80bfc8ad`, branch
 from the client alone. The reference is the supplied injected build. Where
 RuneLite replaces code, a separate uninjected executable path has not been proved.
 
+The extended title and list controls use `6e65e9e2` and `df777d14`.
+The latter includes Stage 5A. The compared browser handlers, native list
+provider and revision symbol tree were unchanged between them.
+
 1. Compare SHA-256 with [cache inputs](cache-readers.md#inputs-and-reproduction)
    and [GPU controls](webgl-controls.md). Verified named.zip `d9a12288`,
    D2 r243.zip `b32fee18`, injected JAR `61a4e006`, mapping methods `e761f263`,
@@ -197,6 +201,71 @@ clearing enabled, and test only synthetic empty or nonempty values.
   replaced the eight cells with empty slots. Cursor index remained 1
   immediately after dispatch.
 
+### Mode and response replay
+
+Repeat [focus and cancellation](#focus-and-cancellation) at 765×503 with
+a fresh preference object, inert callbacks and scheduled-write sink. Use
+`fn.ac` for synthetic characters before advancing the input queue. Stop
+at the state write, without running the socket loop. For submissions set
+`hd.bj` true after binding title resources. Omitting this flag in an
+isolated shell re-enters archive initialization with a null archive.
+
+| Control in Login.loginScreen (`ex.ab`) | Injected result |
+|---|---|
+| Existing via Enter, property 1, no token | With parameter 30 true, parameter 15 modes 2 and 4 gave index 2 and mode 0 gave 38. False gave 40 for all three. |
+| Mode 2, parameter 30 true, properties 4, 1024, 1028 or 33555460 | Index 1 with PvP, high risk, both or the no-save warning respectively. Continue via Enter gave 38 in all four cases. Clicking Continue in 1 also gave 38. Property 65536 alone gave 2 directly. |
+| Inert OtlTokenRequester present, migration flag false | Reset `nv.av` gave 12 when the required terms version exceeded the stored version by one, 10 at equality. Prompt `lr.as` gave 10. No token requested. |
+| Response `bx.az` with mobile disabled then enabled | Code 6 changed from restart to the same fallback as 99. Code 68 stayed on restart in both runs. All selected 9. |
+| Index 4, click 373,263 then type a letter and seven digits | Trust toggled off. Six digits retained. Backspace then Enter left five digits and stayed on 4. A separate six-digit Enter from state 11 cleared the text, selected `eq.ax` and reached state 20. The true branch selects `eq.al`. |
+| Local index 7, letter and two digits | Two cells filled, cursor 2. Delete (101) cleared the empty current cell without moving. Backspace (85) moved to 1 and cleared that cell. Enter with incomplete cells stayed on 7. Clicking 523,251 selected 7. |
+
+DOB validation (`li.ap(I)Z`, guard −676910062) uses strict `ddMMyyyyHH`
+with noon appended. In a UTC JVM, 31 February 2000 and 31 December 1899
+failed. Both 1 and 2 January 1900 passed in this run. The floor (`of.af`)
+retains local time of day when resetting the date to 1 January 1900.
+The displayed “after” date therefore has a time-dependent boundary.
+A 2020 input yielded 8388607 on the younger branch. Leap day 2000 yielded
+−729 and Enter reached 50. Check BCI 4, 339 and 362. No dates were sent.
+
+With both credential fields initially occupied, no stored name, terms
+satisfied, no token and migration flag true, use the [button centres](../reference/browser-entry.md#title-input-and-world-choice)
+and inspect field **presence** after each click.
+
+| Index and input | Next index | Fields still occupied |
+|---|---|---|
+| 1 Cancel, 13 Back | 0 | Neither |
+| 3 retry, 9 retry, 24 OK | 0 | Both |
+| 6 Back (even at x=0), 7 Cancel, 8 Back, 32 Back, 33 Back, 38 login | 2 | Name |
+| 14 Back (reason 0), 34 Back | 2 | Both |
+| 12 Decline | 13 | Both |
+
+At x=382, y=300 missed 13 Back and 301 hit it. Follow `ph.ao` calls
+without opening external pages. Index 0 targets creation, 2 selects
+support by help type, 3 combines launcher and support, 4 opens assistance
+and 5 has a recovery link. External 7 and 32 target DOB, 8 targets
+privacy, and 14 selects appeal, recovery or unpaid balance for reasons
+0/1/2. Those DOB, privacy and restriction actions select 6. Terms,
+privacy and both EULA regions on 12 open links in place. The launcher
+action on 33, 38 and 40 uses `kt.on`. The information links on 38 and
+40 differ (`kt.mt` and `kt.ma`). See [link bounds](#link-hit-regions).
+No account service, external link availability or legal acceptance tested.
+
+Native password paste in `ex.ab` reads the AWT clipboard on modifier
+82/87 with key 67. Only the prefix fitting 20 characters is checked
+against both the character test and `by.du` before any append. Failure
+of a character check selects 3. This is a branch trace. The headless
+JVM had no desktop clipboard. Mute stayed off at 714,453 and 715,452
+then toggled at 715,453. The preference write was isolated from disk.
+
+Send batches of 100 printable characters across four input frames and
+25 to the password field. Typed lengths stopped at 320 and 20. For a
+preference round trip serialize `ci.ax(0)` and pass only the written bytes
+(`ze.ak × −836564043`) to `ci(ze)`. With a six-character synthetic name,
+Hide and mute on, the 29 bytes restored all three. Turning Hide off gave
+23 bytes, no remembered name, Hide off, mute still on. Changing only
+`client.cj` from 1 to 2 did not change either byte sequence. This checks
+the version 13 payload, without touching a user profile.
+
 ### Title dispatch checks
 
 - Scan the 769 injected classes for invocations of Login.setLoginIndex
@@ -344,6 +413,52 @@ click Existing User and press Escape in the username field. Do not log secrets.
   point varies. No unique causal connection to a widget or startup stage
   follows from these results.
 
+### Browser title and cancellation replay
+
+Use the shared browser slot, [cache server](../../tools/profile_terrain_draw.py),
+Chromium 149.0.7827.0 with SwiftShader and a fresh 765×503 context.
+Grant clipboard access only to the isolated test context, paste generated
+printable text and clear it afterwards. Record active id, hidden flags,
+lengths, checkboxes and message types. Route /game locally with Playwright.
+Hold the greeting, then on separate sockets send protocol 1 revision 243
+welcome, withhold the reply or return synthetic login_error. The first
+probe’s optional route close listener raised `KeyError('code')` in
+Playwright for a code-less close. Removing that observer and repeating
+the sequence exposed the page result without that observer error. No application
+or browser flag change was needed for this error.
+
+| Action | Result |
+|---|---|
+| Initial title, then focus Existing and press Enter | Initial focus was body. Focused button activation opened the form on username. This differs from [unfocused Enter](#matched-title-and-input-replay). |
+| Empty Enter, Tab, Tab, Shift+Tab | Username, password, Remember, password. The browser followed DOM focus order. |
+| Paste 25 characters in each field, Escape, Back | Lengths 20 and 25 before and after Escape. Back kept the name, emptied the password and focused Existing. |
+| New User then Back | Selected all 20 name characters, switched autocomplete to new-password and returned focus to New User. Existing uses current-password. |
+| Seed remembered name, reload, Existing, uncheck, submit | Password focused on open. Connecting took focus and the password input emptied. |
+| Escape before welcome, then repeat after Signing in | Zero login messages on the first socket, one on the second. Both showed title with focus on body. Name input and hidden connecting label stayed populated. |
+| Reject the next login then reload | Form returned with password focused and empty. The stored name survived both cancellations and rejection. Reload restored the checkmark. |
+| Throw SecurityError on localStorage access | Started empty, allowed mute toggling, submitted and returned to the form on rejection. |
+
+Compare the fire canvas twice 230 ms apart. It changed normally, stayed
+hidden and unchanged under reduced motion, then resumed. Exactly one
+canvas was present each time. Mute's aria-pressed changed from false
+to true, persisted on reload and started false with storage denied.
+These are UI and storage observations, without audio output verification.
+An isolated [LoginState](../../web/game/login/LoginState.js) map also
+confirmed save, remove and denied-storage defaults independently.
+
+**Live storage and re-entry.** On `df777d14` use the [same-page fixture](#same-page-and-account-changes)
+with temporary saves, four CPUs, one Chromium page and real loopback
+connections. Compare stored and typed names case-insensitively, recording
+only equality and presence. Turn mute on and check Remember before a
+fresh login. After login_ok and after logout the saved name matched.
+Uncheck and submit an incorrect password. After login_error the old
+name was still stored. Successful unchecked retry with Welcome and Play
+removed it. Logout left it absent. A different fresh account with Remember
+checked stored the new name. At the observed world and logout boundaries
+the password field was empty and mute remained on. One fire canvas was
+hidden during play and visible again at both title returns. There was
+no page crash. This checks UI lifetime separately from server admission.
+
 ### Runner diagnosis and entry control
 
 The follow-up used `ae7047439807b81e1be7cf8f91d927ff26744b98`
@@ -467,6 +582,107 @@ and dispatching its logout button.
    still succeeded. This is a reproducible script gap, separate from
    renderer loss, and proves neither populated rows nor a working hop.
 
+
+### List readiness and controller lifetime
+
+Feed the injected client a pending UrlRequest (`acq.ak`), then its completed
+bytes with status 200. Use `cp.br(ILbm;ZB)I` with guard 37 and empty
+stacks except for opcode inputs. Use an inert callback recorder and the
+unchanged [private list encoder](../../net/world_list.py) on loopback.
+
+- 6500 returned readiness 0 while pending and retained the handle. A
+  truncated two-byte completion logged a decode exception, returned 0 and
+  cleared it. Supplying the private list next returned 1, cleared the
+  request and posted WorldListLoad. 6501 produced integer stack
+  `[1,1,0,0]` and string stack `[Python_RS,127.0.0.1]`. 6506 with id 1
+  agreed. 6502 at end and 6506 for a missing id gave `[-1,0,0,0]` and
+  two empty strings. A valid zero count returned 1 then the same end
+  marker without a last-row event.
+- Encode three synthetic rows (id, flags, location, population) in order
+  (4,1,1,−1), (2,4,0,1981), (3,1,7,10). Enumeration gave 2,3,4.
+  6507 with inputs `[1,0,0,0]` yielded 3,2,4 and `[1,1,0,0]` gave 2,3,4.
+  OFF sorted last both ways. The script sort direction differs from
+  [title sorting](#selector-input-replay).
+- Check asset readiness (`wg.ao`, guard 1825896263) with the packed set
+  and one substitution at a time. Full set passed, missing star array
+  and three arrows failed. An empty star array or a null first radio
+  element passed. The second length test checks arrows again. No damaged
+  sheet was found in 2796. Readiness alone cannot validate every sprite.
+- Bind [packed selector assets](#selector-images-and-flags) on a new
+  controller before `wf.sv`. Pending gave false and completion true.
+  Open via `wf.at`. Category bits available were 0,1 and locations 0,1,7.
+  Toggle Main, PvP, Main, PvP via `wm.al` and reapply `wo.ab` after
+  each. Rows were 3,4 then 2,3,4 then 2 then 2,3,4. With PvP selected,
+  polling a ready controller skipped a second completed request. Forcing
+  `wo.ac` on that same object with the private list left no matches until
+  the filter cleared. This forced refresh isolates state retention.
+- For the normal path set `cg.dy` with assets ready, supply the three
+  rows and click 382,276 on index 34 through `ex.ab`. Select PvP and
+  compact, then Escape. The controller reference cleared and credentials
+  reopened at 2. A fresh controller with the private response and title
+  click 9,455 showed row 1, no selected category, compact false. Escape
+  again cleared the reference. Calling `wf.iw` alone misses the disposal.
+- Resolve category with `ke.al`. The seasonal Deadman composite 603979776
+  wins first, even for all bits set. Otherwise first matching nonzero
+  mask in order wins, with Main as fallback. Masks in order are 4 PvP,
+  2048 Hardcore, 536870912 permanent Deadman, the composite, 33554432
+  Special, 1073741824 Leagues, 256 Speedrunning, 134217728 Fresh Start
+  and 65536 Public Beta. Both 65540 and 536870916 resolved to PvP.
+  `wo.ac` clears Fresh Start from the available category choices.
+- Enumerate the 1,024 masks formed by membership and the nine individual
+  category bits (split 603979776 into 536870912 and 67108864). Check
+  category priority and the independent beta bit. For each mask test
+  locations 0 and 1, all four membership toggle pairs, all four subsets
+  of those locations and all four subsets of the resolved category
+  and its successor modulo ten. `wm.ab` agreed with the intersection
+  rule in 131,072 cases, accepting 36,864. Empty category and location
+  sets mean unrestricted. Disabling both membership types excludes all.
+- Call `pp.aa` with private row 1, matching membership and properties.
+  Host was 127.0.0.1, id 1, beta false. Modes 0 and 2 gave game/JS5
+  43594/443 and 40001/50001 respectively, each posting WorldChanged.
+  On a beta-bit change the bytecode calls `xm.ap(I)V` at 579 before
+  `client.ap()V` at 582. Reload closes resources, reopens cache with
+  the selected suffix (`xm.ap` 294) and reaches state 0 at 409. This
+  branch is a trace only. Neither a live host change nor an external
+  launcher's persistence policy was exercised.
+
+### Packed list consumers
+
+Extend the [listener replay](#world-switcher-listener) across archive
+12. Decode 10,330 scripts, excluding group 0 (two bytes, no valid script
+footer). Compare integer opcodes, invoke targets and callback assignments
+against the [revision names](../../data/osrs-dumps/symbols/clientscript.sym).
+For archive 3, 25,272 of 27,208 files decoded in WidgetLoader. 1,932
+lacked the IF3 marker and 19:19, 272:4, 415:70 and 428:4 had trailing
+data. The decoded onLoad matches for 747 were 69:0 and 821:1. This
+does not exclude dynamic bindings or other formats.
+
+| Script and PC | What consumes the result |
+|---|---|
+| 747 at 133 | Ready calls 7269 at 156 and clears the timer at 160. Otherwise 162–184 installs 841. Browser execution stops before either path. |
+| 841 at 0 | Poll 6500 again. Pending returns at 28. Success clears the timer at 7 and invokes 7269 at 27. |
+| 7269 → 7271, 892, 7329 | Set the title, draw via PC 49 and finish setup. 761, 891 and 7272 also call 892. |
+| 892 at 145–199 | Ten 6507 sort sites. Specific rows use 7296 (6506 at 11). Country groups use 7273. |
+| 7273 at 20 and 196 | Start and advance via 7297 and 7298 (6501 and 6502 at 12). The three list wrappers call 7299. Follow 961 and 7295 through filtering to 960 at 70, 125 and 182. |
+| 6916 and 6918 | Separate Fresh Start consumers. 6916 uses 6500/6507/6501/6502 at 0/13/36/97. 6918 uses 6506 at 13. No direct 6511 in the parsed scripts. |
+
+**Current world.** Invoke `pr.bu(ILbm;ZB)I` for 3318 with guard −1
+and world 1. The stack received 1. Check the branch at BCI 1498–1506
+back to 1407 and `client.cj` at 1428. Calling handler 3318 from
+[registerClientOps](../../web/rs/cs2/handlers/ClientOps.js) with a
+recording pushInt returned 301. Script 7271 joins the number to the
+current-world label at 33–38. Script 960 compares it to local 5 at
+4–6 and 157–159 for the row and colour. Ten more scripts read 3318
+directly (123, 125, 127, 435, 1658, 2290, 4399, 5257, 5923, 6269).
+The discrepancy is observable at the handler. The earlier 6500 failure
+blocks a claim about the displayed heading in this browser path.
+
+Script 960 also assigns 970 to controls at 123 and 155. For 970 the
+browser leaves logout to the originating widget action instead of issuing
+a second request from opcode 5630. Compare [logout tab](../../content/interfaces/logout_tab.py)
+and [action dispatch](../../net/browser_widget_actions.py) for group 69
+close (5) and logout (25). These actions do not demonstrate a destination
+transfer or establish that a list row can be used to hop.
 
 ### Independent controls
 

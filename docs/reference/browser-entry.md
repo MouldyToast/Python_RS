@@ -247,14 +247,21 @@ cursor index unchanged on return to credentials. [Injected dispatch](../evidence
 found no internal entry to 5. Preserve the distinction between retained
 code and an available service.
 
-After warnings, parameter 15 modes 2 and 4 select the credential helper.
-Other modes select 38 or 40 according to the migration flag (parameter 30).
-The credential helper itself can still redirect. [Proxy configuration](../../main.py)
+Without a warning, parameter 15 modes 2 and 4 select the credential
+helper. Other modes route through migration (38 or 40 according to
+parameter 30). A warning changes this decision. On index 1, Continue
+and Enter use the token path if available. Otherwise both call `gb.an`
+even in mode 2. For example, a PvP warning can lead to 38 where ordinary
+Existing User reached 2. The [mode and response replay](../evidence/browser-entry.md#mode-and-response-replay)
+also distinguishes Back paths that retain both fields (14 and 34) from
+those clearing the password (6, 7, 8, 32, 33 and 38). Mobile changes
+the response to code 6 and disables local DOB entry.
+[Proxy configuration](../../main.py)
 rewrites 12 and 17, leaving 15 and 30 dependent on the supplied config.
 The [matched replay](../evidence/browser-entry.md#matched-title-and-input-replay)
 chooses a branch explicitly. See also [link hit regions](../evidence/browser-entry.md#link-hit-regions).
 
-The above is a draw and dispatch inventory. It does not establish that every
+This inventory covers drawing and dispatch. It does not establish that every
 index can be reached from Python_RS or that each external link still works.
 
 Browser [createLoginRenderer](../../web/game/login/LoginRenderer.js) uses
@@ -283,6 +290,16 @@ account-management, terms, OTP, DOB or response-index renderer was found.
 The [DOM controls](../evidence/browser-entry.md#browser-observations)
 confirm keyboard and logo differences. Preserve local registration, password
 manager access, keyboard accessibility, responsive layout and gesture rules.
+
+[Chromium focus replay](../evidence/browser-entry.md#browser-title-and-cancellation-replay)
+distinguishes unfocused title Enter from normal focused-button activation.
+Tab from password reaches Remember. Connecting Escape closes the socket
+and returns to the title with focus on body. The name and hidden connecting
+label retain text. Unchecking Remember leaves the saved name through
+cancellation and rejection. The [application handler](../../web/game/OsrsClientApp.js)
+writes or removes it on login_ok. The browser has no native Hide equivalent.
+Reduced motion stopped canvas changes and restoring normal motion resumed
+them with a single canvas. Mute survived reload where storage was available.
 
 **Title lifetime.** WorldEntityInterpolator.updateGameState (`jw.au`)
 retains title resources across the login substates and releases titlebox,
@@ -346,6 +363,16 @@ any browser behaviour. The controller and its sort, page, compact and
 filter settings are discarded on close. The [painted controls](../evidence/browser-entry.md#selector-images-and-flags)
 showed Page 1/1 with the partial last column absent at 43 and 127.
 
+[Readiness and controller replay](../evidence/browser-entry.md#list-readiness-and-controller-lifetime)
+separates pending, malformed, empty and populated results. An asset
+check can succeed with an empty star array or a missing radio element.
+The ready controller skips further polls. Opening a new
+controller after Escape starts with fresh filters. Rows must match any
+selected category as well as the location and membership filters. The first matching category takes
+precedence after the seasonal Deadman test. Thus PvP plus beta can be
+classified as PvP while still selecting the beta cache on a change.
+Changing only the world id left the serialized preferences unchanged.
+
 World.setWorld (`pp.aa`) invalidates membership-sensitive item definitions
 on change, picks deadman, seasonal, speedrunning or UGC logo_hcmain with
 logo fallback, sets host, id, location, properties, beta cache suffix, game
@@ -371,10 +398,21 @@ supply a working browser hop. The [world switcher listener](../evidence/browser-
 on 69:0 reaches unsupported opcode 6500 in packed script 747. Native
 Interpreter.handleWorldListOpcode (`cp.br(ILbm;ZB)I`) polls the same
 World.loadWorlds operation as title selection. Opening the switcher and
-using logout succeeded despite this error. A selector needs a configured source and
-honest availability, a switch needs an authorized destination and orderly
-session transfer, and reconnect needs server support. Only display of
-existing configuration is in scope without those dependencies.
+using logout succeeded despite this error. The [packed consumer trace](../evidence/browser-entry.md#packed-list-consumers)
+shows why the list cannot recover. Both the immediate draw and the
+timer installation follow the failed instruction.
+
+A separate mismatch is hidden behind that failure. Native
+Interpreter.handleClientInfoOpcode (`pr.bu`) returns the configured
+world for 3318. [ClientOps](../../web/rs/cs2/handlers/ClientOps.js)
+returns 301 regardless of configuration. The native proxy sets parameter
+12 to 1. A shared current-world value affects script 7271's heading,
+960's current-row comparison and ten other packed readers. This does
+not establish that any particular row appeared in the browser.
+A selector needs a configured source and honest availability. A switch
+needs an authorized destination and orderly session transfer. Reconnect
+needs server support. Without those dependencies, only display of
+existing configuration is in scope.
 
 ## Authentication, initial packets and failure
 
@@ -707,10 +745,11 @@ improvement are preservation decisions.
 | T1 · S1 | Incorrect · high | E4 qx.ar/ex.ab → createLoginRenderer keyboard dispatch | Enter at title and Escape in form failed observed routes. No meaningful performance cost | Implement local routes without double submit or trapping assisted input. |
 | T2 · S4 | Missing · high | E4 gu.al/qx.ar → SHOW_CLIENT_LOGO false, loadTitleLogo default only | Absent identity and variant cue, unnecessary phase | Derive supported variant from configuration. Verify fallback assets. |
 | T3 · S4 | Partially matching · high | E4 qx.ar → assets, titleScene and style.css | Wide mirror exists. Box, button and mute geometry, cursor, text and clipping differ. Resize can repaint | Compare logical baselines, hit edges, motion and mute. Retire impossible selector after coverage. |
-| T4 · S4 | Missing · high | E4 ex.ab → LoginState and form only remember after success, no hide | Exposed username and stale remembered choice possible | Verify clearing and masking on form, connection and shared machines. Preserve local rules. |
+| T4 · S4 | Missing · high | E4 ex.ab → LoginState and form only remember after success, no hide | Name retained on cancellation. A rejected login leaves the saved name in storage after unchecking | Verify clearing and masking on form, connection and shared machines. Preserve local rules. |
 | T5 · S5 | Browser-specific requirement · high | E4 nv.av/lr.as → openForm handles local creation and ordinary sign-in | No account portal trip. Local validation differs | Retain local creation and autocomplete. Never redirect local credentials to external accounts. |
 | T6 · S5 | Missing · high | E4/E6 bx.az → LOGIN_ERRORS and show(form) flatten failures | No distinct retry, restriction or help presentation. Repeated attempts possible | Cover emitted codes first. Gate OTP, terms, recovery, migration, DOB and launcher paths on actual services. |
 | W1 · S6 | Missing · high | E5 wf.sv/wo.ac → main native provider only | No title control. In-game 69:0 reaches unsupported list opcode 6500 | Bind only truthful configuration. Verify failure, empty list, keyboard and actual row states. |
+| W3 · S6 | Incorrect · high | E5 pr.bu → registerClientOps MAP_WORLD returns 301 against configured world 1 | Wrong title or current-row styling possible after W1. Twelve packed readers | Verify the configured source and all readers with the interface owner before any change. Display remains blocked by W1. |
 | W2 · S7 | Missing · high | E5 pp.aa/client.jz → fixed sendLogin, no selectable hop route | No host switch, warning, membership refresh or beta cycle | Require real routing and transfer first. Persistent selection open. |
 | L1 · S5 | Browser-specific requirement · high | E6 client.ie → sendLogin/authenticate/NativeClientR243.connect | Extra bridge and login_ready barrier, different checksum and timeout boundaries | Preserve packet and account compatibility. Verify slow, partial and stale socket paths. |
 | L2 · S7 | Missing · high | E6/E9 client.ie/xf.bg → closeSession and handle_game_login reject continuation | Disconnect requires a fresh build | Keep clean return. Require independently supported reconnect before exposing retry-as-resume. |
