@@ -1,19 +1,21 @@
 """Revision 243 friends, ignores, chat filters and private messages."""
+from api.cache.text import decode_cp1252, encode_string, read_string, replace_supplementary
 from net.packet_framing import JagBuf
 from net.protocol_defs_r243 import ServerProt
 
 
-def _jstr(name):
-    return name.encode("latin-1", "replace") + b"\0"
-
-
 def decode_name(payload):
-    return payload.split(b"\0", 1)[0].decode("latin-1", "replace").strip()
+    # Friend and ignore requests also accept the whole payload without a NUL.
+    try:
+        name, _ = read_string(payload, 0)
+    except ValueError:
+        name = decode_cp1252(payload)
+    return name.strip()
 
 
 def decode_private(payload):
-    end = payload.index(0)
-    return payload[:end].decode("latin-1", "replace"), bytes(payload[end + 1:])
+    name, end = read_string(payload, 0)
+    return name, bytes(payload[end:])
 
 
 def decode_filters(payload):
@@ -39,12 +41,12 @@ def friends(names, world_id=0, world_name="", platform=0, *, added=False):
     data = bytearray()
     for name in names:
         data.append(int(added))
-        data.extend(_jstr(name))
+        data.extend(encode_string(name))
         data.append(0)  # Previous name
         data.extend(world_id.to_bytes(2, "big"))
         data.extend(b"\0\0")  # Rank and properties
         if world_id > 0:
-            data.extend(_jstr(world_name))
+            data.extend(encode_string(world_name))
             data.append(platform)
             data.extend(bytes(4))  # World flags
         data.append(0)  # Notes
@@ -53,17 +55,17 @@ def friends(names, world_id=0, world_name="", platform=0, *, added=False):
 
 def ignores(names):
     # The existing plugin always sends a complete snapshot.
-    return ServerProt.UPDATE_IGNORELIST, b"".join(b"\0" + _jstr(name) + b"\0\0" for name in names)
+    return ServerProt.UPDATE_IGNORELIST, b"".join(b"\0" + encode_string(name) + b"\0\0" for name in names)
 
 
 def private(sender, world_id, counter, crown, text, codec):
-    header = (_jstr(sender) + world_id.to_bytes(2, "big")
+    header = (encode_string(sender) + world_id.to_bytes(2, "big")
               + (counter & 0xffffff).to_bytes(3, "big") + bytes([crown & 255]))
     return ServerProt.MESSAGE_PRIVATE, header + (codec.encode(text) if codec is not None else b"")
 
 
 def echo(recipient, text, codec):
-    data = _jstr(recipient) + (codec.encode(text) if codec is not None else b"")
+    data = encode_string(recipient) + (codec.encode(text) if codec is not None else b"")
     return ServerProt.MESSAGE_PRIVATE_ECHO, data
 
 
@@ -79,14 +81,11 @@ def game_message(msg, msg_type=0, name=None):
 
 def game_message_packets(text):
     """Keep the existing 200-character word splits within the VAR_BYTE limit."""
-    text = str(text)
-    chunks = []
+    text = replace_supplementary(str(text))
     while len(text) > 200:
         cut = text.rfind(" ", 100, 200)     # prefer a word boundary
         if cut == -1:
             cut = 200
-        chunks.append(text[:cut])
+        yield game_message(text[:cut])
         text = text[cut:].lstrip()
-    chunks.append(text)
-    for chunk in chunks:
-        yield game_message(chunk)
+    yield game_message(text)

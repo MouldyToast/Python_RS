@@ -5,6 +5,8 @@ Equivalent to rsprot's JagByteBuf.
 import struct
 from io import BytesIO
 
+from api.cache.text import encode_string, read_string
+
 
 class PacketBuffer:
     """A byte buffer that supports RuneScape's custom read/write methods."""
@@ -107,13 +109,16 @@ class PacketBuffer:
 
     def gjstr(self) -> str:
         """Read null-terminated string."""
-        chars = []
-        while True:
-            b = self.g1()
-            if b == 0:
-                break
-            chars.append(chr(b))
-        return "".join(chars)
+        start = self._buf.tell()
+        data = self._buf.getvalue()
+        try:
+            value, end = read_string(data, start)
+        except ValueError as error:
+            # Match repeated g1 reads, including a seek past EOF.
+            self._buf.seek(max(start, len(data)))
+            raise BufferError("Buffer underflow") from error
+        self._buf.seek(end)
+        return value
 
     def gjstr2(self) -> str:
         """Read version-prefixed null-terminated string (version byte = 0)."""
@@ -159,13 +164,13 @@ class PacketBuffer:
 
     def pjstr(self, s: str):
         """Write null-terminated string."""
-        self._buf.write(s.encode("latin-1"))
-        self._buf.write(b"\x00")
+        self._buf.write(encode_string(s))
 
     def pjstr2(self, s: str):
         """Write version-prefixed null-terminated string."""
+        encoded = encode_string(s)
         self.p1(0)
-        self.pjstr(s)
+        self._buf.write(encoded)
 
     def pdata(self, data: bytes):
         """Write raw bytes."""

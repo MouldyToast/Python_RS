@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from api.account.character.character_repository import CharacterRepository
+from api.account.character.password_hashing import verify_password
 from config import CURRENT_REVISION
 from engine.process.player_login_process import PlayerLoginProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
@@ -103,6 +104,29 @@ class NativeLoginTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(LoginRejected) as failure:
             await self.connect("first_test")
         self.assertEqual(failure.exception.code, 5)
+
+    async def test_cp1252_display_and_existing_password_byte_identity(self):
+        client = await NativeClientR243.connect("127.0.0.1", self.port, self.modulus, "aŸ", "€é")
+        self.addAsyncCleanup(client.close)
+        player = self.players[client.player_index]
+        self.assertEqual(player.username, "aŸ")
+        # Existing saves hash the original octets interpreted one-to-one.
+        self.assertTrue(verify_password(player.password_hash, "\x80é"))
+        with self.assertRaises(UnicodeEncodeError):
+            await NativeClientR243.connect("127.0.0.1", self.port, self.modulus, "other", "😀")
+        with self.assertRaises(ValueError):
+            await NativeClientR243.connect("127.0.0.1", self.port, self.modulus, "other", "a\0b")
+        self.assertEqual(list(self.players), [client.player_index])
+
+    async def test_preview_preserves_undefined_credential_bytes(self):
+        client = await NativeClientR243.connect(
+            "127.0.0.1", self.port, self.modulus, "preview", b"\x81\x8d\x8f\x90\x9d",
+            display=LoginDisplay.PREVIEW,
+        )
+        self.addAsyncCleanup(client.close)
+        player = self.players[client.player_index]
+        self.assertTrue(verify_password(player.password_hash, "\x81\x8d\x8f\x90\x9d"))
+        self.assertFalse(verify_password(player.password_hash, "?????"))
 
     async def test_first_logout_keeps_registered_credentials_before_drain(self):
         client = await self.connect()

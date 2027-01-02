@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from api.cache.text import encode_cp1252
+
 logger = logging.getLogger("rsprox.cache")
 
 # ---------------------------------------------------------------------------
@@ -305,10 +307,10 @@ def decompress(data):
 # ---------------------------------------------------------------------------
 
 def name_hash(name):
-    """Jagex djb2 string hash (matches Java signed int wrapping)."""
+    """StringUtils.hashString (jb.ak). Archive lookup lowercases separately."""
     h = 0
-    for c in name:
-        h = (h * 31 + ord(c)) & 0xFFFFFFFF
+    for byte in encode_cp1252(name):
+        h = (h * 31 + (byte if byte < 128 else byte - 256)) & 0xFFFFFFFF
     if h >= 0x80000000:
         h -= 0x100000000
     return h

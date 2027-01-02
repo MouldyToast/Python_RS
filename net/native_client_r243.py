@@ -52,8 +52,9 @@ class NativeClientR243:
     @classmethod
     async def connect(cls, host, port, modulus, username, password, *, timeout=10,
                       display=LoginDisplay.NATIVE):
-        name = username.encode("latin-1")
-        secret = password.encode("latin-1")
+        # Credentials must round-trip. Never substitute '?' for an unsupported character.
+        name = username.encode("cp1252")
+        secret = password if isinstance(password, bytes) else password.encode("cp1252")
         if not name or not secret or b"\0" in name or b"\0" in secret:
             raise ValueError("Missing or invalid login credentials")
         modulus_size = (modulus.bit_length() + 7) // 8

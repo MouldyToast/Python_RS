@@ -3,6 +3,8 @@
 import logging
 import struct
 
+from api.cache.text import encode_string, read_string
+
 logger = logging.getLogger("rsprox.gameserver")
 
 # ---------------------------------------------------------------------------
@@ -131,14 +133,7 @@ class JagBuf:
             self.pos += 1
 
     def pjstr(self, s: str):
-        """Write a null-terminated string (ISO-8859-1). RSProt: pjstr."""
-        encoded = s.encode("latin-1")
-        self._ensure(len(encoded) + 1)
-        for b in encoded:
-            self.data[self.pos] = b
-            self.pos += 1
-        self.data[self.pos] = 0
-        self.pos += 1
+        self.pdata(encode_string(s))
 
     def p4_alt2(self, value):
         """RSProt p4Alt2: byte order [8, 0, 24, 16]."""
@@ -350,11 +345,8 @@ class JagBuf:
         return val
 
     def gjstr(self):
-        """Read null-terminated string (ISO-8859-1)."""
-        end = self.data.index(0, self.pos)
-        val = self.data[self.pos:end].decode("latin-1")
-        self.pos = end + 1
-        return val
+        value, self.pos = read_string(self.data, self.pos)
+        return value
 
 
 # ===================================================================

@@ -58,7 +58,8 @@ def decode_login(frame):
         raise LoginRejected(6)
     if len(trailer) == 5 and trailer[4] & 2:
         raise ValueError("Use a password for this endpoint")
-    return name, password.decode("latin-1")
+    # Forward opaque credentials, including bytes with no CP1252 character.
+    return name, password
 
 
 def initial_player_sync(index, x, z, level):

@@ -3,6 +3,7 @@ import secrets
 import struct
 
 from api.account.character.password_hashing import hash_password, verify_password
+from api.cache.text import read_string
 from config import require_current_revision
 from net.crypto import IsaacRandom, rsa_decrypt_raw, xtea_decrypt
 from net.player_info import PlayerInfoState
@@ -76,7 +77,7 @@ async def handle_game_login(reader, writer, rsa_key, revision, login, repository
 
     seeds = list(struct.unpack_from(">4I", credentials, 1))
     identity = xtea_decrypt(payload[end:], seeds)
-    username = identity[:identity.index(0)].decode("latin-1")
+    username, _ = read_string(identity, 0)
     existing = login.find_player(username)
     if existing is not None and existing.logged_in:
         return await _reject(writer, 5)
@@ -87,6 +88,8 @@ async def handle_game_login(reader, writer, rsa_key, revision, login, repository
     if credentials[auth_offset:auth_offset + 1] == b"\x00":
         value, terminator, _ = credentials[auth_offset + 1:].partition(b"\x00")
         if terminator:
+            # Preserve the one-to-one wire byte mapping used by existing password hashes.
+            # Display text replacement would collapse distinct credential bytes.
             password = value.decode("latin-1")
     stored = _registered_hash(repository, username, existing)
     password_hash = await _authenticate(stored, password)

@@ -43,6 +43,17 @@ Use the exact reference SHA for each input. Keep all research trees outside Git.
    masks, transformed fields and all affected senders and receivers, including
    native login, browser relay, widgets, world entities and rebuilds.
 
+For game text, recheck Buffer.readStringCp1252NullTerminated
+(`ze.dr(B)Ljava/lang/String;`), Cp1252Extension.decodeStringCp1252
+(`go.ac([BIIB)Ljava/lang/String;`) and StringUtils.hashString
+(`jb.ak(Ljava/lang/CharSequence;B)I`) against the target injected client.
+[Python game text](../../api/cache/text.py) serves both definitions and
+packets. Counted Huffman text omits zero bytes, terminated text stops at
+the first zero and group hashes add signed bytes. Preserve the separate
+[credential and browser boundaries](../evidence/cache-readers.md#runtime-and-wire-ownership).
+Repeat the [character controls](../evidence/cache-readers.md#character-and-cursor-controls)
+when changing encoders or upgrading the cache.
+
 ## Cache snapshot
 
 When upgrading revisions, compare RuneLite’s latest [regions.txt](https://github.com/runelite/runelite/blob/master/runelite-client/src/main/resources/net/runelite/client/plugins/gpu/regions/regions.txt) with the importer’s pin. Review the changes, update the [importer pin](../../web/scripts/runelite/import-map-areas.mjs) and [BSD notice](../../web/render/LICENSE-mapAreas.txt) together, then run `node web/scripts/runelite/import-map-areas.mjs` from the repository root. Repeat with `--check` to compare against the pin.

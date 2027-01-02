@@ -6,6 +6,7 @@ supersedes the original disk findings. [Stage 2A](#stage-2a-verification)
 supersedes the large smart and NPC icon findings. [Stage 2B](#stage-2b-verification)
 supersedes the short smart, packed integer and chat prefix findings.
 [Stage 2C](#stage-2c-verification) supersedes fixed-width and provider findings.
+[Stage 2D](#stage-2d-verification) supersedes text, base action and hash findings.
 Other definition comparisons come from the Stage 0 audit of
 `ed7c04add5d256ae9dda3ef2cab7a28c0485560f`.
 Runtime dump migration remains open.
@@ -556,7 +557,7 @@ These controls predate Stage 2B. See the
   for both item and NPC. Stage 2C repairs the width. Stage 5 covers consumers.
 - NPC `0280819f0000` gave euro, U+FFFD and Ÿ. World string `80819f00`
   gave three control characters. Individual hashes for €, Ÿ and é were
-  8364, 376 and 233. Recheck CP1252 and signed conversion in 2D.
+  8364, 376 and 233. See [the corrected controls](#character-and-cursor-controls).
 
 ### Matched large smart costs
 
@@ -1170,11 +1171,385 @@ No general startup or worker speed claim. Keep worker policy unchanged.
   failure, cancellation, rollback, retry and shutdown. These are automated
   results on Linux. No manual RuneLite or Windows hardware sign-off.
 
+## Stage 2D verification
+
+The measured code baseline was `f0abbb4dbb55a1c8bae273714f6cf04798ceea9f`.
+Its successor `14f8f512acb3fbc949a129e0f06b8f8cb589b7ab` changed only
+AGENTS.md and was preserved. Compare both builds with the
+[authenticated inputs](#inputs-and-reproduction). The complete D2 and
+separate named ZIPs passed CRC, path and digest checks. All 2,499 named
+files matched. D2 verified 4,611 digests, 32 JARs and 14,184 links.
+The mapping counts, injected client, revision multipliers, dump tree,
+packed ZIP, DAT2 and reference digests (including 3, 10 and 12) matched
+the pins above. Use the [live owners](#client-evidence), named then
+direct sources, mapping descriptors, candidate and null-only audits and
+injected instructions. Retain the [headless setup](#fixed-widths-and-provider-selection)
+with normal detail (`oa.ci=false`). The following checks used the
+unmodified injected JAR. No cleaned class or provisional label served
+as an oracle.
+
+### Character and cursor controls
+
+- Buffer.readStringCp1252NullTerminated `ze.dr(B)Ljava/lang/String;`
+  with 58 advances the offset before each array access. A first zero
+  yields the empty string at 1. `41004200` yields A at 2 then B at 4.
+  Missing NUL, including empty input, throws through `acb` at length + 1.
+  Buffer.readNullableCp1252String `ze.mp(Lze;S)Ljava/lang/String;`
+  with 152 peeks first. Zero returns null at 1 and an empty input fails
+  at 0. Buffer.readStringCp1252NullCircumfixed `ze.dt(B)Ljava/lang/String;`
+  with 1 consumes a required zero before the scan. A bad prefix fails
+  at 1. Test every prefix of the empty field and 80819f, 81, 418142,
+  ff, c3a9, 5a and 9d with each framing. Exclude null-only `ze.dk` and `ze.cr`.
+- Cp1252Extension.decodeStringCp1252 `go.ac([BIIB)Ljava/lang/String;`
+  with −60 skips every zero in a counted span. Run each byte between
+  two zeros and separately with a following terminator through dr.
+  Cp1252Extension.cp1252ByteToChar `mh.at(BI)C` with 1447218829
+  agrees for every nonzero byte and rejects zero. Bytes 01–7f and
+  a0–ff retain their value. Use `nk.ao` for 80–9f. Its five holes
+  81, 8d, 8f, 90 and 9d become U+003F. The independent
+  [fixture](../../tests/test_cache_text.py) lists all 32 entries.
+- Execute Cp1252Encoder.charToCp1252Byte `an.ao(CB)B` with −13,
+  encodeStringCp1252 `dh.aj(Ljava/lang/CharSequence;II[BII)I`
+  with −1062136262 and `ix.ax(Ljava/lang/CharSequence;S)[B` with
+  −25605. For every one of 65,536 Java char values compare both encoders,
+  the signed byte and the single-character hash against the explicit inverse
+  table. Unsupported units, C1 controls and NUL become 63. Supplementary
+  characters consume two units. A lone surrogate consumes one.
+  Buffer.writeStringCp1252NullTerminated
+  `ze.wl(Lze;Ljava/lang/String;I)V` with 228916162 and
+  writeStringCp1252NullCircumfixed `ze.cc(Ljava/lang/String;B)V`
+  with 12 reject embedded NUL before writing even the prefix.
+- StringUtils.hashString `jb.ak(Ljava/lang/CharSequence;B)I` with 0
+  starts at zero. For each unit subtract the running total from that
+  total shifted left five, then add the **signed** converted byte.
+  Wrap to Java int. IndexDataBase.takeFileByNames
+  `vs.ce(Ljava/lang/String;Ljava/lang/String;B)[B` lowercases both
+  inputs before hashing. Keep [name_hash](../../api/cache/cache_store.py)
+  case sensitive. It has no production lookup caller. Packed indexes
+  already carry hashes.
+
+| Control | Parent | Verified result |
+|---|---|---|
+| NPC or item `0280819f0000`, loc name, DB or enum value | € U+FFFD Ÿ | `€?Ÿ` |
+| World field `80819f00`, JagBuf, PacketBuffer, command and social name | U+0080 U+0081 U+009F | `€?Ÿ` at end 4 |
+| Single € / Ÿ / é | 8364 / 376 / 233 | −128 / −97 / −23 |
+| 😀 / NUL / Rune€Ÿé界😀 | 128512 / 0 / 742549495 | 2016 / 63 / −1533614001 |
+| huffman / ZZZZZZZZ | 1258058669 / −1127396096 | unchanged |
+
+[Shared text](../../api/cache/text.py) scans once in native bytes,
+skips discarded spans without decoding, decodes ASCII directly and
+uses a counted charmap with only byte zero ignored. The standard
+encoder with explicit NUL and supplementary handling passed the entire
+inverse check. [DefinitionBuffer](../../api/cache/definition_reader.py)
+commits a complete field or reports the original label and offset.
+Functional readers raise ValueError on an absent delimiter. Whole-file
+loaders keep their own record isolation and warnings. Do not copy a
+failed Java array index back into a live server cursor. Test every
+proper prefix of the retained and skipped fixtures, including parameter
+249, enum default, conditions, DB defaults, adjacent fields and both
+packet cursor policies. No packed Python consumer needs a nullable
+script-name reader yet.
+
+### Constructor and population replay
+
+Repeat the [sector walk](#replay-and-lifetime) with group admission
+disabled, independent decompression and stripe reconstruction. Match
+all 23 references, 121,759 groups, 63,454 holes including two reference
+holes, 488,228 unique sectors and 779,097 files. CRCs, versions, lengths,
+ordered splits and existing raw, file and master digests matched.
+Run IndexDataBase.decodeIndex on each raw reference. Compare every group
+and ordered file ID, CRC and both Python CRC modes including 1,022,633
+short and five wide smart events. For each named index in archive order
+append all group hashes and then all file hashes
+in group/file order as big-endian words. Injected `vs.bk` and `vs.bi`
+matched the independent columns, 20,092 words each across all archives.
+Combined SHA-256
+`d3d9e1b392b236878405beed2a8bd078dc17f7f1e9a458e8fbfe437a29b8d0c4`.
+These checks compare stored hashes. The index does not supply original
+text for every key. Archive 10 resolves huffman to 1.
+
+For each ordered file in archive 2, subclass Buffer and log the original
+dr start, returned value and end around the superclass call. Require the
+constructor's final offset to equal the file length. Replay all 192,319
+spans, including empty and skipped strings, against the same bytes.
+Trace Python bytes.index/find and return offsets, compare single and bulk
+results and retain ordered field projections before and after, including
+empty and absent values. Match all 167,344 constructor IDs. The nine
+existing Python projections cover 160,509. Missing and extra were zero
+in **each** population. Changes below are record differences from the
+parent. No remaining mismatch in the compared client fields.
+
+| Group | Files | dr calls | Changed | Checks |
+|---|---:|---:|---:|---|
+| 5 | 1,037 | 0 | 0 | Inventory capacity controls |
+| 6 | 63,934 | 58,433 | 0 | Names, base slots, all normal-detail model IDs, selectors and 668 hidden strings |
+| 8 | 5,993 | 7,034 | 0 | Default spans and 47,682 ordered pairs, including five literal hidden strings |
+| 9 | 17,005 | 30,086 | 373 | Names, five slots, sparse head icons, conditions and ordered suboperations |
+| 10 | 35,077 | 57,202 | 27 | Names, examines, five ground and five inventory slots, signed weights |
+| 11 | 2,784 | 310 | client only | ParamDefinition defaults, no packed server repository |
+| 14 | 19,926 | 0 | 0 | Varbit tuple controls |
+| 34 | 4,051 | 6,147 | client only | StructComposition and independent 249 key, type, value and cursor replay |
+| 38 | 17,249 | 33,075 | 0 | 99,145 tuples, 129,641 values |
+| 39 | 274 | 22 | 0 | 280 default tuples, 308 values |
+| 72 | 14 | 10 | 0 | Names, actions, interactability and boat scene validation |
+
+- EntityOps.decodeOpcode `pl.aa(Lze;IIIIIIB)Z` consumes base labels
+  30–34. A case-insensitive hidden update leaves the previous value
+  intact. EntityOp `pc.<init>(Ljava/lang/String;)V` maps an empty
+  label to no base action.
+  Execute the nine pairings of a visible, an empty and a hidden
+  label across all three constructors. Compare
+  EntityOps.getOpName `pl.ax(I[IB)Ljava/lang/String;` for each slot
+  with no player variables. Keep item slots
+  zero-based, NPC and loc slots one-based. Do not synthesise client
+  Take or Drop defaults in sparse server fields. Inventory 35–39 stores
+  even empty or hidden strings. WorldEntityConfig assigns the slot first,
+  clears hidden and retains its interaction flag and empty strings.
+  NPC 251–253 preserve the raw labels and rule order. Discarded item
+  9, 43 and 200–202, loc 100–102 and ignored params still advance.
+  NPC and loc opcode 3 remain legacy compatibility branches. They are
+  absent as description fields in the live constructors. On `03410000`
+  the NPC stopped at 3 and scenery failed. Item 3 is an actual examine.
+- The only differences were removal of 504 hidden labels in NPC slots
+  1–5 (17, 143, 36, 149, 159) and 27 in item slots 3 and 4 (1, 26).
+  NPC 394 retains Lure and Bait, 537 retains Attack, item 1511 retains
+  Light. No other field or order changed. The only extension byte among
+  the traced fields was 99 (hex), already mapped correctly there.
+  Synthetic controls expose the latent decoding failures.
+- Replay typed columns independently from type IDs, flags and tuple
+  counts. Compare all 269 populated DB indexes, catalogues 39/40/41,
+  4,891 multilocs, 2,333 varbit and 20 varp selectors and all 15
+  fields of the sailing projection including nested records. No missing,
+  extra or changed results. Keep dump-backed EntityDefs, symbolic
+  registration, authored defaults, per-player rules and template
+  resolution separate. The pinned OpenRune
+  [ItemServerType.hasOp](https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/or-cache/src/main/kotlin/dev/openrune/types/ItemServerType.kt) also
+  excludes blank and hidden operations. hasInvOp checks only for a
+  nonblank label. This gameplay predicate cannot
+  establish the decoding order for repeated slots.
+- Execute Script.decodeScript `xg.ax([BB)Lbm;` with −67 on 10,330 scripts.
+  The [independent operand walk](#interfaces-scripts-and-symbols)
+  agrees on 757,499 instructions, all 28,804 string literals and their
+  positions, and 10,330 null names. Archive 12 group 0 remains `000a`.
+  Replay HitSplatDefinition `po.<init>(Lze;)V` on all 83 files
+  in 2/32. Opcode 8 requires the zero prefix. Text and end positions
+  matched an independent layout walk.
+- Reproduce the WidgetDefinition load branch in `lm.gc(Llm;II)Z` for
+  every archive 3 child. Widget.decodeIf3 `lw.aj(Lze;B)V` with 2 reads
+  25,276 and Widget.decodeIf1 `lw.ax(Lze;I)V` with 477114260 reads
+  1,932. Compare 67,012 string spans, 58,014 empty. All matched.
+  An exact end check exposed four IF3 type 6 exceptions at 19/19,
+  272/4, 415/70 and 428/4. Each consumes 72 of 74 bytes. Width and
+  height alignments 1 and 0 enable only the first conditional short.
+  Changing the last two zeros to ff ff or removing them still ends at
+  72. All other offsets reach EOF. Preserve this distinction when
+  validating packed widgets in Stage 8. No server IF reader added.
+- Repeat the [map controls](#stage-2b-population-and-runtime-checks).
+  Across 2,963 maps compare 48,545,792 terrain tiles, ground water and
+  5,069,551 scenery positions, flags and cursor ends with scalar walks
+  and injected scenery reads. Match 143,006 ID runs, 891 escape words,
+  71,769 below ground and 4,997,782 placements. Preserve 427 empty
+  scenery squares and group 25287 with 38 three-byte auxiliary files.
+  No changes to terrain, direct one-byte coordinates, checked deltas,
+  collision or merge order. World coverage and all three pinned digests
+  matched in sequential and four-worker runs.
+
+### Runtime and wire ownership
+
+- [Startup](../../game_server.py) validates world hulls and builds DB
+  projections, loads map definitions and selectors, installs the chat
+  codec and passes packed NPC and item data into NPC world, ground items
+  and sailing. Keep packed and dump paths distinguishable. Interaction
+  dispatch, door and weapon scripts still use EntityDefs or actor
+  definitions. Browser startup also loads loc selectors. Tournament
+  supplies uses load_enum on demand. There is no new plugin, tick
+  listener, queue, shared cursor or cache. Existing failure, shutdown
+  and retry boundaries own all resources.
+- Buffer.writeCompressedString `gg.al(Lze;Ljava/lang/String;I)I`
+  with 696157729 counts encoded units before writing the short smart.
+  Inject the exact 10/1 table into `sn.ao`. Use Huffman.compress
+  `kw.ao([BII[BII)I` with −1192636082 to emit each raw byte and the
+  ordered 256-byte block independently. Compare the live reader
+  `sq.at(Lze;I)Ljava/lang/String;` with 161259692 against counted
+  decoding and Python public and private payloads. All 257 matched.
+  For the 1,482 proper prefixes the client display fallback was Cabbage.
+  Python still signals IndexError so malformed input can be dropped
+  without broadcasting invented text. Compressed zero `01000000`
+  reads empty. Encoding A, NUL, B yields `0306838600` and A?B.
+  Emoji U+1F600 yields `020707`. Keep the reverse and transformed
+  [player mask](../../net/player_masks.py) payload, colour and effect,
+  chat prefixes and smart bounds. The pinned OpenRune
+  [NetworkFactory.getHuffmanCodecProvider](https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/api/net/src/main/kotlin/org/rsmod/api/net/rsprot/NetworkFactory.kt)
+  uses DefaultHuffmanCodecProvider. Python still installs the matching
+  dump table on PlayerInfoState. Packed sourcing and lifetime are Stage 3.
+- Trace [protocol registrations](../../net/protocol.py) through
+  PlayerInputProcess, public chat masks, [private delivery](../../api/social/social.py),
+  echo, friends, ignores, filters, command flags, dialog resumes,
+  client scripts, interface messages, player appearance and world list.
+  Remove the second private string writer, script guard, redundant
+  dialog cursor and split-list allocation. Split game text after
+  expanding supplementary units. Bare names remain valid for friend
+  and ignore requests. Missing command delimiter returns None. A
+  private recipient requires its terminator before the compressed bytes.
+- JagBuf leaves the failing offset on ValueError. PacketBuffer consumes
+  available bytes and raises BufferError, retaining a seek beyond EOF.
+  Its circumfixed prefix assertion still consumes the first byte.
+  Run 704 independent fixed-width, transform, cursor and truncation
+  checks across both classes using the eight [width patterns](#fixed-widths-and-provider-selection).
+  Repeat the injected [ISAAC and bit controls](#stage-2c-acceptance-checks).
+  The same seeds, peeks, five values and offsets, four bit fields and
+  aligned end matched. No change to fragmentation, length classes,
+  cipher progression, bit order or network error context.
+- Login identity uses terminated text. Native text credentials require
+  strict representability and reject embedded zero before connecting.
+  Forward the binary tsps preview password verbatim, including undefined
+  octets. Server password hashes keep the previous reversible Latin-1
+  mapping. Replacement there would merge credentials. The preview
+  envelope and restricted username, HTTP, jav_config and offline JAR
+  bytes retain their own contracts. Browser JSON usernames, printable
+  passwords and public chat admission still have separate validation.
+  Browser byte-to-character reads, TextDecoder windows-1252 and
+  lowercase ordinal index hashing are separate implementations.
+  No assumption of parity on undefined or non-ASCII input and no
+  WebGL change.
+- Repeat the [caller recheck](#caller-recheck) and inspect Python
+  imports, aliases, calls, constants, inherited methods and callbacks
+  for cp1252, latin1, ISO-8859, chr, ord, zero scans, index/find,
+  partition, _read_string, _jstr, gjstr, pjstr, hidden, conditions,
+  Huffman and name_hash. No duplicate Python game-text codec, stale
+  registration or old item/NPC wrapper remained. Retain distinct HTTP,
+  credential, offline and [dump dependencies](#dump-retirement-and-cost-controls).
+
+### Matched text costs
+
+CPython 3.12.16, Linux, GIL on, hash seed 42. Use a clean export of
+the parent and candidate on the same machine and snapshot. Take a
+pre-edit control, then alternate fresh processes candidate, parent,
+parent, candidate. Below are the means of two process medians in ms
+for five timeit repeats of 50,000 calls (20,000 for chat). Trace one
+additional result in isolation with tracemalloc after GC. Deltas are
+candidate minus parent in bytes, live then peak. Decode opcode 2 and
+a trailing stop for entity names. Use DB type 36, the world cursor,
+JagBuf and PacketBuffer on just the field. Compare ASCII Examine
+and hex 80819f, both terminated. Include cursor creation.
+
+| Work | ASCII parent → candidate | Extension parent → candidate | ASCII live / peak Δ | Extension live / peak Δ |
+|---|---:|---:|---:|---:|
+| Item | 83.90 → 72.66 | 99.38 → 78.18 | −56 / −272 | −136 / −706 |
+| NPC | 114.09 → 106.67 | 138.39 → 111.26 | −56 / −416 | −136 / −794 |
+| Loc | 40.38 → 24.14 | 63.76 → 29.35 | −56 / −184 | −136 / −602 |
+| DB | 27.69 → 16.01 | 43.34 → 20.87 | −56 / −416 | −136 / −794 |
+| World | 18.63 → 19.03 | 15.17 → 28.03 | 0 / 0 | +4 / +48 |
+| JagBuf | 16.54 → 17.99 | 13.06 → 22.20 | 0 / 0 | +4 / +48 |
+| PacketBuffer | 35.99 → 17.85 | 21.97 → 21.32 | 0 / −24 | +4 / +52 |
+| Hash huffman / €éŸ | 24.49 → 22.37 | 11.09 → 38.37 | 0 / +40 | +172 / +152 |
+
+JagBuf writing Sample name took 30.17 → 23.66 ms (0 / +22 bytes).
+Huffman hello decode including hex conversion took 67.96 → 59.05
+(−56 / −416), encode 55.01 → 50.69 (−112 / −112). Correct mapping
+costs more than direct Latin-1 in world and JagBuf and ordinal hashing
+on extensions. Retain the ASCII path and the standard-library table.
+A speculative name or string cache would add lifetime and has no
+demonstrated benefit.
+
+For bulk work use one fresh CacheStore in row order. Release the first
+result, take the median of three single repeats, then trace one further
+load as above. First use includes shared index warmup, allocator and OS
+cache variation. Units are ms and bytes.
+
+| Work | First parent → candidate | Repeated parent → candidate | Live / peak Δ |
+|---|---:|---:|---:|
+| All items | 462.00 → 579.24 | 264.57 → 233.45 | −1,485 / −1,542 |
+| All NPCs | 364.80 → 258.32 | 218.12 → 199.32 | −41,184 / −41,184 |
+| All locs | 324.03 → 297.10 | 273.81 → 208.08 | −56 / −126 |
+| DB | 425.72 → 346.70 | 261.09 → 252.52 | 0 / 0 |
+
+The pre-edit control gave 633.41/244.09/304.72/351.77 ms first use
+in this order, 17.424/18.798 s for world 0/4 and 25.724 s median
+startup. Investigate the higher first item sample above with 12 further
+fresh processes per build. Run parent, candidate, candidate, parent,
+candidate, parent, parent, candidate three times, asserting 35,077 items.
+First load median 464.56 → 369.39 ms, ranges 402–663 and 312–627.
+
+Run gc_probe.world_trial for 0 then 4 workers per build, each a fresh
+process. Reverse the initial build order for a second block. All four
+trials per build and worker count included. Medians below in seconds
+and absolute process MiB. Subphases are independent medians.
+
+| Workers | Wall parent → candidate | Terrain | Scenery | RSS parent → candidate | Peak parent → candidate |
+|---|---:|---:|---:|---:|---:|
+| 0 | 17.055 → 17.315 | 10.169 → 10.458 | 6.232 → 6.544 | 272.93 → 272.77 | 272.93 → 272.77 |
+| 4 | 18.478 → 19.269 | 11.224 → 11.942 | 6.929 → 6.901 | 286.94 → 286.89 | 286.94 → 286.89 |
+
+Investigate the slower integrated medians against pass boundaries.
+The changed definition work precedes both map passes. Per run subtract
+the measured terrain and scenery intervals from wall time. Remaining
+setup and overhead medians were 301 → 314 ms sequential and 325 → 303
+ms parallel. Four-worker wall ranges were 16.98–23.29 and 17.33–21.29 s.
+These samples include substantial variation in unchanged terrain work.
+
+Time construction of OsrsServer after imports with a prepared key,
+isolated saves and prices, dump pickle reads and writes disabled and
+zero workers. Alternate parent, candidate, candidate, parent, parent,
+candidate with fresh processes.
+Median of three per build was **25.118 → 26.979 s**, ranges 24.76–26.43
+and 23.69–27.79 s. Ready RSS 979.02 → 976.01 MiB, peak 979.02 →
+978.67 MiB and RSS after stop and two collections 610.73 → 607.69 MiB.
+All runs recorded 2,975 misses, nine hits and 13,621,858 cached bytes.
+Every one of 2,964 map groups was read once on the coordinator.
+All handles closed and weak references to game and store cleared.
+These results support the repeated reader savings. They do not establish
+an integrated speedup, a guaranteed startup bound or free-threaded
+Windows performance. Preserve existing worker policy.
+
+### Stage 2D acceptance checks
+
+- Run the [text fixtures](../../tests/test_cache_text.py) and
+  [login tests](../../tests/test_game_login.py). All 24 passed.
+  The injected boundary replay checked 92 framed prefixes and 27
+  action pairings. Check every value, exception and next cursor.
+- Repeat both [pinned protocol reports](../reference/revision-upgrade.md#compare-pinned-protocol-revisions)
+  and the historical tests with rsprox at
+  `ff7f31d0ab2bb50f6d17955cbf714ef71923eafa`. Five tests passed.
+  No diagnostics. Four layouts and the minimap movement prefix matched.
+  Remaining manual catalogue reviews and minimap telemetry stay open.
+- Repeat 112 shuffled valid chains and 112 corruptions across both
+  header sizes. All valid payloads matched. Damaged groups returned
+  missing with no admission. Install the authenticated ZIP through a
+  substituted download stream, rediscover and reuse it. All 25 files
+  and the regenerated web manifest matched.
+- Run a four-worker loopback server with isolated saves. First and
+  returning native logins with extension bytes reached (3222,3218,0),
+  readiness, returning Play, save and logout. On both sessions malformed
+  chat was dropped, followed by hello, A€Ÿ and ?. No additional static
+  map reads. On the same listener independently frame and compare
+  2,981 JS5 responses with alternating XOR 0 and 0x51. Include master,
+  references 2/5/10, the eleven config groups above, 10/1, 24/19 and
+  every map group. Check handler drain, closed files and owner release.
+- On the final build run `python -m tools.verify --full` with both
+  cache variables, the pinned PYTHON_RS_RSPROX_CHECKOUT and Chromium
+  149.0.7827.0 from the local browser cache. All 2,788 Python and 635
+  Node tests passed. Separate four-login run on one account passed first
+  login, Play, Escape and mobile. Zero failures, errors or skips.
+  Includes Stage 1 chain and lifetime checks, sparse and repeated NPC
+  icons, short and packed bounds, scenery overflow, DB types, chat
+  prefixes, providers, weights and normal-detail models. Also covers
+  packet fragmentation, browser delivery, startup interruption, worker
+  failures, cancellation, publication rollback, retry and shutdown.
+  These are automated Linux checks. No manual RuneLite, GPU or Windows
+  acceptance is implied.
+- On the same live world send preview login frames over WebSocket
+  with password bytes 80 81 8d 8f 90 9d 9f. Wait for fully_ready
+  before logout, as PlayerLogoutProcess only saves ready characters.
+  Verify the saved credential, reject seven question marks with status
+  3 and log in again with the original bytes. All three responses and
+  subsequent cleanup matched. Early disconnect did not create a save.
+
 ## Binary and JS5 comparisons
 
 These are Stage 0 observations. See [the large smart replay](#stage-2a-verification),
-[short and packed replay](#stage-2b-verification) and
-[fixed widths](#stage-2c-verification) for current behaviour.
+[short and packed replay](#stage-2b-verification),
+[fixed widths](#stage-2c-verification) and [text](#stage-2d-verification) for current behaviour.
 
 ### Reference tables, compression and splitting
 
@@ -1234,12 +1609,12 @@ is a proposed server contract, separate from exact JVM exception behaviour.
 
 | Reader or equivalent | Evidence and disposition |
 |---|---|
-| Buffer numeric operations | `ze.cv(I)I` u1, `ze.ex(I)B` signed byte, `ze.ce(B)I` u2, `ze.cg(I)I` signed short, `ze.ln(Lze;I)I` u3, `ze.cx(B)I` signed medium, `ze.cu(I)I` i4 and `ze.cf(B)J` i8. Cache fields use big-endian. Preserve distinct null conventions. Stage 2C shares numeric reads. NUL scans remain separate. Test value **and next offset** at both sign boundaries and each truncated prefix. A Python slice can silently shorten where `struct` raises. |
+| Buffer numeric operations | `ze.cv(I)I` u1, `ze.ex(I)B` signed byte, `ze.ce(B)I` u2, `ze.cg(I)I` signed short, `ze.ln(Lze;I)I` u3, `ze.cx(B)I` signed medium, `ze.cu(I)I` i4 and `ze.cf(B)J` i8. Cache fields use big-endian. Preserve distinct null conventions. Stage 2C shares numeric reads. Stage 2D shares NUL scans. Test value **and next offset** at both sign boundaries and each truncated prefix. A Python slice can silently shorten where `struct` raises. |
 | Unsigned and incremental smarts | `read_short_smart` matches `ze.jb()I` → `ze.dy(I)I`. `read_incr_short_smart` follows `ze.sq()I` → `ze.dq(B)I`. `7f` → 127/1, `8000` → 0/2, `ffff` → 32767/2, `ffff00` incremental → 32767/3. Bare `ffff` is incomplete for the latter. Keep the hot one-byte scenery branch. DB wraps errors with context. Huffman now shares the unsigned read and preserves its truncation errors. |
 | Large and nullable smarts | `read_smart2or4` follows `ze.dp(I)I`. `7fff` means 32767 here and −1 in `ze.df(B)I` and world `_Buffer.big_smart`. `80008000` and `ffffffff` give 32768 and 2147483647 in both. `80` raises `struct.error` in the cache helper, `ValueError` in the world buffer and `IndexError` in Huffman. NPC 102 also uses `ze.dl(I)I`, subtracting one from the small smart. See the sparse-slot failure below. |
 | Encoded IDs | `ze.dd(Lzi;B)I` dispatches by provider. From `yo.<clinit>()V` follow `yx.ao(I)Lzg;` to `zg.aj` (4, signed three bytes) and `yw.ao(I)Lzg;` to `zg.ab` (6, four bytes). These provider labels are provisional. Use the actual choices for loc and model references. Stage 2C verifies signed model boundaries. |
-| Text and group names | `ze.dr(B)Ljava/lang/String;` → `go.ac([BIIB)Ljava/lang/String;` maps undefined CP1252 extension bytes to `?`. Python CP1252 with replacement emits U+FFFD and the world reader uses Latin-1. Test 80, 81, 9f, embedded and missing terminators. `name_hash` wraps multiplication by 31 correctly for ASCII but uses Unicode ordinals where the client adds a signed CP1252 byte. No tracked runtime caller. Retire or correct before non-ASCII lookup. |
-| Protocol boundary | [JagBuf and PacketReader](../../net/packet_framing.py) use cursor reads, signed integers, Latin-1, alt byte orders and stream state. Consumers include input, interface, interaction, browser widget and protocol codecs and the player input loop. [PacketBuffer](../../net/packet_buffer.py) uses BytesIO, explicit underflow, signed/unsigned variants, prefix assertions and permissive slices. World list constructs it for writing. No cache consumer. Retain separate from packed readers. |
+| Text and group names | `ze.dr(B)Ljava/lang/String;` → `go.ac([BIIB)Ljava/lang/String;` maps undefined CP1252 extension bytes to `?`. Stage 2D replaces codec replacement and Latin-1 game text with the verified table. `name_hash` adds signed bytes and wraps as a Java int. No production hash caller. |
+| Protocol boundary | [JagBuf and PacketReader](../../net/packet_framing.py) use cursor reads, signed integers, shared game text, alt byte orders and stream state. Consumers include input, interface, interaction, browser widget and protocol codecs and the player input loop. [PacketBuffer](../../net/packet_buffer.py) uses BytesIO, explicit underflow, signed/unsigned variants, prefix assertions and permissive slices. World list constructs it for writing. No cache consumer. Retain separate from packed readers. |
 | Other formats | Login and native/browser bridge frames, social/chat bits, rebuild, zone, actor and world-entity codecs, HTTP file serving, key-file DER (`net/rsa.py`), offline JAR ZIP/class handling (`tools/runelite_jar_patcher.py`) and little-endian collision page merges have separate owners and failure contracts. None supplies JS5 definitions. Leave them alone. |
 
 ## Definition inventory

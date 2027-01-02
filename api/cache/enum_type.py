@@ -2,6 +2,7 @@ import logging
 
 from api.cache.cache_store import ArchiveIndex, I32, U16, read_group_files
 from api.cache.definition_reader import I64
+from api.cache.text import read_string, skip_string
 
 logger = logging.getLogger("rsprox.enum_type")
 CONFIG_ARCHIVE = 2
@@ -31,7 +32,7 @@ def load_enum(cache, enum_id: int) -> dict[int, int | str]:
         if opcode in (1, 2):
             pos += 1
         elif opcode == 3:
-            pos = data.index(0, pos) + 1
+            pos = skip_string(data, pos)
         elif opcode in (4, 8):
             pos += 4 if opcode == 4 else 8
         elif opcode in (5, 6, 7):
@@ -41,9 +42,7 @@ def load_enum(cache, enum_id: int) -> dict[int, int | str]:
                 key, = I32.unpack_from(data, pos)
                 pos += 4
                 if opcode == 5:
-                    end = data.index(0, pos)
-                    entries[key] = data[pos:end].decode("cp1252", errors="replace")
-                    pos = end + 1
+                    entries[key], pos = read_string(data, pos)
                 else:
                     field = I64 if opcode == 7 else I32
                     entries[key], = field.unpack_from(data, pos)

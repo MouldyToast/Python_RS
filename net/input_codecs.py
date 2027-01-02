@@ -1,4 +1,5 @@
 """Revision 243 world map, chat and command inputs."""
+from api.cache.text import read_string
 from net.messages import ClickWorldMap, Teleport, MessagePublic, ClientCheat
 from net.packet_framing import JagBuf
 
@@ -31,11 +32,12 @@ def decode_message_public(payload, huffman):
 
 
 def decode_client_cheat(payload):
-    command, terminator, flags = payload.partition(b"\x00")
-    if not terminator:
+    try:
+        command, end = read_string(payload, 0)
+    except ValueError:
         return None
     # Existing clients may omit the final autocomplete byte.
-    return ClientCheat(command.decode("latin-1"), flags[:1] == b"\x01")
+    return ClientCheat(command, end < len(payload) and payload[end] == 1)
 
 
 def decode_set_heading(payload):

@@ -3,13 +3,14 @@
 import struct
 
 from api.cache.cache_store import I32
+from api.cache.text import read_string, skip_string
 
 I16 = struct.Struct(">h")
 I64 = struct.Struct(">q")
 
 
 class DefinitionBuffer:
-    """Commit only complete numeric fields and report the failing field's start."""
+    """Commit only complete fields and report the failing field's start."""
 
     def __init__(self, data: bytes, label: str):
         self.data = data
@@ -18,6 +19,13 @@ class DefinitionBuffer:
 
     def error(self, message: str, offset: int | None = None) -> ValueError:
         return ValueError(f"{self.label} at byte {self.offset if offset is None else offset}: {message}")
+
+    def string(self) -> str:
+        try:
+            value, self.offset = read_string(self.data, self.offset)
+        except ValueError as error:
+            raise self.error("unterminated string") from error
+        return value
 
     def integer(self, field: struct.Struct | None = None) -> int:
         pos = self.offset
@@ -71,10 +79,10 @@ def read_params(data, pos, params):
             key = read_u24(data, pos + 1)
         pos += 4
         if kind == 1:
-            end = data.index(0, pos)
-            if params is not None:
-                params[key] = data[pos:end].decode("cp1252", errors="replace")
-            pos = end + 1
+            if params is None:
+                pos = skip_string(data, pos)
+            else:
+                params[key], pos = read_string(data, pos)
         else:
             field = I64 if kind == 2 else I32
             if params is not None:
@@ -92,5 +100,15 @@ SUB_CONDITION = struct.Struct(">BHHHii")
 _OP_FIELDS = (SUB_ACTION, CONDITION, SUB_CONDITION)
 
 
+def read_entity_op(data, pos, actions, slot):
+    """EntityOps ignores hidden updates. An empty label clears the base action."""
+    text, pos = read_string(data, pos)
+    if not text:
+        actions.pop(slot, None)
+    elif text.lower() != "hidden":
+        actions[slot] = text
+    return pos
+
+
 def skip_entity_op(data, pos, kind):
-    return data.index(0, pos + _OP_FIELDS[kind].size) + 1
+    return skip_string(data, pos + _OP_FIELDS[kind].size)

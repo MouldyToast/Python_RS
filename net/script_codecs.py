@@ -26,12 +26,6 @@ def _kind(value):
     raise TypeError("Expected a script integer, long, string or homogeneous array")
 
 
-def _string(buf, value):
-    if "\0" in value:
-        raise ValueError("Embedded null in script string")
-    buf.pjstr(value)
-
-
 def run_client_script(script_id, *args):
     """Write types in call order, values in reverse order and the script ID last."""
     types = "".join(map(_kind, args))
@@ -41,7 +35,7 @@ def run_client_script(script_id, *args):
         if kind == "i":
             buf.p4(value)
         elif kind == "s":
-            _string(buf, value)
+            buf.pjstr(value)
         elif kind == "Ï":
             buf.pdata(value.to_bytes(8, "big", signed=True))
         elif kind == "W":
@@ -51,6 +45,6 @@ def run_client_script(script_id, *args):
         else:
             buf.p_uleb128(len(value))
             for item in value:
-                _string(buf, item)
+                buf.pjstr(item)
     buf.p4(script_id)
     return ServerProt.RUNCLIENTSCRIPT, buf.to_bytes()

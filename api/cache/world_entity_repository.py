@@ -1,8 +1,7 @@
 """World-entity definition reader for the server's JS5 configuration archive.
 
-Field widths and defaults follow the existing browser WorldEntityType decoder
-(Python_RS 9da965ca). This module owns metadata only: scene layout, collision,
-and movement rules remain the responsibility of their respective consumers.
+Fields follow WorldEntityConfig (oc). This module owns metadata only.
+Scene layout, collision and movement rules stay with their consumers.
 """
 
 import struct
@@ -37,15 +36,6 @@ class WorldEntityType:
 class _Buffer(DefinitionBuffer):
     def __init__(self, file_id: int, data: bytes):
         super().__init__(data, f"World entity {file_id}")
-
-    def string(self) -> str:
-        end = self.data.find(b"\x00", self.offset)
-        if end == -1:
-            raise self.error("unterminated string")
-        # The corresponding browser reader maps each byte directly to a character.
-        value = self.data[self.offset:end].decode("latin-1")
-        self.offset = end + 1
-        return value
 
     def big_smart(self) -> int:
         try:

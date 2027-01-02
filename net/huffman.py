@@ -29,6 +29,7 @@ import struct
 from pathlib import Path
 
 from api.cache.cache_store import read_short_smart
+from api.cache.text import decode_cp1252, encode_cp1252
 
 logger = logging.getLogger("rsprox.huffman")
 
@@ -171,7 +172,7 @@ class HuffmanCodec:
 
     def encode(self, text: str) -> bytes:
         """Encode text → smart1or2(len) + bit-packed codewords."""
-        raw = text.encode("cp1252", errors="replace")
+        raw = encode_cp1252(text)
         if len(raw) >= _MAX_LENGTH:
             raise ValueError("text too long for huffman encode")
         out = bytearray(self._p_smart1or2(len(raw)))
@@ -204,7 +205,7 @@ class HuffmanCodec:
                 out[i] = (~leaf) & 0xFF
                 i += 1
                 node = 0
-        return out.decode("cp1252", errors="replace")
+        return decode_cp1252(out)
 
 
 def load_huffman(dumps_path) -> "HuffmanCodec | None":

@@ -1,5 +1,6 @@
 """Interface payloads for the active protocol."""
 from api.cache.cache_store import read_uleb128
+from api.cache.text import read_string
 from net.packet_framing import JagBuf
 
 
@@ -160,7 +161,7 @@ def decode_pause_button(payload):
 
 
 def decode_string_dialog(payload):
-    return JagBuf(payload).gjstr()
+    return read_string(payload, 0)[0]
 
 
 def decode_obj_dialog(payload):

@@ -61,12 +61,7 @@ class _DbBuffer(DefinitionBuffer):
 
     def value(self, type_id: int) -> DbValue:
         if type_id in _STRING_TYPES:
-            end = self.data.find(b"\x00", self.offset)
-            if end < 0:
-                raise self.error("unterminated string")
-            value = self.data[self.offset:end].decode("cp1252", errors="replace")
-            self.offset = end + 1
-            return value
+            return self.string()
         return self.integer(I64 if type_id in _LONG_TYPES else I32)
 
     def column_type(self) -> int:

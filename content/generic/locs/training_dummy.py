@@ -118,7 +118,6 @@ class TrainingDummyScript(PluginScript):
         elif mode == "magic":
             max_hit, label = self._magic_max(session)
         if max_hit is None and mode != "melee":
-            # ASCII only — MESSAGE_GAME strings encode latin-1.
             _msg(session, "The dummy can't gauge this weapon - "
                           "attack an NPC target to see real damage.")
         if max_hit is None and mode == "melee":

@@ -12,8 +12,9 @@ from api.cache.cache_store import (
     read_short_smart, read_incr_short_smart,
 )
 from api.cache.definition_reader import (
-    read_nullable_loc, read_nullable_u16, read_params, skip_entity_op,
+    read_entity_op, read_nullable_loc, read_nullable_u16, read_params, skip_entity_op,
 )
+from api.cache.text import read_string, skip_string
 from api.instances.instance_region import INSTANCE_AREA_MIN_X
 from config import GAME_CACHE
 from engine.map.terrain import apply_terrain, decode_terrain
@@ -182,11 +183,9 @@ def _decode_loc_type(data, selectors=None):
                 wide_models = wide
             pos += count * ((4 if wide else 2) + typed)
         elif code == 2:
-            end = data.index(0, pos)
-            name = data[pos:end].decode("cp1252", errors="replace")
-            pos = end + 1
+            name, pos = read_string(data, pos)
         elif code == 3:
-            pos = data.index(0, pos) + 1
+            pos = skip_string(data, pos)
         elif code == 14:
             width = data[pos]; pos += 1
         elif code == 15:
@@ -209,11 +208,7 @@ def _decode_loc_type(data, selectors=None):
         elif code == 29:
             pos += 1  # ambient (signed byte)
         elif 30 <= code < 35:
-            end = data.index(0, pos)
-            op = data[pos:end].decode("cp1252", errors="replace")
-            if op and op.casefold() != "hidden":
-                ops[code - 29] = op
-            pos = end + 1
+            pos = read_entity_op(data, pos, ops, code - 29)
         elif code == 39:
             pos += 1  # contrast
         elif code in (40, 41):

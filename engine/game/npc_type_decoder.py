@@ -12,8 +12,9 @@ from api.cache.cache_store import (
     ArchiveIndex, I32, decompress, read_short_smart, read_smart2or4, split_group_files,
 )
 from api.cache.definition_reader import (
-    CONDITION, SUB_ACTION, SUB_CONDITION, read_nullable_u16, read_params, read_u16,
+    CONDITION, SUB_ACTION, SUB_CONDITION, read_nullable_u16, read_entity_op, read_params, read_u16,
 )
+from api.cache.text import read_string
 
 logger = logging.getLogger("rsprox.npc_type_decoder")
 
@@ -137,12 +138,6 @@ class NpcTypeData:
 # Opcode stream decoder
 # ---------------------------------------------------------------------------
 
-def _read_string(data: bytes, pos: int) -> tuple[str, int]:
-    """Read a null-terminated CP-1252 string."""
-    end = data.index(0, pos)
-    return data[pos:end].decode("cp1252", errors="replace"), end + 1
-
-
 def decode_npc(npc_id: int, data: bytes) -> NpcTypeData:
     """Decode one NPC type's binary opcode stream."""
     t = NpcTypeData(id=npc_id)
@@ -166,9 +161,9 @@ def decode_npc(npc_id: int, data: bytes) -> NpcTypeData:
 
         # --- Name / desc ---
         elif op == 2:
-            t.name, pos = _read_string(data, pos)
+            t.name, pos = read_string(data, pos)
         elif op == 3:
-            t.desc, pos = _read_string(data, pos)
+            t.desc, pos = read_string(data, pos)
 
         # --- Core fields ---
         elif op == 12:
@@ -191,8 +186,7 @@ def decode_npc(npc_id: int, data: bytes) -> NpcTypeData:
 
         # --- Ops (right-click options) ---
         elif 30 <= op <= 34:
-            s, pos = _read_string(data, pos)
-            t.ops[op - 29] = s
+            pos = read_entity_op(data, pos, t.ops, op - 29)
 
         # --- Recolour / retexture ---
         elif op in (40, 41):
@@ -381,7 +375,7 @@ def decode_npc(npc_id: int, data: bytes) -> NpcTypeData:
 
         elif op == 251:
             index, sub_id = SUB_ACTION.unpack_from(data, pos)
-            text, pos = _read_string(data, pos + SUB_ACTION.size)
+            text, pos = read_string(data, pos + SUB_ACTION.size)
             t.sub_ops[index, sub_id] = text
 
         elif op in (252, 253):
@@ -393,7 +387,7 @@ def decode_npc(npc_id: int, data: bytes) -> NpcTypeData:
                 index, varp, varbit, minimum, maximum = CONDITION.unpack_from(data, pos)
                 pos += CONDITION.size
                 rules = t.conditional_ops.setdefault(index, [])
-            text, pos = _read_string(data, pos)
+            text, pos = read_string(data, pos)
             rules.append((varp, varbit, minimum, maximum, text))
 
         else:

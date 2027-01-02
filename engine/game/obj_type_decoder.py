@@ -8,7 +8,8 @@ import struct
 from dataclasses import dataclass, field
 
 from api.cache.cache_store import ArchiveIndex, I32, read_group_files
-from api.cache.definition_reader import I16, read_params, read_u16, skip_entity_op
+from api.cache.definition_reader import I16, read_entity_op, read_params, read_u16, skip_entity_op
+from api.cache.text import read_string, skip_string
 
 logger = logging.getLogger("rsprox.obj_type_decoder")
 
@@ -67,12 +68,6 @@ class ObjTypeData:
 # Opcode stream decoder
 # ---------------------------------------------------------------------------
 
-def _read_string(data: bytes, pos: int) -> tuple[str, int]:
-    """Read a null-terminated CP-1252 string."""
-    end = data.index(0, pos)
-    return data[pos:end].decode("cp1252", errors="replace"), end + 1
-
-
 def decode_obj(obj_id: int, data: bytes) -> ObjTypeData:
     """Decode one OBJ type's binary opcode stream."""
     t = ObjTypeData(id=obj_id)
@@ -89,14 +84,14 @@ def decode_obj(obj_id: int, data: bytes) -> ObjTypeData:
 
         # --- Name / desc ---
         elif op == 2:
-            t.name, pos = _read_string(data, pos)
+            t.name, pos = read_string(data, pos)
         elif op == 3:
-            t.desc, pos = _read_string(data, pos)
+            t.desc, pos = read_string(data, pos)
 
         elif 4 <= op <= 8 or op in (95, 99):
             pos += 2  # 2D fields or uniform face colour
         elif op == 9:
-            pos = data.index(0, pos) + 1
+            pos = skip_string(data, pos)
 
         # --- Core fields ---
         elif op == 11:
@@ -134,13 +129,11 @@ def decode_obj(obj_id: int, data: bytes) -> ObjTypeData:
 
         # --- Ground ops (right-click on ground) ---
         elif 30 <= op <= 34:
-            s, pos = _read_string(data, pos)
-            t.op[op - 30] = s
+            pos = read_entity_op(data, pos, t.op, op - 30)
 
         # --- Inventory ops (right-click in inventory) ---
         elif 35 <= op <= 39:
-            s, pos = _read_string(data, pos)
-            t.iop[op - 35] = s
+            t.iop[op - 35], pos = read_string(data, pos)
 
         elif op in (40, 41):
             count = data[pos]
@@ -162,7 +155,7 @@ def decode_obj(obj_id: int, data: bytes) -> ObjTypeData:
                 sub = data[pos]; pos += 1
                 if sub == 0:
                     break
-                pos = data.index(0, pos) + 1
+                pos = skip_string(data, pos)
 
         elif op == 65:
             t.stockmarket = True
