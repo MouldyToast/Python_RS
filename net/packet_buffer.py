@@ -5,6 +5,8 @@ Equivalent to rsprot's JagByteBuf.
 import struct
 from io import BytesIO
 
+from api.cache.cache_store import I32, U16, U32
+from api.cache.definition_reader import I16, I64, read_u24
 from api.cache.text import encode_string, read_string
 
 
@@ -13,8 +15,6 @@ class PacketBuffer:
 
     def __init__(self, data: bytes = b""):
         self._buf = BytesIO(data)
-        if data:
-            self._buf.seek(0)
 
     # -- Position --
     @property
@@ -57,55 +57,27 @@ class PacketBuffer:
     def slice(self, length: int) -> bytes:
         return self._buf.read(length)
 
-    # -- Unsigned reads --
+    # Numeric reads consume any available prefix on underflow, just like gdata.
     def g1(self) -> int:
-        """Read unsigned byte."""
-        data = self._buf.read(1)
-        if len(data) < 1:
-            raise BufferError("Buffer underflow")
-        return data[0]
+        return self.gdata(1)[0]
 
     def g2(self) -> int:
-        """Read unsigned big-endian short."""
-        data = self._buf.read(2)
-        if len(data) < 2:
-            raise BufferError("Buffer underflow")
-        return struct.unpack(">H", data)[0]
+        return U16.unpack(self.gdata(2))[0]
 
     def g2s(self) -> int:
-        """Read signed big-endian short."""
-        data = self._buf.read(2)
-        if len(data) < 2:
-            raise BufferError("Buffer underflow")
-        return struct.unpack(">h", data)[0]
+        return I16.unpack(self.gdata(2))[0]
 
     def g3(self) -> int:
-        """Read unsigned 3-byte big-endian int."""
-        data = self._buf.read(3)
-        if len(data) < 3:
-            raise BufferError("Buffer underflow")
-        return (data[0] << 16) | (data[1] << 8) | data[2]
+        return read_u24(self.gdata(3), 0)
 
     def g4(self) -> int:
-        """Read signed big-endian int."""
-        data = self._buf.read(4)
-        if len(data) < 4:
-            raise BufferError("Buffer underflow")
-        return struct.unpack(">i", data)[0]
+        return I32.unpack(self.gdata(4))[0]
 
     def g4u(self) -> int:
-        """Read unsigned big-endian int."""
-        data = self._buf.read(4)
-        if len(data) < 4:
-            raise BufferError("Buffer underflow")
-        return struct.unpack(">I", data)[0]
+        return U32.unpack(self.gdata(4))[0]
 
     def g8(self) -> int:
-        """Read signed big-endian long."""
-        data = self._buf.read(8)
-        if len(data) < 8:
-            raise BufferError("Buffer underflow")
-        return struct.unpack(">q", data)[0]
+        return I64.unpack(self.gdata(8))[0]
 
     def gjstr(self) -> str:
         """Read null-terminated string."""

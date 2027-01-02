@@ -204,6 +204,19 @@ class ProtocolInput(unittest.IsolatedAsyncioTestCase):
         self.send(10, "abcd")
         obj.assert_called_once_with(self.player, 0xabcd, {})
 
+    def test_object_dialog_rejects_partial_or_extra_bytes_before_callback(self):
+        dialogs.register_dialog_packets(EventBus(), self.registry)
+        selected = Mock()
+        prompt = self.player.pending_input = ui_api.InputDialog(self.player, "object", selected)
+        for body in ("", "ab", "abcdef"):
+            with self.assertRaisesRegex(ValueError, "RESUME_P_OBJDIALOG"):
+                self.send(10, body)
+            self.assertIs(self.player.pending_input, prompt)
+            selected.assert_not_called()
+        self.send(10, "abcd")
+        selected.assert_called_once_with(0xabcd)
+        self.assertIsNone(self.player.pending_input)
+
     def test_truncated_direct_input_preserves_logout_policy(self):
         self.inputs.logout_process = Mock()
         self.player.cur_x = self.player.cur_z = 3200

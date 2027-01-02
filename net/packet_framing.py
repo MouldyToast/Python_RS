@@ -3,6 +3,8 @@
 import logging
 import struct
 
+from api.cache.cache_store import I32, U16
+from api.cache.definition_reader import I16
 from api.cache.text import encode_string, read_string
 
 logger = logging.getLogger("rsprox.gameserver")
@@ -24,6 +26,23 @@ IS_STATIONARY = 0x2         # bit 1 - set during tick for stationary players
 #  Source: buffer/extensions/JagexByteBufExtensions.kt
 #  (encoding logic is revision-independent)
 # ===================================================================
+
+_U16_LE = struct.Struct("<H")
+_I32_LE = struct.Struct("<i")
+
+
+# Adding or subtracting 128 modulo 256 toggles just bit 7 of the low byte.
+def read_short_add(data, pos):
+    return U16.unpack_from(data, pos)[0] ^ 0x80
+
+
+def read_short_add_le(data, pos):
+    return _U16_LE.unpack_from(data, pos)[0] ^ 0x80
+
+
+def byte_sub(value):
+    return (128 - value) & 0xff
+
 
 class JagBuf:
     def __init__(self, data=None, capacity=4096):
@@ -110,7 +129,7 @@ class JagBuf:
     def p1_alt3(self, value):
         """Write (128 - value) & 0xFF. RSProt: p1Alt3."""
         self._ensure(1)
-        self.data[self.pos] = (128 - value) & 0xFF
+        self.data[self.pos] = byte_sub(value)
         self.pos += 1
 
     def p1_alt1(self, value):
@@ -268,39 +287,37 @@ class JagBuf:
 
     def g1_alt3(self):
         """RSProt g1Alt3: (128 - byte) & 0xFF."""
-        val = (128 - struct.unpack_from("b", self.data, self.pos)[0]) & 0xFF
+        val = byte_sub(struct.unpack_from("b", self.data, self.pos)[0])
         self.pos += 1
         return val
 
     def g2(self):
         """Read unsigned big-endian short."""
-        val = struct.unpack_from(">H", self.data, self.pos)[0]
+        val = U16.unpack_from(self.data, self.pos)[0]
         self.pos += 2
         return val
 
     def g2s(self):
         """Read signed big-endian short."""
-        val = struct.unpack_from(">h", self.data, self.pos)[0]
+        val = I16.unpack_from(self.data, self.pos)[0]
         self.pos += 2
         return val
 
     def g2_alt1(self):
         """RSProt g2Alt1: little-endian unsigned short."""
-        val = struct.unpack_from("<H", self.data, self.pos)[0]
+        val = _U16_LE.unpack_from(self.data, self.pos)[0]
         self.pos += 2
         return val
 
     def g2_alt2(self):
-        """RSProt g2Alt2: big-endian, low byte - 128."""
-        raw = struct.unpack_from(">H", self.data, self.pos)[0]
+        val = read_short_add(self.data, self.pos)
         self.pos += 2
-        return (raw & 0xFF00) | ((raw & 0xFF) - 128) & 0xFF
+        return val
 
     def g2_alt3(self):
-        """RSProt g2Alt3: little-endian, high byte - 128."""
-        raw = struct.unpack_from(">H", self.data, self.pos)[0]
+        val = read_short_add_le(self.data, self.pos)
         self.pos += 2
-        return (((raw >> 8) - 128) & 0xFF) | ((raw & 0xFF) << 8)
+        return val
 
     def g3(self):
         return (self.g1() << 16) | (self.g1() << 8) | self.g1()
@@ -313,13 +330,13 @@ class JagBuf:
 
     def g4(self):
         """Read signed big-endian int32."""
-        val = struct.unpack_from(">i", self.data, self.pos)[0]
+        val = I32.unpack_from(self.data, self.pos)[0]
         self.pos += 4
         return val
 
     def g4_alt1(self):
         """RSProt g4Alt1: little-endian int32 (readIntLE)."""
-        val = struct.unpack_from("<i", self.data, self.pos)[0]
+        val = _I32_LE.unpack_from(self.data, self.pos)[0]
         self.pos += 4
         return val
 
@@ -436,23 +453,26 @@ class PacketReader:
         self._buffer.extend(data)
 
     def decode_next(self):
-        if len(self._buffer) == 0:
+        if not self._buffer:
             return None
-        if self._pending_opcode is None:
+        opcode = self._pending_opcode
+        if opcode is None:
             raw_byte = self._buffer[0]
             isaac_val = self.cipher.next_int()
-            self._pending_opcode = (raw_byte - isaac_val) & 0xFF
-        opcode = self._pending_opcode
-        if opcode not in self._size_table:
-            logger.warning(
-                f"Unknown client opcode {opcode} "
-                f"(raw=0x{raw_byte:02x} isaac=0x{isaac_val:08x}) "
-                f"buffer={len(self._buffer)}B remaining={self._buffer[:16].hex()}"
-            )
-            self._buffer.clear()
-            self._pending_opcode = None
-            return None
-        size = self._size_table[opcode]
+            opcode = (raw_byte - isaac_val) & 0xFF
+            size = self._size_table.get(opcode)
+            if size is None:
+                logger.warning(
+                    f"Unknown client opcode {opcode} "
+                    f"(raw=0x{raw_byte:02x} isaac=0x{isaac_val:08x}) "
+                    f"buffer={len(self._buffer)}B remaining={self._buffer[:16].hex()}"
+                )
+                self._buffer.clear()
+                return None
+            # A fragmented length or body must not consume another cipher word.
+            self._pending_opcode = opcode
+        else:
+            size = self._size_table[opcode]
         header_len = 1
         if size == VAR_BYTE:
             if len(self._buffer) < 2:
@@ -462,7 +482,7 @@ class PacketReader:
         elif size == VAR_SHORT:
             if len(self._buffer) < 3:
                 return None
-            size = struct.unpack_from(">H", self._buffer, 1)[0]
+            size = U16.unpack_from(self._buffer, 1)[0]
             header_len = 3
         total = header_len + size
         if len(self._buffer) < total:

@@ -1,4 +1,5 @@
 """Active rebuild packet bindings. World owners supply coordinates and zone copies."""
+from api.cache.cache_store import U32
 from net import rebuild_r243 as codec
 from net.protocol_defs_r243 import ServerProt
 
@@ -40,6 +41,6 @@ npc_build_base = codec.npc_build_base
 def decode_login(opcode, payload):
     if opcode != ServerProt.REBUILD_NORMAL_V3[0] or len(payload) != codec.LOGIN_GPI_SIZE + 6:
         raise ConnectionError("Expected REBUILD_NORMAL_V3 after login")
-    packed = int.from_bytes(payload[:4], "big") >> 2
+    packed = U32.unpack_from(payload)[0] >> 2
     position = (packed >> 14) & 0x3fff, packed & 0x3fff, packed >> 28
     return position, npc_build_base(payload)

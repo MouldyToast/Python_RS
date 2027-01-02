@@ -3,6 +3,7 @@ import secrets
 import struct
 
 from api.account.character.password_hashing import hash_password, verify_password
+from api.cache.cache_store import U32
 from api.cache.text import read_string
 from config import require_current_revision
 from net.crypto import IsaacRandom, rsa_decrypt_raw, xtea_decrypt
@@ -10,6 +11,9 @@ from net.player_info import PlayerInfoState
 from net.player_session import PlayerSession
 from net.protocol import game_streams
 from net.session_codecs import LoginDisplay
+
+
+_LOGIN_HEADER = struct.Struct(">14xBH")  # Revision checked separately before reading the tail.
 
 
 async def _reject(writer, code):
@@ -58,19 +62,18 @@ async def handle_game_login(reader, writer, rsa_key, revision, login, repository
     if opcode == 18:
         return await _reject(writer, 10)
 
-    client_revision, = struct.unpack_from(">I", payload)
+    client_revision, = U32.unpack_from(payload)
     if client_revision != revision:
         return await _reject(writer, 6)
 
     # Only the local bridge uses the last byte before the block length.
     # This selects presentation only. It never authorises browser actions.
-    header = struct.Struct(">I10xBH")
-    _, hint, rsa_size = header.unpack_from(payload)
+    hint, rsa_size = _LOGIN_HEADER.unpack_from(payload)
     display = LoginDisplay.NATIVE
     if hint and hint in LoginDisplay and writer.get_extra_info("peername")[0] == "127.0.0.1":
         display = LoginDisplay(hint)
-    end = header.size + rsa_size
-    credentials = rsa_decrypt_raw(payload[header.size:end], rsa_key)
+    end = _LOGIN_HEADER.size + rsa_size
+    credentials = rsa_decrypt_raw(payload[_LOGIN_HEADER.size:end], rsa_key)
     if credentials[0] != 1:
         writer.close()
         return

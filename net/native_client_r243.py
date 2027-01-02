@@ -4,6 +4,7 @@ import asyncio
 import secrets
 import struct
 
+from api.cache.cache_store import U16
 from config import CURRENT_REVISION
 from net import client_encoders
 from net.crypto import PUBLIC_EXPONENT, IsaacRandom, XTEA_DELTA, XTEA_MASK, XTEA_ROUNDS
@@ -91,7 +92,7 @@ class NativeClientR243:
                 raise LoginRejected(status)
             # Python_RS sends a vestigial length byte, followed by 34 actual bytes.
             response = await reader.readexactly(35)
-            player_index = int.from_bytes(response[8:10], "big")
+            player_index = U16.unpack_from(response, 8)[0]
             if not 0 < player_index < PROTOCOL_CAPACITY:
                 raise ConnectionError("Invalid local player index")
             return cls(reader, writer, seeds, player_index, staff_mod_level=response[6])
@@ -114,7 +115,7 @@ class NativeClientR243:
         if size == VAR_BYTE:
             size = (await self._reader.readexactly(1))[0]
         elif size == VAR_SHORT:
-            size = int.from_bytes(await self._reader.readexactly(2), "big")
+            size = U16.unpack(await self._reader.readexactly(2))[0]
         return opcode, await self._reader.readexactly(size)
 
     async def initial_position(self):

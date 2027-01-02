@@ -1,6 +1,6 @@
 # Revision 243 Cache and Definition Reader Migration
 
-**rev243_pure_python · Stage 2D verified · Stage 2E next**
+**rev243_pure_python · Stage 2E verified · Stage 3 next**
 
 **End goal · Zero server dependency on `osrs-dumps`.** Keep
 [`data/osrs-dumps`](../../data/osrs-dumps) in Git for AI tracing, manual
@@ -16,19 +16,16 @@ benchmark tools, protocol redesign and revision upgrades outside this plan.
 
 ## Current checkpoint
 
-**Stage 2E · Close the binary inventory.** Start with
-[JagBuf and PacketReader.decode_next](../../net/packet_framing.py).
-Trace aliases, packet registrations, direct consumers and offline tools.
-Compare PacketBuffer and the shared cache primitives with the
-[injected owners](../evidence/cache-readers.md#client-evidence) and
-[pinned protocol](../reference/revision-upgrade.md#compare-pinned-protocol-revisions).
-
-Resolve equivalent readers and bypasses. Preserve distinct failure cursors,
-bit and cipher state, credential bytes, fast paths and the
-[text boundaries](../evidence/cache-readers.md#runtime-and-wire-ownership).
-Repeat the combined population, cost, startup, cleanup and both-client
-checks before closing Stage 2. Keep Huffman sourcing and JS5 container
-changes in Stage 3.
+**Next · Stage 3, JS5 reference tables.** Begin in
+[ArchiveIndex.parse](../../api/cache/cache_store.py). Trace the eight
+config index parses at startup and each store, archive, CRC mode and
+consumer lifetime. Compare IndexDataBase.decodeIndex (`vs.nz(Lvs;[BB)V`)
+and the [table controls](../evidence/cache-readers.md#reference-tables-compression-and-splitting)
+against all packed references. Cover protocol 5–7, flags, sparse IDs,
+names, versions, CRCs, bad data, retries and cleanup. Establish matched
+cold, repeated and retained costs before deciding whether sharing is safe.
+Preserve store isolation, exact file order, coordinator reads and raw
+transport. Keep container, split and packed Huffman decisions in Stage 3.
 
 ## Runtime boundary
 
@@ -69,7 +66,7 @@ satisfy a row without a rewrite. Keep one responsibility active at a time.
 | 2B | [Short and packed reads verified](../evidence/cache-readers.md#stage-2b-verification). Scenery rejects overflow and DB IDs preserve signed bits. All affected projections matched. | `cache_store` shares short smarts and bounded base-128 reads. JagBuf replaces duplicate script writes. Keep low-byte coordinates, checked bounds and separate cipher and bit state. |
 | 2C | [Fixed widths and provider dispatch verified](../evidence/cache-readers.md#stage-2c-verification). 1,126 item weights and 201 normal-detail loc model lists corrected. All 160,509 records checked. | `cache_store` and `definition_reader` replace duplicate scalars, cursors, 249 and operation layouts. Preserve contextual errors, direct bytes, bulk reads, terrain and packet state. |
 | 2D | [Text and signed hashes verified](../evidence/cache-readers.md#stage-2d-verification). Only hidden NPC and item ground slots changed in the packed replay. | `api.cache.text` and `definition_reader` replace duplicate scans, conversions and base action handling. Preserve counted chat, world and inventory rules, credential bytes and packet failures. |
-| 2E | Close the binary inventory. Verify protocol and offline exceptions, startup, both clients and the combined population and cost controls. | Repeat repository and alias searches. Resolve remaining equivalent readers and bypasses before Stage 3. |
+| 2E | [Binary inventory verified](../evidence/cache-readers.md#stage-2e-verification). Direct object selection rejects bad widths. World membership reads signed types and both optional blocks. | Packet framing and callers share widths and transforms. Keep stream and error contracts, optimised maps, bulk and offline formats. Injected replay, combined populations and both clients passed. |
 | 3 | JS5 tables, containers and splitting. Verify CRCs, versions, decompression, every affected file ID and byte, raw transport and standard-library codecs. Move chat to packed Huffman 10/1 after table and codec checks. | Investigate eight config index parses at startup. Check lifetime and optional CRCs before sharing. Validate totals before removing the unused length pass. Retire the runtime Huffman file read. |
 | 4 | Varbits and inventories. Reconcile all 19,926 tuples and 1,037 capacities, missing IDs, names, long markers and save bounds. Defer general inventory parameters to Stage 5. | Reuse the packed readers. Remove duplicate runtime tuples, symbol scans and dump size checks. Preserve offline snapshots. |
 | 5 | Enums, structs and parameters. Build on shared 249 widths. Check typed consumers and inventory parameters. Check struct and parameter defaults, quoted symbols, enum order, repeated keys and lookup semantics. | Replace runtime dump lookups. Share equivalent typed reads and avoid repeated full splits for single lookups. Preserve the first matching entry where the client uses it. |

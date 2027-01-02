@@ -1,7 +1,8 @@
 import asyncio
 import logging
 
-from api.cache.cache_store import CacheStore, container_size
+from api.cache.cache_store import CacheStore, U32, container_size
+from api.cache.definition_reader import read_u24
 from config import CURRENT_REVISION, require_current_revision
 
 logger = logging.getLogger("rsprox.gameserver.js5")
@@ -29,7 +30,7 @@ def encode_js5_response(archive: int, group: int, data: bytes, revision: int = C
 async def handle_js5(reader: asyncio.StreamReader, writer: asyncio.StreamWriter,
                      cache: CacheStore, revision: int):
     require_current_revision(revision)
-    client_revision = int.from_bytes(await reader.readexactly(4), "big")
+    client_revision = U32.unpack(await reader.readexactly(4))[0]
     if client_revision != revision:
         writer.write(bytes([6]))
         await writer.drain()
@@ -55,7 +56,7 @@ async def handle_js5(reader: asyncio.StreamReader, writer: asyncio.StreamWriter,
                 continue
 
             archive = body[0]
-            group = int.from_bytes(body[1:], "big")
+            group = read_u24(body, 1)
             if archive == 255 and group == 255:
                 data = cache.build_master_index()
             else:

@@ -7,6 +7,7 @@ supersedes the large smart and NPC icon findings. [Stage 2B](#stage-2b-verificat
 supersedes the short smart, packed integer and chat prefix findings.
 [Stage 2C](#stage-2c-verification) supersedes fixed-width and provider findings.
 [Stage 2D](#stage-2d-verification) supersedes text, base action and hash findings.
+[Stage 2E](#stage-2e-verification) covers the complete binary inventory and combined replay.
 Other definition comparisons come from the Stage 0 audit of
 `ed7c04add5d256ae9dda3ef2cab7a28c0485560f`.
 Runtime dump migration remains open.
@@ -1545,6 +1546,339 @@ Windows performance. Preserve existing worker policy.
   3 and log in again with the original bytes. All three responses and
   subsequent cleanup matched. Early disconnect did not create a save.
 
+## Stage 2E verification
+
+Start from `5e056ad52d1d1e481f17aa0e6f1dd5e8fe9408c2`. The five reader
+commits from Stage 1 through 2D were present in order. The intervening
+`14f8f512` changed AGENTS.md only. Repeat [input authentication](#inputs-and-reproduction)
+and the [client lookup](#client-evidence). ZIP identities, named member
+comparison, D2 verification, original declarations, mapped descriptors,
+dump tree, manifest and the three extra references all matched. Follow
+Client.init through GameEngine.startThread and Client.getRevision to
+confirm 243. Use the injected 1.13.10 JAR with its bundled runtime JARs
+and full JVM verification. No remapped implementation served as the oracle.
+
+### Frame and cursor controls
+
+- [JagBuf and PacketReader](../../net/packet_framing.py) share scalar
+  formats with cache_store and definition_reader. Compare eight big-endian
+  words at offset one after aa, namely 0000000000000000, 7fffffffffffffff,
+  8000000000000000, ffffffffffffffff, 80123456789abcde, 8000ff0080000001,
+  7fffff7f00000000 and fffefffefffffffe. Include every prefix through
+  the field width. Instantiate a fresh injected Buffer for each call.
+  Inspect `ze.ak * -836564043` as a Java int. [Frozen vectors](../../tests/test_binary_readers.py)
+  give the reader order. Also call signed medium and both provider
+  branches as in [2C](#fixed-widths-and-provider-selection). Java advances
+  before access, including the two four-byte steps in readLong.
+  All 704 Python packet value, cursor or failure cases matched their
+  respective contracts. JagBuf commits complete indexed or struct reads.
+  Its three-byte permutations consume one byte at a time. PacketBuffer
+  consumes available prefixes through gdata, raises BufferError and
+  retains permissive slice and seek. Its only production construction
+  is the [world list](../../net/world_list.py) writer.
+- For every 16-bit word verify Buffer.writeShort (`ze.co(II)V`),
+  readShortAlias (`ze.cg(I)I`), readUnsignedShortAdd (`ze.eb(B)I`) and
+  readUnsignedShortAddLE (`ze.en(I)I`). Interpret in the selected byte
+  order then XOR 128. Subtraction modulo 256 flips just bit 7 of the
+  **low** byte. Share these reads with both rebuild variants. The separate
+  byte subtraction uses `(128 - value) & 255`. Mixed int orders,
+  sign extension, counted text and bit access keep their own operations.
+- PacketBufferNode.getPacketBufferNode (`br.al(Ljx;Lzx;I)Ljd;`) calls
+  PacketBuffer.writeByteIsaac (`zd.br(Lzd;IS)V`). Seed 1,2,3,4 and
+  emit opcodes 0–109 three times, one word per header. Feed the resulting
+  330 bytes as headers with synthetic fixed, 127-byte and 300-byte bodies,
+  one wire byte at a time, checking every completion and cipher count
+  through refill. The fixture also cuts a mixed stream at every position.
+  PacketReader resolves a new opcode once, holds it while a length or
+  body is incomplete and clears unknown input after one cipher word.
+  Reflect static jx and jo entries, undo the field multipliers from the
+  constructors and compare opcode and size. All 110 client and 153 server
+  entries matched. Python also declares PACKET_GROUP_END 254/0 and
+  RECONNECT 255/−2. Keep these local entries separate from client evidence.
+- In the reverse direction Client.processServerPackets (`client.jz(Ldo;B)Z`)
+  peeks at offset 155 with PacketBuffer.isNextOpcodeLarge (`zd.ie(Lzd;I)Z`)
+  then calls readSmartByteShortIsaac (`zd.ab(I)I`) at 229. With seeds
+  51–54 and 97ef1ff94b45c261, two peeks per header left position unchanged.
+  Reads gave 127,128,32767,0,0 at 1,3,5,6,8. This is the smart header
+  used by [native receive](../../net/native_client_r243.py). Inspect
+  importIndex, readBits and exportIndex (`zd.tx(Lzd;I)V`, `zd.ap(IB)I`,
+  `zd.en(Lzd;I)V`). From byte one of aabcde, widths 3,6,5,2 give
+  5,57,23,2 and byte position 3. Exclude null-only zd.aa/ac/af/aj/ak/ax
+  and db.al. Retain MSB-first GPI, actor masks, rebuild and Huffman
+  bit state with their respective owners.
+
+### Reader changes and ownership
+
+Repeat [the caller searches](#caller-recheck) across tracked Python,
+including AST imports, aliases, inheritance, attribute and literal
+getattr targets, shifts, masks, unpack, from_bytes, readexactly, string
+delimiters, registration and direct calls. Check registry closures and
+aliases again after migration.
+
+- [Game login](../../net/game_login.py) reads revision before the bridge
+  hint and block size. Skip the already checked word in the header.
+  Native index, lengths, JS5 revision and u3 group, GPI position and
+  diagnostic zone windows reuse the scalar formats. Keep rejection order,
+  exact stream reads, display CP1252 and one-to-one credential bytes.
+  No change to authentication, ISAAC implementation or JS5 body handling.
+- [game_streams](../../net/protocol.py) binds one reader and writer per
+  accepted session. [PlayerInputProcess](../../engine/process/player_input_process.py)
+  queues complete frames, caps pending at 1,024 and processes a snapshot
+  of up to 100 each tick. Trace the welcome gate, 37 interactions
+  (including OPPLAYER_FIELDS and the diagnostic INTERACTION_PACKETS
+  alias), two movements, eight core interface and eight other core
+  bindings. Registry adapters cover pause and three dialogs, six social
+  messages, two map inputs, heading and five dynamic world options.
+  Keep fixed size, optional telemetry, ignored input, malformed chat
+  drop and decoder exception policies distinct. Input errors stop the
+  batch and queue logout. EOF, overflow, cancellation and reset use
+  the existing logout phase, registry release and writer cleanup.
+- Interpreter.handleClientOpcode (`cc.bv(ILbm;ZB)I`) case 3115 builds
+  jx.af (10, size 2), writes one short, then queues. Direct object-dialog
+  dispatch used to accept empty, short and overlong data as 0, a single
+  byte or a truncated ID. It could consume the prompt. Require exactly
+  two bytes before invoking [dialog registration](../../api/player_output/dialogs.py).
+  [Regression](../../tests/test_protocol_input.py) preserves the same
+  pending input through all failures then delivers abcd once. TCP
+  fragmentation still waits for the declared size. Count stays signed.
+  Both combined and script inputs reuse the existing nullable slot rule.
+  At the [OpenRune pin](../../AGENTS.md#setup-and-reference),
+  ResumePObjDialogHandler resolves the item before resuming
+  ProtectedAccess.objDialog. PlayerInterfaceExtensions includes this
+  wait in modal abort. Python retains the kind, target and cancellation
+  checks on InputDialog. Grand Exchange `_search` checks the selected type,
+  stock market eligibility, certificate and tradeability before updating price and varps.
+- PlayerUpdateManager.initializePlayerSlots (`db.fc(Ldb;Lzd;B)V`)
+  consumes the 30-bit local position and 18-bit remote slots.
+  Client.readRebuildNormal (`ia.dk(Lzd;I)V`) ends with ey, eb, en.
+  Client.processRebuildRegion (`dn.dc(Lzd;I)V`) has eh, eb, ce before
+  template bits. The [active alias](../../net/rebuild.py) and
+  [revision codec](../../net/rebuild_r243.py) retain normal tail and
+  instance prefix offsets, zone-to-tile scaling and ValueError on short
+  input. Browser relay uses this base for the active world.
+- WorldView.updateWorldEntities (`ix.ao(Ldf;Lzd;I)V`) at client.jz
+  10460 trims the tracked list, handles removal or retention, then
+  reads additions. High-resolution flags follow optional coordinates.
+  An ADD carries unsigned view, priority, transformed flags, **signed**
+  config and transformed dimensions before coordinates. Use the raw
+  `ct.ao(Lze;Lgt;S)Z` operation, excluding its speculative label.
+  All 256 selectors consumed one plus four widths selected from 0,1,2,4
+  at shifts 0,2,4,6 through Buffer.readTypedValueFromTag (`vd.al(Lze;BII)I`).
+  In both branches bit 0 then bit 1 consume eh then eb and cv.
+  Pinned rsprox WorldEntityInfoClient agrees. Previously 8000 and ffff
+  yielded 32768 and 65535, high extensions failed and ADD extras became
+  another view. [The observer](../../net/worldentity_codecs.py) now
+  returns −32768 and −1, skips both verified blocks and validates bounds
+  before publishing replacement membership. Keep unknown bits unsupported
+  at the observer. The client only tests the two known bits. Relay drops
+  stale deck bases and origins, retains chunk dimensions for subsequent
+  deck rebuilds and forwards the original payload. All 14 packed types
+  fit. Current producers send zero flags. No renderer or producer change.
+- Keep [2D text boundaries](#runtime-and-wire-ownership), strict command
+  and private terminators, optional social endings, public length and
+  smart-prefix checks, CS2 packed fields and Huffman display fallback.
+  The preview WebSocket envelope, UI prefix/suffix probes, paired deck
+  coordinates and HTTP ranges have local framing and partial-read rules.
+  Browser widget observations already use JagBuf for transformed fields.
+  DER, block processing and ZIP/class patching have independent formats.
+  The pose profiler's texture slice is offline and permissive. Snapshot,
+  protocol diff and importer dump readers remain [offline](#offline-callers-and-verification).
+  Preserve labelled DefinitionBuffer failures, NPC and entity short-field
+  IndexError, provider selection, bulk model and colour arrays, direct
+  terrain words, one-byte scenery deltas, little-endian collision merges,
+  packed zone records and coordinator-owned map reads. No global cursor,
+  fallback cache, extra plugin or new runtime dump requirement.
+
+### Combined population replay
+
+Use the [Stage 1 physical walk](#replay-and-lifetime) with admission
+disabled. Independently inflate, check CRC, version and length columns,
+reconstruct stripes and compare file order and bytes on parent and
+candidate. Retain ordered archive, group, file, length and payload for
+the control families outside Git. Require byte equality before reusing
+the injected projections. Call the original constructors as in
+[2C](#fixed-width-population-replay) and [2D](#constructor-and-population-replay)
+and compare against independent parsing and the server. For enums,
+supply the already split group to each singular lookup in the probe.
+Keep typed model lists grouped by the actual type vector and distinguish
+an absent examine from an explicit empty string by tracing opcode 3.
+
+| Population | Replayed result |
+|---|---|
+| Disk and index | 23 references, 121,759 groups, 63,454 holes, 488,228 distinct sectors, 779,097 files. All prior stream, file, index, name and master digests matched. Both CRC modes agreed at all 1,022,633 short and five wide offsets. Injected vs.nz matched every ordered ID, CRC and 40,184 name words. |
+| Config | 167,344 injected records in the eleven [2D groups](#constructor-and-population-replay), 192,319 strings. Nine Python projections covered 160,509 records. Zero missing, extra or changed IDs in each comparison. No differences in the compared client fields. Param and struct are still client controls. Separately checked 83 group 32 cursors. |
+| Derived | 4,891 multilocs, 2,333 varbit and 20 varp selectors. Checked 99,425 DB tuples and 129,949 values including defaults, all 269 populated row indexes, catalogues 39/40/41, 14 hull definitions and 15 sailing projection fields. |
+| Interfaces and scripts | Injected widget readers made 67,012 text reads. The same four IF3 suffixes remained at 72/74. Separate group zero, then compare 757,499 instructions and 28,804 literals against independent operand walks. |
+| Maps | 2,963 static terrain and scenery pairs, 427 empty scenery streams, one non-map group. Compare flags and water bits, 143,006 object runs, 891 smart continuations, 5,069,551 decoded locations and 71,769 below ground. Retain the known terrain suffix and existing placement exclusions. |
+| Prepared world | All trials agreed on coverage including 4,997,782 placements, 256,587 zones, 16,421,568 mask positions and 1,662 water bitsets. Collision c165cb6e, scenery 6322405a and water 48472478 matched the earlier SHA-256 values in full. No failed or incomplete squares. |
+
+Repeat the [sparse mask vectors](#population-replay), [signed and unsigned
+smart controls](#short-values-and-scenery-overflow), [packed overflow cases](#packed-fields-and-packet-ownership)
+and [text controls](#character-and-cursor-controls). Original methods
+confirmed 256 mixed masks with following size, 65,536 large encodings
+in both modes, 32,896 short encodings including signed deltas, the
+incremental int boundary, and Java wrap versus bounded DB reads.
+Checked 92 framed text prefixes, 27 repeated action pairs, 65,536 Java
+units including signed hashes, 257 compressed cases and 1,482 cuts.
+The five undefined extensions still decode to question marks in game
+text. Credentials preserve distinct bytes.
+
+For direct reproduction of the two live owners, reuse the [headless
+constructor setup](#constructor-controls-and-ownership). For case 3115
+set one integer on the interpreter stack, initialise client.ar.ax with
+1,2,3,4 and pass byte 29. Inspect the queued node before unlinking it.
+For abcd, 0, 8000, ffff, 10000 (hex) and −1 the actual frames were
+48abcd, 410000, 7d8000, 4effff, a50000 and b7ffff. For the view replay
+bind the 104-square parent to az.dv for despawn callbacks, set fg.km
+and populate oc.ah with distinct empty configs under −32768 and −1.
+Set the packet length and call ix.ao with 1402620989. Inputs in order
+were 008001027d80005d060102037eff7f0200010280ffff3b00,
+020201ff037fff7f010100, 0201017e0102ff7f04 and 020000. The original
+selected both signed entries, applied the expected masks and delays,
+consumed 24, 11, 9 and 3 bytes, then retained zero views. Use ff7f for
+the no-sequence case to avoid needing an animation archive. These are
+synthetic IDs to exercise the actual dispatch, outside the packed ID range.
+
+### Matched Stage 2E costs
+
+Linux CPython 3.12.16, GIL on, hash seed 42. D denotes 5e056ad5,
+E the candidate. Fresh processes, D → E medians. Freeze D before editing
+and rerun it interleaved. Reader runs used D E E D then E D D E.
+Collect before first call and separately before a one-call tracemalloc
+sample retaining the result. Take the median of five timeit batches
+per process. Use 100,000 calls on 80123456789abcde repeated twice.
+Read 2, signed 2, both added shorts, 4 and LE4 for JagBuf, and
+2, signed 2, 4 and 8 for PacketBuffer. Use the leading bytes for
+dialogs. View is 000102028012345d00. Frames use 1,000 batches of all
+110 client opcodes, zero variable lengths and a zero cipher stub for
+timing only. First calls in microseconds are noisy.
+
+| Operation | First µs | Repeated ms | Live bytes | Peak bytes |
+|---|---:|---:|---:|---:|
+| JagBuf | 17.4 → 16.6 | 72.22 → 70.20 | 372 → 372 | 533 → 533 |
+| PacketBuffer | 15.3 → 12.5 | 47.84 → 53.68 | 296 → 296 | 448 → 489 |
+| Movement | 25.1 → 24.3 | 67.54 → 64.30 | 396 → 396 | 557 → 557 |
+| IF_BUTTOND | 20.4 → 17.6 | 129.29 → 136.09 | 800 → 800 | 1025 → 1025 |
+| Object | 10.1 → 5.8 | 10.01 → 11.22 | 28 → 76 | 135 → 183 |
+| Count | 4.2 → 4.2 | 10.89 → 11.42 | 32 → 80 | 141 → 189 |
+| Rebuild base | 15.6 → 8.3 | 19.26 → 26.97 | 120 → 168 | 184 → 232 |
+| View ADD | 17.2 → 38.0 | 85.16 → 82.53 | 672 → 700 | 1336 → 940 |
+| Frames | 86.9 → 115.0 | 29.00 → 26.16 | 10448 → 10448 | 10454 → 10454 |
+
+For bulk reads run E D D E, items then NPCs, locs and DB on one
+fresh store per process, three timed repeats per loader. The candidate
+bulk and first world block preceded the last protocol-only adjustments.
+The final scalar block and additional world pair include them. All
+bulk and world code and input files were unchanged.
+
+| Bulk | First ms | Repeat ms | Same live / peak bytes |
+|---|---:|---:|---:|
+| decode_all_objs | 429.23 → 504.43 | 228.27 → 236.91 | 92204544 / 104307122 |
+| decode_all_npcs | 241.46 → 241.71 | 196.42 → 199.38 | 56473444 / 68891754 |
+| load_loc_types | 272.40 → 259.79 | 198.10 → 220.05 | 44876274 / 60659110 |
+| DbRepository | 360.43 → 297.59 | 220.39 → 238.96 | 30738833 / 41510644 |
+
+Run gc_probe world trials at zero then four workers in E D D E
+order, plus one E D pair. Compare every coverage field, maximum
+outstanding 0/8 and all three digests. Subtract both pass intervals
+per trial before taking medians. Include every run.
+
+| Workers | Wall ms | Terrain ms | Scenery ms | Other ms | RSS MiB | Peak MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| 0 | 16069.78 → 15713.42 | 9742.14 → 9270.60 | 5868.29 → 6156.69 | 336.22 → 286.12 | 275.80 → 275.73 | 275.80 → 275.73 |
+| 4 | 17054.09 → 16673.40 | 10272.83 → 10216.58 | 6505.03 → 6156.76 | 275.74 → 300.07 | 290.44 → 289.81 | 290.44 → 289.81 |
+
+Four-worker wall ranges were 16458.413–17675.733 and 15838.849–20245.781 ms.
+Repeat the [2D construction protocol](#matched-text-costs) after imports
+with zero workers, isolated prices and saves, prepared key and dump
+pickle disabled. Use D E E D D E plus E D. Wall 24.845 → 25.095 s,
+ranges 24.341–28.696 and 24.012–28.471 s. CPU 24.241 → 24.660 s.
+World preparation 16.117 → 16.405 s. Remaining time
+8.943 → 8.870 s, including dump load 1.698 → 1.535 s.
+Ready RSS 975.80 → 975.77 MiB, peak 978.03 → 977.85 MiB,
+after stop and two collections 606.20 → 607.70 MiB.
+Every start retained 13,621,858 raw bytes with 2,975 misses and nine
+hits, 2,964 unique coordinator map reads and no surviving game or
+store owner. Process RSS after collection includes allocator retention.
+
+### Timing investigation
+
+The previous 2C → 2D start medians were 25.118 → 26.979 s.
+Before editing, repeat with f0abbb4d and D in C D D C C D order.
+Wall 25.523 → 24.565 s, ranges 24.567–26.566 and 24.367–25.046 s.
+World preparation 17.126 → 16.254 s, rest 8.397 → 8.425 s. In
+C D D C standalone world runs, sequential wall 16.659 → 16.257 s
+and four-worker wall 19.094 → 18.444 s. Outside terrain and scenery
+304 → 340 and 336 → 317 ms respectively. Some initial controls
+shared the host with independent probes. In the separate D/E comparison
+the slowest starts on both builds included over 17.7 s of world work
+and over 2.4 s of dump loading. Timing differences moved with unchanged
+phases and the direction reversed between samples. These observations
+establish neither a sustained integrated penalty nor a speedup.
+Preserve worker policy. This host does not measure free-threaded Windows.
+
+The shared strict gdata calls cost about 58 ns per four-field read on
+a buffer only written by production. Rebuild bounds and shared transforms
+cost about 77 ns per base, and exact object width about 12 ns per call.
+Retain the checks. The drag batch was also slower while the movement
+and JagBuf batches were faster. Frame throughput here excludes cipher
+generation. No claim about end-to-end tick cost follows from it.
+
+The first bulk comparison showed higher repeated medians on all four
+unchanged readers. Repeat without allocation tracing, D E E D twice,
+asserting each population. Repeated medians in ms were 249.47 → 236.94
+items, 200.29 → 192.24 NPCs, 197.84 → 206.70 locs and 228.95 → 239.72
+DB. All ranges overlapped. First item load was still higher at
+379.53 → 459.62 ms with ranges 354.59–556.45 and 426.40–533.74.
+Isolate decode_all_objs in 16 fresh processes (D E E D E D D E twice).
+Collect before timing and count GC start/stop intervals inside the call.
+Assert 35,077 results and that no changed network module was imported.
+Wall 351.49 → 409.22 ms, ranges 321.85–728.17 and 313.23–542.75.
+Process CPU 351.47 → 407.99 ms, GC 99.53 → 97.70 ms. The higher
+median also occurs with identical loader code and no candidate reader
+executed. GC alone cannot explain it. Retain this variability in future
+controls. The samples do not identify a cause or justify a loader change.
+
+### Stage 2E acceptance checks
+
+- Reproduce direct dispatch against the unchanged parent and the candidate.
+  Empty, ab and abcdef previously delivered 0, 171 and 43981. All now
+  fail before the callback. Replay 0101037f121401 against a retained
+  view and 008001027d80005d060102037e12140200010280ffff3b00 against
+  an empty set. Formerly ValueError and IndexError, both now stay aligned.
+  Verify all coordinate selectors with all four masks in both positions.
+  Check every original server size with a native stream, including wide
+  opcodes, and both [pinned reports](../reference/revision-upgrade.md#compare-pinned-protocol-revisions)
+  at rsprox ff7f31d0ab2bb50f6d17955cbf714ef71923eafa. Five pin tests passed.
+  No diagnostics. Four reviewed layouts and the minimap prefix match.
+  Keep the separate catalogue, telemetry and payload review items open.
+- Repeat the 112 shuffled valid and 112 corrupt chains across the header
+  boundary. No corrupt admission. Install the actual ZIP in a temporary
+  directory substituting only the download stream. All 25 files matched,
+  default reuse and explicit selection performed no second download.
+  HTTP returned 500 on a damaged indexed sector, succeeded on repair,
+  then reused the warm bytes. Worker files closed and executor joined.
+  Check 2/9, excluded 2/2 and 24/19 and a range clipped to the final
+  280 bytes. Compare 2,981 consecutive TCP JS5 responses with the
+  [same groups and alternating XOR](#stage-2d-acceptance-checks).
+- Four-worker loopback, isolated saves and prices. Two native sessions
+  with extension characters reached (3222,3218,0), readiness and save,
+  including returning Play. Each dropped malformed chat then delivered
+  hello, A€Ÿ and ?. Preview WebSocket accepted 80 81 8d 8f 90 9d 9f,
+  rejected seven question marks with 3, then accepted the original.
+  Verified the saved credentials. No extra map reads during gameplay.
+  Stop drained handlers, closed files and released both game and store.
+- Run `python -m tools.verify --full` with both cache variables,
+  PYTHON_RS_RSPROX_CHECKOUT and cached Chromium 149.0.7827.0. Passed
+  all 635 Node and 2,794 Python tests plus the separate four-login
+  sequence on one save (first, Play, Escape and mobile). Zero failures,
+  errors or skips. Includes chain and startup failures, interruption,
+  worker cancellation, publication rollback and retry, shutdown, login
+  races, packet state, UI callbacks, cache and definition regressions
+  from Stages 1 and 2A–2D and browser integrations. Automated Linux
+  coverage only. No manual RuneLite, Windows or GPU acceptance.
+  No runtime dump migration or change to the tracked dump tree.
+
 ## Binary and JS5 comparisons
 
 These are Stage 0 observations. See [the large smart replay](#stage-2a-verification),
@@ -1615,7 +1949,7 @@ is a proposed server contract, separate from exact JVM exception behaviour.
 | Encoded IDs | `ze.dd(Lzi;B)I` dispatches by provider. From `yo.<clinit>()V` follow `yx.ao(I)Lzg;` to `zg.aj` (4, signed three bytes) and `yw.ao(I)Lzg;` to `zg.ab` (6, four bytes). These provider labels are provisional. Use the actual choices for loc and model references. Stage 2C verifies signed model boundaries. |
 | Text and group names | `ze.dr(B)Ljava/lang/String;` → `go.ac([BIIB)Ljava/lang/String;` maps undefined CP1252 extension bytes to `?`. Stage 2D replaces codec replacement and Latin-1 game text with the verified table. `name_hash` adds signed bytes and wraps as a Java int. No production hash caller. |
 | Protocol boundary | [JagBuf and PacketReader](../../net/packet_framing.py) use cursor reads, signed integers, shared game text, alt byte orders and stream state. Consumers include input, interface, interaction, browser widget and protocol codecs and the player input loop. [PacketBuffer](../../net/packet_buffer.py) uses BytesIO, explicit underflow, signed/unsigned variants, prefix assertions and permissive slices. World list constructs it for writing. No cache consumer. Retain separate from packed readers. |
-| Other formats | Login and native/browser bridge frames, social/chat bits, rebuild, zone, actor and world-entity codecs, HTTP file serving, key-file DER (`net/rsa.py`), offline JAR ZIP/class handling (`tools/runelite_jar_patcher.py`) and little-endian collision page merges have separate owners and failure contracts. None supplies JS5 definitions. Leave them alone. |
+| Other formats | Login and native/browser bridge frames, social/chat bits, rebuild, zone, actor and world-entity codecs, HTTP file serving, key-file DER (`net/rsa.py`), offline JAR ZIP/class handling (`tools/runelite_jar_patcher.py`) and little-endian collision page merges have separate owners and failure contracts. See [Stage 2E](#reader-changes-and-ownership) for the shared fields and retained exceptions. |
 
 ## Definition inventory
 
@@ -2018,8 +2352,8 @@ establish that every gameplay branch ran.
 ## Offline callers and verification
 
 These checks describe Stage 0. Implementation results are recorded under
-[Stage 1](#stage-1-verification), [Stage 2A](#stage-2a-verification) and
-[Stage 2B](#stage-2b-verification).
+[Stage 1](#stage-1-verification), [Stage 2A](#stage-2a-verification) through
+[Stage 2E](#stage-2e-verification).
 
 - `tools.cache_diff.Snapshot` independently requires dump files, uses
   symbol/varbit/interface loaders, parses inventory and selected scripts

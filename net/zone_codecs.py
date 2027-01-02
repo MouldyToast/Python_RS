@@ -1,4 +1,5 @@
 """Revision 243 zone payloads. Origins are supplied in world tiles."""
+from api.cache.cache_store import U16
 from net.packet_framing import JagBuf
 from net.protocol_defs_r243 import ServerProt
 
@@ -148,5 +149,5 @@ def diagnostic_sound(value):
     size = ServerProt.SOUND_AREA[1]
     if len(payload) != size:
         raise ValueError(f"SOUND_AREA needs exactly {size} payload bytes, got {len(payload)}.")
-    windows = [int.from_bytes(payload[i:i + 2], "big") for i in range(size - 1)]
+    windows = [U16.unpack_from(payload, i)[0] for i in range(size - 1)]
     return payload, windows

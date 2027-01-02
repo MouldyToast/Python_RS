@@ -1,5 +1,5 @@
 """Interface payloads for the active protocol."""
-from api.cache.cache_store import read_uleb128
+from api.cache.cache_store import I32, U16, read_uleb128
 from api.cache.text import read_string
 from net.packet_framing import JagBuf
 
@@ -34,7 +34,7 @@ def unpack_combined(combined: int) -> tuple:
     """
     iface = (combined >> 16) & 0xFFFF
     comp = combined & 0xFFFF
-    return (-1 if iface == 0xFFFF else iface, -1 if comp == 0xFFFF else comp)
+    return _g2_unsigned_or_minus1(iface), _g2_unsigned_or_minus1(comp)
 
 
 def _g2_unsigned_or_minus1(value):
@@ -117,8 +117,8 @@ def decode_if_script_trigger(data: bytes):
     return {
         "interface_id": combined >> 16,
         "component_id": combined & 0xffff,
-        "sub": sub if sub != 0xffff else -1,
-        "obj": obj if obj != 0xffff else -1,
+        "sub": _g2_unsigned_or_minus1(sub),
+        "obj": _g2_unsigned_or_minus1(obj),
         "crc": crc,
         "args": args,
     }
@@ -165,10 +165,12 @@ def decode_string_dialog(payload):
 
 
 def decode_obj_dialog(payload):
-    return int.from_bytes(payload[:2], "big")
+    if len(payload) != U16.size:
+        raise ValueError("RESUME_P_OBJDIALOG requires an unsigned 16-bit object ID")
+    return U16.unpack(payload)[0]
 
 
 def decode_count_dialog(payload):
     if len(payload) != 4:
         raise ValueError("RESUME_P_COUNTDIALOG requires a signed 32-bit count")
-    return int.from_bytes(payload, "big", signed=True)
+    return I32.unpack(payload)[0]

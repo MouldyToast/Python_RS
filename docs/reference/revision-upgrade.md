@@ -102,6 +102,25 @@ Even a `same` row can hide a layout change. Use the pinned probes for 239 → 24
 
 The pinned 239 audit identifies the old layout for all five probes, while the pinned 243 audit identifies the target layout. In the offline regression a seven-byte IF_OPENSUB with opcode 1 and the old transform order is still flagged for a codec port.
 
+### Packet reader boundaries
+
+For the [D2 revision 243 replay](../evidence/cache-readers.md#stage-2e-verification),
+compare the injected catalogue and actual field operations separately.
+Client frames arriving at [PacketReader](../../net/packet_framing.py)
+use one ISAAC byte. Native server reception uses a smart opcode with a
+second word only for a wide header. Lengths remain clear. Keep fragmented
+input state per connection. [Interface dispatch](../../net/interface_codecs.py)
+requires exactly two bytes for an object selection before resuming a prompt.
+
+WorldView.updateWorldEntities (`ix.ao(Ldf;Lzd;I)V`) reads an unsigned
+view index and signed config ID on ADD. [Membership tracking](../../net/worldentity_codecs.py)
+keeps dimensions in chunks. Consume the transformed flag byte before the
+config on ADD and the plain flag byte after any coordinates on retained
+views. Both paths place optional fields after the coordinate section,
+one byte for bit 0 then three for bit 1. The observer rejects unknown
+bits and computes the full replacement before relay drops stale views.
+Current server writers emit zero flags.
+
 ### Include cache references in the same report
 
 Supply two decoded `osrs-dumps` directories to include the cache audit. Keep the selected dump snapshots with the upstream pins for the upgrade. For the historical 239 → 243 rehearsal, export `data/osrs-dumps` from the pinned `rev239` tree into a separate directory and use the current revision-243 dump as the target.

@@ -1,5 +1,7 @@
 """Revision 243 world-entity interaction and membership codecs."""
-from net.packet_framing import JagBuf
+from struct import Struct
+
+from net.packet_framing import JagBuf, byte_sub
 from net.protocol_defs_r243 import ClientProt
 
 
@@ -105,13 +107,29 @@ def encode_worldentity_info(highres, adds, build_zone_x, build_zone_z):
     return buf.to_bytes()
 
 
+# WorldView.updateWorldEntities (ix.ao) reads an unsigned view, skips
+# priority here, then reads transformed flags, signed config and packed size.
+_VIEW_ADD = Struct(">HxBhB")
+
+
+def _after_coord(payload, pos):
+    widths = payload[pos]
+    return pos + 1 + sum((0, 1, 2, 4)[(widths >> shift) & 3]
+                         for shift in (0, 2, 4, 6))
+
+
+def _after_extensions(payload, pos, flags):
+    if flags & ~3:
+        raise ValueError("Unsupported world entity extended update")
+    # Bit 0 carries a transformed byte. Bit 1 carries a short and byte.
+    end = pos + (flags & 1) + (3 if flags & 2 else 0)
+    if end > len(payload):
+        raise ValueError("Truncated WORLDENTITY_INFO")
+    return end
+
+
 def tracked_world_views(payload, previous):
     """Read membership, boat types and deck dimensions from WORLDENTITY_INFO_V7."""
-    def after_coord(pos):
-        widths = payload[pos]
-        return pos + 1 + sum((0, 1, 2, 4)[(widths >> shift) & 3]
-                             for shift in (0, 2, 4, 6))
-
     count = payload[0]
     if count > len(previous):
         raise ValueError("WORLDENTITY_INFO high-resolution count exceeds tracked views")
@@ -123,19 +141,17 @@ def tracked_world_views(payload, previous):
         if op == 0:
             continue
         if op != 1:
-            pos = after_coord(pos)
-        if payload[pos] != 0:
-            raise ValueError("Unsupported world entity extended update")
-        pos += 1
+            pos = _after_coord(payload, pos)
+        pos = _after_extensions(payload, pos + 1, payload[pos])
         retained[view] = deck
     while pos < len(payload):
-        view = int.from_bytes(payload[pos:pos + 2], "big")
-        type_id = int.from_bytes(payload[pos + 4:pos + 6], "big")
-        size = (128 - payload[pos + 6]) & 255
+        if pos + _VIEW_ADD.size > len(payload):
+            raise IndexError("Truncated WORLDENTITY_INFO add")
+        view, flags, type_id, packed_size = _VIEW_ADD.unpack_from(payload, pos)
+        size = byte_sub(packed_size)
+        pos = _after_coord(payload, pos + _VIEW_ADD.size)
+        pos = _after_extensions(payload, pos, byte_sub(flags))
         retained[view] = (type_id, size >> 4, size & 15)
-        pos = after_coord(pos + 7)
-    if pos != len(payload):
-        raise ValueError("Truncated WORLDENTITY_INFO")
     return retained
 
 

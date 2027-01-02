@@ -1,6 +1,7 @@
 """Revision 243 desktop login, static and instance map rebuild payloads."""
 
-from net.packet_framing import JagBuf, PROTOCOL_CAPACITY
+from api.cache.cache_store import U16
+from net.packet_framing import JagBuf, PROTOCOL_CAPACITY, read_short_add, read_short_add_le
 
 
 LOGIN_GPI_SIZE = (30 + (PROTOCOL_CAPACITY - 2) * 18 + 7) // 8
@@ -8,13 +9,12 @@ LOGIN_GPI_SIZE = (30 + (PROTOCOL_CAPACITY - 2) * 18 + 7) // 8
 
 def npc_build_base(payload, *, instanced=False):
     """Southwest tile of the revision-243 rebuild, in its active world."""
-    if instanced:
-        x_hi, x_lo, z_hi, z_lo = payload[1:5]
-        zone_z = z_hi << 8 | z_lo
-    else:
-        x_hi, x_lo, z_lo, z_hi = payload[-4:]
-        zone_z = z_hi << 8 | ((z_lo - 128) & 255)
-    zone_x = x_hi << 8 | ((x_lo - 128) & 255)
+    # Normal follows a variable GPI prefix. Region precedes the template bits.
+    pos = 1 if instanced else len(payload) - 4
+    if pos < 0 or pos + 4 > len(payload):
+        raise ValueError("Truncated rebuild coordinates")
+    zone_x = read_short_add(payload, pos)
+    zone_z = U16.unpack_from(payload, pos + 2)[0] if instanced else read_short_add_le(payload, pos + 2)
     return (zone_x - 6) << 3, (zone_z - 6) << 3
 
 
