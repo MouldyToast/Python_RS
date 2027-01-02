@@ -27,6 +27,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from api.cache.enum_type import load_enums
+from api.parsers.enum_views import EnumViews
 from api.parsers.sym_resolve import read_symbol_maps, symbol_rows
 
 logger = logging.getLogger("rsprox.dumps")
@@ -131,15 +133,19 @@ class DumpsLoader:
                                     # exist as BOTH proc and clientscript
         self.script_by_id = {}      # {script_id: CS2Script}
 
-        # Struct and enum configs (for dropdown detection)
+        # Packed enum views are world-local, including on warm starts.
         self.structs = {}           # {struct_id: {"param_1077": "56", ...}}
-        self.enums = {}             # {enum_id: {"values": {0: "label", ...}}}
+        self.enums = {}
+        self.enum_names, self.enum_ids = {}, {}
 
     # ------------------------------------------------------------------
-    def load(self, varbits=None, *, inv_capacities=None):
+    def load(self, varbits=None, *, inv_capacities=None, cache=None):
         # Symbols and packed definitions always belong to the current world.
         self._load_variables(varbits)
         self._load_inventory_names(inv_capacities)
+        self._load_interface_names()
+        if cache is not None:
+            self._load_enums(cache)
         cache_path = self.path / ".dumps_cache.pkl"
         if self._try_load_cache(cache_path):
             return self
@@ -148,7 +154,6 @@ class DumpsLoader:
         self._load_interfaces()
         self._load_scripts()
         self._load_structs()
-        self._load_enums()
         logger.info(
             f"DumpsLoader: {len(self.components)} components, "
             f"{len(self.scripts)} scripts, {len(self.varbit_defs)} varbits"
@@ -162,26 +167,25 @@ class DumpsLoader:
     _CACHE_FIELDS = (
         "varc_names", "varc_ids", "script_names", "script_ids",
         "client_script_names",
-        "interface_names", "interface_ids", "component_names", "component_ids",
         "interfaces", "components", "scripts", "script_by_id",
-        "structs", "enums",
+        "structs",
     )
 
     def _dumps_fingerprint(self):
         """Newest source mtime for the remaining cached projections."""
         newest = 0.0
-        for sub in ("symbols", "config/dump.struct", "config/dump.enum", "interface", "script"):
+        for sub in ("symbols", "config/dump.struct", "interface", "script"):
             d = self.path / sub
             if d.is_dir():
                 for f in d.iterdir():
-                    if sub == "symbols" and f.name in ("varp.sym", "varbit.sym", "inv.sym"):
+                    if sub == "symbols" and f.name in ("varp.sym", "varbit.sym", "inv.sym", "enum.sym"):
                         continue
                     t = f.stat().st_mtime
                     if t > newest:
                         newest = t
             elif d.is_file():
                 newest = max(newest, d.stat().st_mtime)
-        return f"content-v2:{newest}"
+        return f"content-v3:{newest}"
 
     def _try_load_cache(self, cache_path):
         if not cache_path.exists():
@@ -249,6 +253,9 @@ class DumpsLoader:
             if bracketed.startswith("[clientscript,"):
                 self.client_script_names[name] = sid
 
+    def _load_interface_names(self):
+        self.interface_names, self.interface_ids = {}, {}
+        self.component_names, self.component_ids = {}, {}
         for symfile in ("interface.sym", "toplevelinterface.sym",
                         "overlayinterface.sym"):
             for parts in symbol_rows(self.path, symfile):
@@ -441,45 +448,18 @@ class DumpsLoader:
                         self.structs[current_id][rest[:comma]] = rest[comma+1:]
         logger.info(f"DumpsLoader: {len(self.structs)} structs loaded")
 
-    def _load_enums(self):
-        """Parse dump.enum → {enum_id: {"values": {int_key: str_label}}}."""
-        path = self.path / "config" / "dump.enum"
-        if not path.exists():
-            return
-        current_id = None
-        with open(path, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if line.startswith("// "):
-                    try:
-                        current_id = int(line[3:])
-                        self.enums[current_id] = {"values": {},
-                                                  "str_values": {}}
-                    except ValueError:
-                        current_id = None
-                elif line.startswith("val=") and current_id is not None:
-                    # val=0,Depends on combat levels
-                    rest = line[4:]
-                    comma = rest.find(",")
-                    if comma > 0:
-                        try:
-                            k = int(rest[:comma])
-                            self.enums[current_id]["values"][k] = rest[comma+1:]
-                        except ValueError:
-                            # obj-keyed enums (inputtype=obj), e.g.
-                            # rune_compact_ids (55): val=airrune,1
-                            self.enums[current_id]["str_values"][
-                                rest[:comma]] = rest[comma+1:]
-        logger.info(f"DumpsLoader: {len(self.enums)} enums loaded")
+    def _load_enums(self, cache):
+        definitions = load_enums(cache)
+        names, ids = read_symbol_maps(self.path, "enum.sym", required=True)
+        if ids.keys() != definitions.keys():
+            raise ValueError("enum.sym IDs differ from cache 2/8")
+        self.enum_names, self.enum_ids = names, ids
+        self.enums = EnumViews(self, definitions)
 
     def resolve_enum(self, name):
-        """'enum_3991' → 3991, else None."""
-        if name and name.startswith("enum_"):
-            try:
-                return int(name[5:])
-            except ValueError:
-                pass
-        return None
+        if isinstance(name, int):
+            return name
+        return self.enum_names.get(name)
 
     def resolve_var(self, name):
         """Resolve a %name to ("varp"|"varbit"|"varc", id) or (None, None).

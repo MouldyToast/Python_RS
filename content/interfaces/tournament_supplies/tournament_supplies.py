@@ -42,7 +42,14 @@ WORN_SLOT_COMPS = {
 
 def _walk(server, enum_id, out):
     """Append the same contiguous entries the client creates."""
-    entries = load_enum(server.cache, enum_id)
+    loader = getattr(server, "dumps_loader", None)
+    if loader is None:
+        entries = load_enum(server.cache, enum_id)
+    else:
+        definition = loader.enums.definitions.get(enum_id)
+        if definition is None:
+            return
+        entries = dict(definition.entries)
     key = 0
     while (obj_id := entries.get(key, -1)) >= 0:
         out.append(obj_id)

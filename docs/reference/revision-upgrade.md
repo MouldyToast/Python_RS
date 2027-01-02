@@ -130,6 +130,15 @@ and plan any conversion before changing a declaration. Recheck the
 unknown-ID fallback, preview layout, shared shop and temporary exchange
 storage separately. Keep `dump.inv` available for offline comparisons.
 
+For [packed enums](../evidence/cache-readers.md#stage-5-verification), replay
+2/8 in order with EnumComposition (`os.<init>(Lze;)V`). Check both type
+bytes, defaults and duplicate positions, then compare first matches and
+explicit last-write maps separately. Check enum.sym and every typed key
+and value against the matching namespace, including quoted object tokens,
+components and the spot label exception. Exercise both tournament lists,
+spellbooks, staff affinities, recipes, slot maps, emotes and settings.
+The world supplies packed data even on a warm interface/script load.
+
 ## Compare pinned protocol revisions
 
 Run `tools.protocol_diff` from Python_RS with a local rsprox checkout. Both revisions can come from the same rsprox commit when it contains both trees. Use a full Python_RS history for the pinned historical test.

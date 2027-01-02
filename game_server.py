@@ -150,7 +150,8 @@ class GameServer(WorldState):
 
         inv_capacities = load_inv_capacities(self.cache)
         verify_inv_sizes(inv_capacities)
-        self.dumps_loader = DumpsLoader(dumps_path).load(self.varbit_store, inv_capacities=inv_capacities)
+        self.dumps_loader = DumpsLoader(dumps_path).load(
+            self.varbit_store, inv_capacities=inv_capacities, cache=self.cache)
         init_resolver(self.dumps_loader)
 
         # NPC definitions and spawns share the prepared collision map.

@@ -6,8 +6,7 @@ Mirrors OpenRune api/spells-runes/{combo,compact,unlimited,subs,staves,fake}:
   RuneSubstituteRepository, StaffSubstituteRepository, FakeRuneRepository.
 
 Data sources:
-  - Vanilla cache enums via DumpsLoader (requires the str_values loader
-    patch for obj-keyed enums): fake_runes (13), rune_compact_ids (55),
+  - Packed object-keyed enums via DumpsLoader: fake_runes (13), rune_compact_ids (55),
     air/water/earth/fire_rune_staves (988/989/996/997 — ids from
     OpenRune gamevals enum.rscm).
   - OpenRune server-only enums embedded in magic_rune_data (combo runes,
@@ -69,7 +68,7 @@ def _resolve(entity_defs, sym, context):
 
 def _str_values(dumps, enum_id, context):
     """Obj-keyed enum values ({sym: value_str}) off DumpsLoader.
-    Requires the str_values loader patch."""
+    Only explicit entries participate."""
     enum = dumps.enums.get(enum_id)
     if enum is None:
         logger.warning("magic_rune_repos: enum_%d missing (%s)",
@@ -77,8 +76,7 @@ def _str_values(dumps, enum_id, context):
         return {}
     values = enum.get("str_values")
     if values is None:
-        logger.warning("magic_rune_repos: enum_%d has no str_values — "
-                       "is the dumps_loader str_values patch applied? (%s)",
+        logger.warning("magic_rune_repos: enum_%d has no str_values (%s)",
                        enum_id, context)
         return {}
     return values

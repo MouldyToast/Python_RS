@@ -212,6 +212,7 @@ class Snapshot:
         # These parsers only read source files. Avoid the runtime pickle cache.
         self.loader._load_variables(None)
         self.loader._load_symbols()
+        self.loader._load_interface_names()
         self.loader.varbit_defs = read_dump_varbits(self.loader)
         self.loader._load_interfaces()
         self.inv = _parse_config_dump(self.path / "config/dump.inv")

@@ -1,6 +1,6 @@
 # Revision 243 Cache and Definition Reader Migration
 
-**rev243_pure_python · Stage 4 verified · Stage 5 next**
+**rev243_pure_python · Stage 5 in progress · enums verified**
 
 **Goal · Packed definitions with revision-matched symbols.** Keep the full
 [`data/osrs-dumps`](../../data/osrs-dumps) snapshot in Git on every revision
@@ -16,19 +16,20 @@ benchmark tools, protocol redesign and revision upgrades outside this plan.
 
 ## Current checkpoint
 
-**Next · Stage 5, enums.** Start at
-[load_enum](../../api/cache/enum_type.py) and the tournament catalogue.
-Reconcile ordered entries, defaults and first-match lookups with
-[client and dump controls](../evidence/cache-readers.md#enums-structs-and-parameters)
-before migrating typed consumers. Then verify structs and parameters
-separately. Repeat the [combined checks](../evidence/cache-readers.md#combined-regression-checks)
+**Next · Stage 5 structs and parameters.** Start at
+[read_params](../../api/cache/definition_reader.py) and compare
+IterableHashTable insertion and lookup with entity and inventory consumers.
+Check ParamDefinition defaults independently, then use the typed results
+to replace the struct text path in settings. Reuse the
+[verified enums](../evidence/cache-readers.md#stage-5-verification).
+Repeat the [combined checks](../evidence/cache-readers.md#combined-regression-checks)
 and [matched trials](../evidence/cache-readers.md#stage-4-cost-controls).
 Keep the [symbol exception](#runtime-boundary) in every handover.
 
 ### Stage 5 continuation prompt
 
 ```text
-Begin Stage 5 of the Revision 243 Cache and Definition Reader Migration
+Continue Stage 5 of the Revision 243 Cache and Definition Reader Migration
 on rev243_pure_python. Follow AGENTS.md, including incremental server
 improvements. Read docs/README.md, docs/plans/cache-readers.md,
 docs/evidence/cache-readers.md and docs/reference/revision-upgrade.md
@@ -48,23 +49,14 @@ Use packed definitions for properties. Retire only proven duplicates.
 Independently verify any necessary non-symbol data absent from the
 cache before retiring its existing source. Report unresolved cases.
 
-Start at api/cache/enum_type.py load_enum. Trace the tournament
-catalogue, DumpsLoader and every equivalent reader, alias, registration,
-lookup, fallback, cache lifetime and offline consumer. Check failure,
-retry, cancellation and cleanup. Start with named sources, then verify
-owners, descriptors, arithmetic and execution order in mappings, direct
-sources and injected bytecode. Execute originals independently where
-possible. For gameplay compare actual pinned OpenRune callers.
+Start at api/cache/definition_reader.py read_params. Trace the settings
+catalogue, DumpsLoader and all registered, indirect and offline callers.
+Use named sources, mappings, direct code and injected bytecode. Execute
+originals independently where possible. Compare the pinned OpenRune
+gameplay callers. Preserve the verified ordered enum and server map
+semantics, both symbolic views and the tournament walk.
 
-Reconcile all 5,993 enums and 47,682 ordered pairs in 2/8, including
-14 enums with repeats. Verify first-match lookup, independent server
-map semantics, defaults, absent IDs, signed widths, type tags, long
-fixtures, quoted symbols, malformed data and missing terminators.
-Check both keys and values in their typed namespaces, all symbolic
-joins and downstream settings, combat, magic, smithing and emote paths.
-Preserve catalogue order, gaps, fallbacks and disabled beta behaviour.
-
-Then reconcile all 4,051 structs in 2/34 and 2,784 parameter definitions
+Reconcile all 4,051 structs in 2/34 and 2,784 parameter definitions
 in 2/11. Verify typed values, references, null and numeric defaults,
 membership, duplicate keys and 249 consumers including InvDefinition.
 Build on Stage 2C widths and Stage 4 capacity handling. Use independent
@@ -142,7 +134,7 @@ satisfy a row without a rewrite. Keep one responsibility active at a time.
 | 2E | [Binary inventory verified](../evidence/cache-readers.md#stage-2e-verification). Direct object selection rejects bad widths. World membership reads signed types and both optional blocks. | Packet framing and callers share widths and transforms. Keep stream and error contracts, optimised maps, bulk and offline formats. Injected replay, combined populations and both clients passed. |
 | 3 | [JS5 files](../evidence/cache-readers.md#stage-3-verification) and [packed chat](../evidence/cache-readers.md#packed-chat-ownership) verified. All ordered files matched the injected client. Each world uses 10/1/0 without the binary dump. | CacheStore shares one config decode during startup with private projections. Shared inflation and checked splits retire duplicate codecs and unused sizing. PlayerRegistry replaces global chat state. Keep raw delivery, optional CRCs and map profiling. |
 | 4 | [Variables](../evidence/cache-readers.md#stage-4-verification) and [inventories](../evidence/cache-readers.md#packed-inventory-capacities) verified. All 19,926 tuples, 1,037 capacities, 27,237 names and 118 long markers matched. | Share packed tuples and fresh symbol maps. Check player sizes before registration, reuse 2/5 for the shipyard and share save bounds. Only offline comparisons read dump.varbit and dump.inv. General parameter values remain in Stage 5. |
-| 5 | Enums, structs and parameters. Build on shared 249 widths. Check typed consumers and inventory parameters. Check struct and parameter defaults, quoted symbols, enum order, repeated keys and lookup semantics. | Replace dump value lookups. Keep symbol resolution. Share equivalent typed reads and avoid repeated full splits for single lookups. Preserve the first matching entry where the client uses it. |
+| 5 | [Enums verified](../evidence/cache-readers.md#stage-5-verification). All 47,682 ordered pairs, first matches and explicit server maps agree. Structs and parameters remain open. | One world split replaces dump.enum and the tournament reread. Keep both symbolic views. Verify typed defaults and references, shared 249 reads, duplicate keys, inventory parameters and settings before retiring dump.struct. |
 | 5A | DB and world entities. Check schema defaults, unknown types, optional fields, sailing joins, music table 44 and all derived indexes. | Reuse verified projections before releasing DB state. Remove the runtime music text scan and duplicate indexes where equivalent. |
 | 6 | Items, NPCs and scenery. Compare each family separately, including transforms, actions, examines, collision and server-owned overrides. | Migrate callers off parallel text definitions and fallback scans. Avoid duplicate entity graphs. Preserve terrain, scenery, collision and worker optimisations. |
 | 7 | Animation and model data. Verify sequence delays and combat death timing, then frame, model and spot references. Leave client-only formats with their owners. | Replace runtime sequence text scans. Share derived delays and avoid loading full models for ID-only callers. |

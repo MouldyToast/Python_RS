@@ -10,6 +10,7 @@ supersedes the short smart, packed integer and chat prefix findings.
 [Stage 2E](#stage-2e-verification) covers the complete binary inventory and combined replay.
 [Stage 3](#stage-3-verification) supersedes the JS5 file and chat source findings.
 [Stage 4](#stage-4-verification) supersedes the variable and inventory reader findings.
+[Stage 5](#stage-5-verification) supersedes the enum reader findings.
 Other definition comparisons come from the Stage 0 audit of
 `ed7c04add5d256ae9dda3ef2cab7a28c0485560f`.
 Migration of non-symbol dump reads remains open. The [runtime boundary](../plans/cache-readers.md#runtime-boundary)
@@ -2534,6 +2535,137 @@ move independently. Retain the worker policy and scoped index. The
 component allocation reduction is measurable. Overall speed and
 free-threaded Windows behaviour remain unproven.
 
+## Stage 5 verification
+
+### Ordered enums and symbolic views
+
+The [inputs](#inputs-and-reproduction) and bundle verification matched,
+including 2,499 identical standalone named entries. The Stage 4 base
+and subsequent overhead chat work share the same tracked dump tree.
+Use the [headless JVM](#fixed-widths-and-provider-selection) on the D2
+injected JAR. Start in named sources and check raw descriptors, direct
+calls, null-only exclusions and Textifier instructions.
+
+EnumComposition.getEnumComposition (`dg.al(II)Los;`) reads 2/8.
+In `os.<init>(Lze;)V` use the [wire layout](#enums-structs-and-parameters).
+Check key and output chars au/af, ak, signed defaults with getIntValue
+and getLongValue on an absent key, and the ordered parallel arrays.
+Interpreter.handleEnum (`ch.bk(ILbm;ZI)I`) checks both tags for 3408.
+String 115 selects `os.jr(Los;IS)Ljava/lang/String;`, long 207 selects
+`os.zt(Los;II)J`, otherwise use `os.aq(II)I`. Mismatched types take
+the generic null or zero path. Do not use null-receiver decoys.
+[EnumType](../../api/cache/enum_type.py) retains all three defaults
+and scans from zero for a lookup of the declared type. No interpreter
+change. An unknown opcode used to return a prefix. Reject it, truncation,
+absent stop and suffixes before publishing a world. A standalone missing
+ID or unreadable group retains its empty result.
+
+- Match all 5,993 IDs, 47,682 ordered pairs, declared defaults and first
+  hits using the original constructor and lookups. Compare explicit
+  server maps separately. All 47,666 keys agree with the old packed reader.
+  The 14 repeated-key enums and three differing first hits are those
+  [listed above](#enums-structs-and-parameters). There are no shipped long
+  lists. Test signed extremes, repeated keys and long defaults with
+  [independent fixtures](../../tests/test_packed_enums.py).
+- [EnumViews](../../api/parsers/enum_views.py) builds values and str_values
+  only on demand. Resolve both sides by tag. Compare all explicit entries
+  with dump.enum after removing syntactic quotes around symbols. Zero
+  missing, extra, reordered or changed entries. Preserve literal string
+  data. Check coord plane, region and local fields, constant/int.sym,
+  null references, component 65535 under interface 600, spot headers
+  and numeric area, colour and texture labels separately. Keep all
+  enum.sym names, aliases, ID zero and reverse labels outside pickle.
+  Refresh interface and component names even on a cache hit. The
+  [offline snapshot](../../tools/cache_diff.py) reads those same names.
+- [Tournament supplies](../../content/interfaces/tournament_supplies/tournament_supplies.py)
+  reuses the world split. Keep the first gap or negative stop, the
+  per-server list and beta disabled. All 648 and 86 objects match,
+  including the eight quoted main-list entries. Standalone callers can
+  still use load_enum. Combat slots retain their fallback tables, spell
+  sublists enumerate only explicit values, staff affinities filter true,
+  smithing validates before registration and emotes keep missing labels.
+  At the [OpenRune pin](../../AGENTS.md#setup-and-reference), EnumTypeMap
+  separates converted entries and defaults. MagicSpellRegistry,
+  CompactRuneRepository and UnlimitedRuneRepository filter nulls.
+  SmithingData joins requirement, bars and yield by product. Preserve the
+  Python recipe checks and sublists. No equivalent tournament script
+  was found at that pin.
+
+### Stage 5 combined checks
+
+Repeat the [Stage 4 controls](#combined-regression-checks). Run the
+physical disk walk, independent inflation, CRC, version, length and split
+checks. The raw, master and ordered file digests matched. With identical
+inputs, the original constructors consumed 173,701 records across the
+twelve config groups plus group 32. The four known widget suffixes
+remained. The separate script operand walk agreed on 757,499 instructions
+and 28,804 strings. Original buffer methods walked 48,545,792 tiles
+and 5,069,551 raw placements. Compare all nine earlier server projections
+by ordered field digest, all DB row indexes, multilocs and selectors,
+catalogues, sailing fields and the settings index with Stage 4.
+No missing, extra or changed records in these controls.
+
+Substitute the local ZIP for the installer response. All 25 files,
+default reuse, explicit selection and browser manifest matched. At the
+HTTP handler, damage a sector header in a disposable copy for each
+of 2/5, 8, 11, 14 and 34. Check 500, repair, retry, warm hit, excluded
+routes, EOF clipping and executor shutdown. Run both pinned protocol
+reports. Retain the existing manual codec and telemetry reviews.
+
+For live checks remove migrated files in an isolated dump root, reject
+opens before import and start four workers. Use NativeClientR243 twice
+on one temporary save. Check (3222,3218,0), returning Play, bank slot
+1409, negative long 5754 and malformed then valid public chat. Compare
+3,003 alternating XOR responses including all maps and references, the
+thirteen config groups, master, 10/1 and 24/19. Check handler drain,
+closed files and weak release of game and store. Use the full suite
+with the pinned rsprox checkout and a separate four-login sequence.
+Automated Linux checks only. No Windows, GPU or manual acceptance.
+
+The enum change passed full verification with 2,821 Python and 648
+Node tests, no skips and all four browser scenarios. Five cache-free
+checks also passed. Inject a missing group, OSError, CancelledError
+and KeyboardInterrupt at 2/8 during construction. In every case the
+startup index was discarded, data and index files closed and the prior
+symbol resolver remained installed.
+
+### Stage 5 matched costs
+
+Use the [Stage 4 process controls](#stage-4-cost-controls) with seed 42.
+For enum construction compare text parsing with packed load plus enum.sym,
+before requesting symbolic views. For the tournament compare standalone
+1124 in a warm index scope with dict construction from the world entries.
+Time the first and median of seven subsequent calls in three processes.
+Trace one additional retained result after collection. Values in ms and bytes.
+
+| Component | First | Repeated | Live | Peak |
+|---|---:|---:|---:|---:|
+| Text enums | 28.551 | 25.675 | 7,736,046 | 7,750,239 |
+| Ordered packed enums | 37.954 | 37.729 | 6,722,490 | 8,357,567 |
+| Tournament single split | 13.906 | 12.999 | 56,248 | 3,252,149 |
+| Tournament reused group | 0.038 | 0.008 | 20,376 | 30,048 |
+
+The packed reader checks every record even on warm pickle loads.
+Startup admits 215,891 additional raw bytes. Lazy symbol maps have
+additional cost when used. Keep the ordered representation to preserve
+repeats. Avoid repeated full group work on a live interaction.
+
+Run fresh gc_probe processes with zero then four workers twice. Check
+every coverage field and trial_errors against the initial control.
+Coverage matched, with 0 and 8 outstanding jobs at peak. Use a cold
+pickle, identical local key and prices, and time through listener
+startup. Times in seconds, process RSS in MiB. Each start uses all
+2,964 map groups. The first control preceded a concurrent browser change.
+
+| Build | Sequential | Four workers | Boot / CPU | Prepare / loader | Ready / stopped RSS |
+|---|---:|---|---|---|---|
+| Stage 4 | 18.746 | 17.024, 18.590 | 30.197 / 28.618 | 17.341 / 3.304 | 977.01 / 570.16 |
+| Enums | 16.372 | 17.107, 17.236 | 24.132 / 23.747 | 16.406 / 1.424 | 978.52 / 645.86 |
+
+As in [Stage 2E](#timing-investigation), [Stage 3](#js5-matched-costs)
+and Stage 4, map, loader, GC and allocator effects vary independently.
+Do not infer a startup gain, a four-worker regression or Windows timing.
+
 ## Binary and JS5 comparisons
 
 These are Stage 0 observations. See [the large smart replay](#stage-2a-verification),
@@ -2719,7 +2851,8 @@ the disk reader or splitter.
 
 ### Enums, structs and parameters
 
-**Repair the representation where required.** For every 2/8 record start
+**Stage 0 baseline.** See [Stage 5](#stage-5-verification) for the migrated readers.
+ For every 2/8 record start
 with type codes 0, default string `"null"` and numeric defaults 0. Read
 1/2 as u1 tags, 3 as NUL string, 4 as i4, 8 as i8. For 5/6/7 read u2 count
 and ordered pairs of i4 key and string/i4/i8. Require terminator and EOF.

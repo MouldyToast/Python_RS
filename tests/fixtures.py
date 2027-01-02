@@ -8,6 +8,7 @@ from api.cache.cache_store import CacheStore
 from api.cache.db_repository import DbRepository
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.parsers.dumps_loader import DumpsLoader
+from api.parsers.sym_resolve import read_symbol_maps
 from api.parsers.entity_defs import EntityDefs, _parse_config_dump
 from engine.game.loc_world import LocWorld
 from engine.game.obj_type_decoder import decode_all_objs
@@ -27,11 +28,34 @@ def item_definitions():
     )
 
 
+def dump_enums():
+    """Independent comparison and cache-free fixture. Quotes delimit symbols only."""
+    result = {}
+    for line in (DUMPS / "config/dump.enum").read_text(encoding="utf-8").splitlines():
+        if line.startswith("// "):
+            row = result[int(line[3:])] = {"values": {}, "str_values": {}}
+        elif line.startswith("inputtype="):
+            numeric = line == "inputtype=int"
+        elif line.startswith("outputtype="):
+            string = line == "outputtype=string"
+        elif line.startswith("val="):
+            key, value = line[4:].split(",", 1)
+            values = row["values" if numeric else "str_values"]
+            values[int(key) if numeric else key.strip('"')] = value if string else value.strip('"')
+    return result
+
+
 @cache
 def loaded_dumps():
     from tools.cache_diff import read_dump_varbits
 
-    loader = DumpsLoader(DUMPS).load()
+    if TEST_CACHE:
+        with closing(CacheStore(TEST_CACHE)) as store:
+            loader = DumpsLoader(DUMPS).load(cache=store)
+    else:
+        loader = DumpsLoader(DUMPS).load()
+        loader.enums = dump_enums()
+        loader.enum_names, loader.enum_ids = read_symbol_maps(DUMPS, "enum.sym")
     loader.varbit_defs = read_dump_varbits(loader)
     return loader
 
