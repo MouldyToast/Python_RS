@@ -132,3 +132,27 @@ class MapTestCase(TestCase):
             self.world = LocWorld(self.map_loader.collision, self.loc_types)
             self.world.loc_angles = self.map_loader.loc_angles
             self.world.static_locs = self.map_loader.static_locs
+
+
+def offline_music():
+    """Independent text control for table 44 and cache-free packet tests."""
+    import re
+    from api.music.music_defs import MusicTrack
+
+    midi, _ = read_symbol_maps(DUMPS, "midi.sym", required=True)
+    rows = {}
+    for block in (DUMPS / "config/dump.dbrow").read_text(encoding="utf-8").split("\n\n"):
+        header = re.match(r"// (\d+)\n\[([^\]]+)\]\ntable=music\n", block)
+        if not header:
+            continue
+        row_id = int(header[1])
+        fields = {k: v.strip('"') for k, v in re.findall(r"^data=([^,]+),(.*)$", block, re.M)}
+        index, bit = map(int, fields.get("variable", "-1,-1").split(","))
+        rows[row_id] = MusicTrack(
+            row_id, header[2], fields["midi"], midi[fields["midi"]], fields["displayname"],
+            int(fields["duration"]), fields.get("hidden") == "true", index, bit,
+            int(fields.get("area", -1)), "area_default" in fields,
+        )
+    tracks = tuple(rows[i] for i in sorted(rows))
+    return SimpleNamespace(by_dbrow=rows, by_index=tracks, midi_names=midi,
+                           jukebox=tuple(track for track in tracks if not track.hidden))

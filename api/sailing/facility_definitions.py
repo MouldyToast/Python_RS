@@ -63,9 +63,10 @@ class SailingSchematics:
         return (schematic.learned_varbit,) if schematic else ()
 
 
-def load_sailing_schematics(db, dumps_path=_DUMPS, *, obj_types=None, varbit_names=None):
-    symbols = {kind: load_sym_names(dumps_path, kind + ".sym")
-               for kind in ("obj", "dbrow")}
+def load_sailing_schematics(db, dumps_path=_DUMPS, *, obj_types=None, varbit_names=None, dbrow_names=None):
+    obj_names = load_sym_names(dumps_path, "obj.sym")
+    if dbrow_names is None:
+        dbrow_names = load_sym_names(dumps_path, "dbrow.sym")
     if varbit_names is None:
         varbit_names = load_sym_names(dumps_path, "varbit.sym")
     source = Path(dumps_path) / "script" / "[proc,sailing_customisation_return_unlocked].cs2"
@@ -75,13 +76,13 @@ def load_sailing_schematics(db, dumps_path=_DUMPS, *, obj_types=None, varbit_nam
             source.read_text(encoding="utf-8")):
         if learned in gates:
             raise ValueError(f"Duplicate sailing schematic gate {learned}")
-        gates[learned] = tuple(symbols["dbrow"][name.strip()] for name in row_names.split(","))
+        gates[learned] = tuple(dbrow_names[name.strip()] for name in row_names.split(","))
 
     by_item, by_row = {}, {}
     rows = {row.id for table in (176, 177, 178, 179, 181, 184, 185, 186, 230)
             for row in db.get_rows(table)}
     for entry in json.loads(_PART_DATA.read_text(encoding="utf-8"))["schematic_items"]:
-        item_id = symbols["obj"][entry["gameval"]]
+        item_id = obj_names[entry["gameval"]]
         learned = varbit_names[entry["learned"]]
         build_rows = gates.pop(entry["learned"])
         if not build_rows or any(row not in rows or row in by_row for row in build_rows):
@@ -181,7 +182,7 @@ class SailingHotspotDefinition:
     options: tuple[int, ...]
 
 
-# Facility rotation by subtype (facility_subtype from dump.dbrow).
+# Facility rotation by subtype (facility_subtype from packed DB rows).
 # Existing capture-backed policy. TSPS rotationOf at 62775a1694d0
 # differs for some options; leave these rotations unchanged pending acceptance.
 _OUTBOARD_SUBTYPES = frozenset({1, 4, 10, 11})
@@ -197,8 +198,8 @@ _AFT_SUBTYPES = frozenset({14})
 def facility_rotation(hs_def, facility):
     """Return the loc rotation for a built facility.
 
-    Uses hs_def.facing (int1 from dump.dbrow) — NOT hs_def.rotation
-    (which is always 1 for placeholder rendering).
+    Use hs_def.facing from packed DB rows. Placeholder rendering
+    always sets hs_def.rotation to 1.
 
     Four categories:
       outboard → hs_def.facing          (away from boat center)

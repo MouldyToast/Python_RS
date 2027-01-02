@@ -11,7 +11,7 @@ supersedes the short smart, packed integer and chat prefix findings.
 [Stage 3](#stage-3-verification) supersedes the JS5 file and chat source findings.
 [Stage 4](#stage-4-verification) supersedes the variable and inventory reader findings.
 [Stage 5](#stage-5-verification) supersedes the enum, struct and parameter findings.
-[Stage 5A](#stage-5a-verification) supersedes the original DB and world entity findings.
+[Stage 5A](#stage-5a-verification) supersedes the original DB, world entity and music findings.
 Other definition comparisons come from the Stage 0 audit of
 `ed7c04add5d256ae9dda3ef2cab7a28c0485560f`.
 Migration of non-symbol dump reads remains open. The [runtime boundary](../plans/cache-readers.md#runtime-boundary)
@@ -2913,6 +2913,77 @@ WorldEntityProvider supplies RSProt. Neither establishes Python hull
 or boarding rules. No change to movement, replacement, cancellation,
 view removal or packet timing.
 
+### Packed music
+
+[MusicDefs.load](../../api/music/music_defs.py) projects the temporary
+DB before publishing the symbol resolver. The [server](../../game_server.py)
+still constructs MusicSystem before plugin registration and retains
+only the jukebox and region tuples there. Weak-reference the DB, release
+it and collect before comparing the projections. The row cache expires
+with its repository. The [standalone inspection](../../api/music/music_defs.py)
+uses the selected cache with a closing store.
+
+Compare all 893 ordered table 44 rows from aaf, aas defaults and the
+[offline dump fixture](../../tests/fixtures.py). Require every field of
+MusicTrack, the order of the row and MIDI dictionaries, all grouped
+lists and defaults, symbolic names and both slot sequences. Zero
+missing, extra or changed. All 893 distinct MIDI IDs exist in archive 6.
+
+| Field | Observation and decision |
+|---|---|
+| Display | Use column 1. Sort key 0 differed on 129 rows, first 2512. Duration 3 and MIDI 4 also present throughout. Preserve missing display, duration and MIDI as empty text, 0 and −1. |
+| Unlock | Column 5 supplied 869 pairs. The other 24 use the schema pair (−1,−1). Check indices 1–28 and bit positions 0–31 against all musicmulti symbols. |
+| Area | 686 rows omitted 7, 203 supplied one entry. Keep the last on 2788 and 2823 (17,38), 3027 (11,38) and 3172 (10,60). Preserve all packed tuples for other consumers. |
+| Defaults | Presence of 8 selects a default, including explicit zero. Keep source order for 62 markers and the last selection per final area. There are 63 area lists and 60 defaults. |
+| Visibility | Column 9 defaults to false. All 893 sorted row IDs address regions. The jukebox exposes 868 after removing 25 hidden entries. |
+
+Confirm the selection against the actual script and DB indexes.
+
+1. In the injected script replay select 12/9290. Constants 180368
+   (44,9), 0 and 0 precede opcode 7500. Two 7506 operations select
+   result rows. Match [music_list_setup](../../data/osrs-dumps/script/[proc,music_list_setup].cs2)
+   and px.cr. The script sorts display positions but keeps the filtered
+   result index for each child. Verify packet slots and live grants.
+2. Read 21/44 files 0, 6, 8, 9, 10, 11 and 14 independently.
+   Both DbTableIndex constructors select aaa.ar(Laaa;Lze;B)V.
+   Exclude null-only aaa.al. Invoke ar on an empty instance and each
+   original buffer. Check end offsets and aaa.at(Object,int,int) for
+   every key. Independently read unsigned LEB128 map counts, type
+   0, key counts, signed i4 keys and counted LEB128 row IDs.
+   Compare to the all-row list and each indexed tuple position from
+   columns 5, 7, 8, 9, 10 and 13, including defaults. Eight maps,
+   196 keys and 5,631 ordered references matched. File 10 key 0
+   exactly matched the jukebox. No extra server index is needed.
+
+[World-local names](../../api/parsers/dumps_loader.py) load independently
+of the script pickle. Read dbrow.sym and midi.sym once per server,
+both directions, with all 17,249 and 899 names, including six unused
+MIDI names. Reuse the maps in enum views, sailing schematic gates,
+music and command resolution. Numeric command input remains valid.
+Standalone loads read fresh symbols. Remove the music text parser and
+the second MIDI symbol parser. Recheck production, test and offline
+callers. Only the offline weapon importer and test fixture still read
+dump.dbrow. The Slayer comment describes provenance. Keep the full
+dump tree, all aliases and long markers.
+
+[MusicSystem](../../api/music/music_system.py) respects mute, mode,
+region changes, same-track suppression and replacement fades.
+PlayerMainProcess advances ticks. Stop after the duration is exceeded.
+Retain playlist preferences, existing login grants and saved mode
+without a stale current track. Compare the pinned MusicRepository,
+MusicTabScript, MusicTimerScript, MusicAreaScript and MusicPlayer.
+OpenRune handles unlocks, area events and a soft sync timer separately.
+The Python login grants all 28 varps before saved state and uses a
+server region file. Preserve that policy and its filtering.
+
+The first region fixture assumed every slot was valid and raised
+IndexError. Compare the preceding and current region maps. Both
+preserve 602 regions and select 618 of 633 slots. The [exact 15
+out-of-range entries](../../tests/test_packed_music.py) leave 14
+regions empty. Their indices range from 929 to 969. Resolve the
+original region source against revision-matched track identities
+before changing any. No substitutions or region edits.
+
 ### Stage 5A combined checks
 
 Repeat the [Stage 5 controls](#stage-5-combined-checks). Compare the
@@ -2966,6 +3037,23 @@ protocol and world checks above. The same populations and reports
 matched. All 2,831 Python and 648 Node checks passed without skips.
 The complete separate four-login test passed in 143.1 s.
 
+For table 44, 64 focused checks and five cache-free packet tests
+passed. Reuse the script pickle in an isolated directory, append aliases
+for row 2 and MIDI 777 and load again with script parsing forbidden.
+The original names still resolved. Only the new loader selected the
+new reverse labels. Missing, conflicting and incomplete dbrow.sym or
+midi.sym each closed the store, cleared the scoped config and left
+the prior resolver intact. The standalone reader resolved 893 tracks.
+Block dump.dbrow alongside the previous exclusions on native startup.
+Verify one open per row and MIDI symbol file, symbol sharing, both
+logins, saved state and release. All combined controls above matched.
+
+The music build passed all 2,836 Python and 648 Node checks and the
+separate four-login journey in 142.8 s. With concurrent social changes
+included, all 2,840 Python and 649 Node checks passed, again without
+skips. The four-login sequence passed in 140.2 s. Repeating the native
+exercise with these changes again passed both logins and 3,003 responses.
+
 ### Stage 5A matched costs
 
 Use [the Stage 5 process controls](#stage-5-matched-costs) with CPython
@@ -2980,6 +3068,8 @@ Take medians across three processes per build. Times in ms, traced bytes.
 | Final DB | 277.61 | 360.85 | 27,058,145 | 31,873,040 |
 | World entities before | 0.658 | 0.304 | 11,251 | 1,665,498 |
 | World entities after | 1.248 | 0.404 | 11,251 | 1,665,498 |
+| Music text | 50.38 | 56.10 | 531,641 | 537,858 |
+| Music packed with fresh symbols | 12.86 | 13.73 | 355,499 | 3,056,714 |
 
 The DB construction samples include the new checks. Slotted records
 save 3,136,352 traced bytes. Measure join indexes separately from the
@@ -3002,6 +3092,18 @@ The median full read moved from 0.516 to 0.520 ms with overlapping
 ranges. Decoding the same 14 pre-split files took 0.0511 and 0.0515 ms.
 Keep the boundary check for correctness. Avoid a second metadata cache.
 
+Standalone music construction avoids scanning 4,753,056 text bytes.
+Its peak grows because it now reads the full row symbols. Measure
+the combined cost separately. Keep a decoded DB, clear its lazy
+indexes and alternate ABBA BAAB with collection before each trial.
+A includes the previous sailing dbrow symbol pair, text reader and
+MusicSystem. B retains the loader with both fresh symbol pairs,
+packed projection and MusicSystem. Use the same region mapping.
+Median time was 68.28 versus 13.81 ms. Holding the symbol owner
+and playback system after collection traced 3,119,366 versus
+3,043,274 live bytes and 3,292,891 versus 3,139,318 peak bytes.
+Do not add standalone symbol costs again to the shared case.
+
 Check every gc_probe coverage field and trial_errors in fresh processes.
 Use zero workers and then four twice. For boot use the same key, prices,
 cold pickle and four-worker listener. Seconds and MiB below.
@@ -3012,6 +3114,7 @@ cold pickle and four-worker listener. Seconds and MiB below.
 | Before scalar path | 17.319 | 20.577, 24.795 | 29.489 / 29.207 | 20.632 / 2.427 | 982.40 / 644.42 |
 | Final DB | 16.761 | 25.818, 23.447 | 35.933 / 33.388 | 21.672 / 3.799 | 982.45 / 643.52 |
 | World entities | 18.233 | 18.972, 22.042 | 27.544 / 26.075 | 18.231 / 2.930 | 981.10 / 639.50 |
+| Packed music | 17.486 | 19.308, 20.255 | 27.812 / 26.447 | 18.476 / 3.576 | 980.30 / 636.99 |
 
 Before the scalar path both four-worker trials had eight jobs at peak. Terrain waits rose
 from 0.431 to 1.398 s and GC pauses from 1.172 to 1.418 s. The slower
@@ -3023,7 +3126,10 @@ and 1.602 s terrain waits and 1.605 and 1.292 s GC pauses. The
 single final DB boot spent 25.471 s in preparation and loader alone.
 After 2/72 the same phases took 21.161 s. Four-worker terrain waits
 were 0.446 and 1.869 s with 0.948 and 1.200 s in GC. The sub-ms
-decoder trials cannot explain the boot swings.
+decoder trials cannot explain the boot swings. Music trials had
+0.172 and 2.744 s terrain waits, 1.178 and 1.023 s GC pauses and
+eight outstanding jobs at peak. The extra 0.268 s on the single
+listener trial is within the observed preparation and loader variation.
 Raw admission stayed at 13,979,974 bytes. As in [Stage 2E](#timing-investigation),
 [Stage 3](#js5-matched-costs), [Stage 4](#stage-4-cost-controls) and
 Stage 5, separate variability in untouched work from reader costs.
@@ -3262,33 +3368,9 @@ settings, smithing and emotes. Exercise long defaults and values synthetically.
 
 ### Database, world entities and music
 
-See [Stage 5A](#db-rows-and-schemas) for the verified DB dispatch,
-bounds, defaults and shared sailing indexes. See [world entity records](#world-entity-records)
-for the exact file boundary and optional field replay.
-
-- **Retain the [world-entity projection](../../api/cache/world_entity_repository.py).**
-  All 14 IDs in 2/72 match `dump.worldentity`. All loaded and
-  `validate_sailing_boat_scenes` passed. Plane 2 is u1, offsets 4–7 signed
-  shorts, dimensions 8/9 u2, name 12, interaction 14, actions 15–19
-  (hidden clears the slot), idle 25, nullable sprite 26 and tint 27.
-  Zero geometry, name `null`, five empty actions, false interaction,
-  idle/sprite −1 and tint 39188 are defaults. Category 20, type 23 and
-  policy 24 are consumed but discarded. Stage 2C consumes client flag
-  28 without a payload. Preserve strict errors, ship/deck, gangplank, shipyard,
-  static ship and browser consumers. Check text and optional fields before
-  expanding. Do not infer movement rules from the metadata.
-- **Replace the duplicate [music DB scan](../../api/music/music_defs.py)
-  after a consumer replay.** Join `MusicDefs.load().by_dbrow` by ID to
-  `db.get_rows(44)` before `del db`. All 893 rows match. With schema defaults,
-  compare display name 1, duration 3, MIDI ID 4, variable pair 5 (−1,−1),
-  last area 7 (absent −1), presence of 8 and hidden 9 (false). Zero field
-  differences. Using sort name 0 gives 129 differences, first 2512.
-  Areas repeat on 2788 and 2823 (17,38), 3027 (11,38) and 3172 (10,60).
-  The text parser keeps the last. Preserve this explicitly until reviewed.
-  Keep row and MIDI symbols, `music_regions.json`, sorted index including
-  hidden tracks, filtered jukebox, reverse MIDI and area/default lookups
-  for MusicSystem and the tick processor. Missing dump currently warns.
-  Verify name resolution, unlocks and playback selection as well as row count.
+[DB rows and schemas](#db-rows-and-schemas), [world entity records](#world-entity-records)
+and [packed music](#packed-music) supersede these Stage 0 observations.
+Retain the [symbol exception](../plans/cache-readers.md#runtime-boundary).
 
 ### Items, NPCs, scenery and maps
 

@@ -161,6 +161,16 @@ the old snapshot before releasing the repository. Validate type 42
 independently in each client. Recheck [browser types](../../web/rs/config/db/ScriptVarType.js)
 before accepting any new wire type.
 
+Replay [world entity records](../evidence/cache-readers.md#world-entity-records)
+with the current constructor and verify ship layouts independently.
+Check opcode 28 in both clients before adopting any record that sets it.
+For [music](../evidence/cache-readers.md#packed-music), compare table 44
+and archive 21 indexes, MIDI availability in archive 6, dbrow.sym,
+midi.sym and musicmulti varps. Preserve all aliases, region indices
+including hidden rows, visible slot order and server defaults. Account
+for the 15 out-of-range region slots before changing their treatment.
+Verify fresh and warm startup without dump.dbrow.
+
 ## Compare pinned protocol revisions
 
 Run `tools.protocol_diff` from Python_RS with a local rsprox checkout. Both revisions can come from the same rsprox commit when it contains both trees. Use a full Python_RS history for the pinned historical test.

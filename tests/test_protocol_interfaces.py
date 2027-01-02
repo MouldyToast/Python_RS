@@ -51,7 +51,7 @@ from engine.process.player_login_process import send_login_packets
 from net.browser_server import relay_input, relay_ticks
 from net.browser_widget_actions import BrowserWidgetActions
 from net.protocol_defs_r243 import ClientProt, ServerProt
-from tests.fixtures import DUMPS, loaded_dumps
+from tests.fixtures import DUMPS, loaded_dumps, offline_music, packed_database
 from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
 
 OPEN = bytes.fromhex("12 ab 23 45 01 89 7f")
@@ -691,7 +691,8 @@ class LogoutPackets(BankPacketTestCase):
 class MusicPackets(BankPacketTestCase):
     @classmethod
     def setUpClass(cls):
-        cls.tracks = MusicDefs(DUMPS).load()
+        cls.tracks = (MusicDefs(DUMPS).load(packed_database(TEST_CACHE))
+                      if TEST_CACHE else offline_music())
 
     def setUp(self):
         super().setUp()

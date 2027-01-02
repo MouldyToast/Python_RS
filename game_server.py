@@ -152,6 +152,7 @@ class GameServer(WorldState):
         verify_inv_sizes(inv_capacities)
         self.dumps_loader = DumpsLoader(dumps_path).load(
             self.varbit_store, inv_capacities=inv_capacities, cache=self.cache)
+        music_defs = MusicDefs(dumps_path).load(db, symbols=self.dumps_loader)
         init_resolver(self.dumps_loader)
 
         # NPC definitions and spawns share the prepared collision map.
@@ -286,6 +287,7 @@ class GameServer(WorldState):
             self.cache, db, self.omnishop_tables, npc_types=npc_types,
             obj_types=self.obj_types, dumps_path=dumps_path,
             varbit_names=self.dumps_loader.varbit_names, inv_capacities=inv_capacities,
+            dbrow_names=self.dumps_loader.dbrow_names,
             loc_types=self.loc_world.loc_types, multiloc_table=self.interactions._multiloc_table,
         )
         del db
@@ -428,7 +430,7 @@ class GameServer(WorldState):
         self.interactions.bus = self.bus
 
         region_tracks = load_music_regions(data_file_candidates("music_regions.json"))
-        self.music = MusicSystem(MusicDefs(dumps_path).load(), region_tracks)
+        self.music = MusicSystem(music_defs, region_tracks)
 
         plugins.start(self.bus, self)
         self.special_attack_registry.validate()

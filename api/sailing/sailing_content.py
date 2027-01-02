@@ -60,14 +60,16 @@ def validate_sailing_boat_scenes(world_entity_types: WorldEntityRepository) -> N
 def load_sailing_content(
     cache: CacheStore, db: DbRepository, omnishop: CatalogTables, *,
     npc_types, obj_types, dumps_path: Path, loc_types, multiloc_table,
-    varbit_names=None, inv_capacities=None,
+    varbit_names=None, inv_capacities=None, dbrow_names=None,
 ) -> SailingContent:
     from content.skills.sailing.sailing_charting_defs import CHART_INTERACTIONS
 
     validate_shipwright_npcs(npc_types)
 
     boats = load_sailing_boat_definitions(db)
-    schematics = load_sailing_schematics(db, dumps_path, obj_types=obj_types, varbit_names=varbit_names)
+    schematics = load_sailing_schematics(
+        db, dumps_path, obj_types=obj_types, varbit_names=varbit_names, dbrow_names=dbrow_names,
+    )
     facilities = load_sailing_facility_definitions(db, boats, schematics=schematics)
     ports = load_sailing_dock_definitions(db)
     port_tasks = load_sailing_port_task_tables(db)

@@ -19,6 +19,8 @@ class EnumViews(Mapping):
         self.definitions = definitions
         self._loader = loader
         self._ids = {"enum": loader.enum_ids, "inv": loader.inv_ids}
+        if loader.dbrow_ids:
+            self._ids["dbrow"] = loader.dbrow_ids
         if loader.struct_ids:
             self._ids["struct"] = loader.struct_ids
         self._views = {}

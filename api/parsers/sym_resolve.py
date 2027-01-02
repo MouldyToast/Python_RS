@@ -108,6 +108,10 @@ def _sym(server, filename):
     loader = getattr(server, "dumps_loader", None)
     if loader is None:
         return {}, {}
+    if filename == "midi.sym" and getattr(loader, "midi_names", None):
+        return loader.midi_names, loader.midi_ids
+    if filename == "dbrow.sym" and getattr(loader, "dbrow_names", None):
+        return loader.dbrow_names, loader.dbrow_ids
     root = Path(loader.path).absolute()
     if filename == "spotanim.sym":
         spot_dump = root / "config" / "dump.spot"

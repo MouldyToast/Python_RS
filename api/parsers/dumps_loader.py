@@ -140,6 +140,8 @@ class DumpsLoader:
         self.struct_names, self.struct_ids = {}, {}
         self.enums = {}
         self.enum_names, self.enum_ids = {}, {}
+        self.dbrow_names, self.dbrow_ids = {}, {}
+        self.midi_names, self.midi_ids = {}, {}
 
     # ------------------------------------------------------------------
     def load(self, varbits=None, *, inv_capacities=None, cache=None):
@@ -148,6 +150,7 @@ class DumpsLoader:
         self._load_inventory_names(inv_capacities)
         self._load_interface_names()
         if cache is not None:
+            self.load_db_symbols()
             self._load_structs(cache)
             self._load_enums(cache)
         cache_path = self.path / ".dumps_cache.pkl"
@@ -181,7 +184,8 @@ class DumpsLoader:
             if d.is_dir():
                 for f in d.iterdir():
                     if sub == "symbols" and f.name in (
-                            "varp.sym", "varbit.sym", "inv.sym", "enum.sym", "struct.sym", "param.sym"):
+                            "varp.sym", "varbit.sym", "inv.sym", "enum.sym", "struct.sym", "param.sym",
+                            "dbrow.sym", "midi.sym"):
                         continue
                     t = f.stat().st_mtime
                     if t > newest:
@@ -439,6 +443,14 @@ class DumpsLoader:
         self.param_names, self.param_ids = param_names, param_ids
         self.struct_names, self.struct_ids = struct_names, struct_ids
         self.params, self.structs = params, structs
+
+    def load_db_symbols(self):
+        """Read fresh row and track names independently of the script pickle."""
+        rows = read_symbol_maps(self.path, "dbrow.sym", required=True)
+        midi = read_symbol_maps(self.path, "midi.sym", required=True)
+        self.dbrow_names, self.dbrow_ids = rows
+        self.midi_names, self.midi_ids = midi
+        return self
 
     def _load_enums(self, cache):
         definitions = load_enums(cache)
