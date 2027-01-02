@@ -211,6 +211,19 @@ identifier until verified. Keep historical traces tied to their own revision.
   definitions from `data/osrs-dumps` to runtime consumers. Verify missing or
   ambiguous data and decoder changes against the packed cache.
 
+### Revision symbols
+
+Keep the full revision-matched `data/osrs-dumps` in Git on every upgrade
+for AI research, manual checks and tools. Use its exact symbolic names
+and ID mappings in code and at runtime, including aliases and required
+symbol metadata such as `varp.sym` long markers. Preserve unused names for
+future work. Never replace them with hardcoded IDs or a copied registry.
+
+This is the sole permanent server exception in the [cache migration](docs/plans/cache-readers.md#runtime-boundary).
+Use packed data for shipped properties, display text and script behaviour.
+Check the [upgrade procedure](docs/reference/revision-upgrade.md#revision-symbols)
+for changed mappings. Carry this distinction into plans and continuation prompts.
+
 ## Verification and delivery
 
 | Impact | Required checks |

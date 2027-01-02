@@ -90,6 +90,27 @@ such as interfaces (3) and scripts (12) from their bytes. Repeat the
 [full and integration checks](../../AGENTS.md#verification-and-delivery)
 with the target cache before retiring the baseline.
 
+## Revision symbols
+
+Commit the complete matching [osrs-dumps](../../data/osrs-dumps) snapshot
+with each revision. Record its source revision and Git tree ID alongside the
+cache pin. The server uses these [symbols](../../AGENTS.md#revision-symbols)
+directly. Keep the full tree searchable for developers and AI sessions.
+
+Compare the old and new name-to-ID and ID-to-name mappings by namespace,
+including aliases, unused entries and type annotations. Review added,
+removed, renamed, reassigned and conflicting entries against their callers
+and the target cache where applicable. Check long-varp membership by ID,
+registration order, commands, login and save compatibility. Recheck any
+names sourced from headers when a symbol file becomes available. Report
+unresolved cases explicitly. Never guess a replacement from display text,
+reuse an old ID on name loss or copy a stale mapping into the new revision.
+
+Use the [cache audit](#include-cache-references-in-the-same-report) for
+declared references and compare the full symbol sets separately. Repeat
+the [runtime checks](../plans/cache-readers.md#runtime-acceptance) for
+migrated readers with the new snapshot and clean process state.
+
 ## Compare pinned protocol revisions
 
 Run `tools.protocol_diff` from Python_RS with a local rsprox checkout. Both revisions can come from the same rsprox commit when it contains both trees. Use a full Python_RS history for the pinned historical test.

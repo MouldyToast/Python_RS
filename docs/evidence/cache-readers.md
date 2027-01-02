@@ -11,7 +11,8 @@ supersedes the short smart, packed integer and chat prefix findings.
 [Stage 3](#stage-3-verification) supersedes the JS5 file and chat source findings.
 Other definition comparisons come from the Stage 0 audit of
 `ed7c04add5d256ae9dda3ef2cab7a28c0485560f`.
-Runtime dump migration remains open.
+Migration of non-symbol dump reads remains open. The [runtime boundary](../plans/cache-readers.md#runtime-boundary)
+retains revision-matched symbols by owner decision.
 
 ## Inputs and reproduction
 
@@ -2187,7 +2188,8 @@ and echo payloads on both logins. Separate fixtures exercise another
 recipient and ignore. Preview and all 3,001 JS5 responses passed.
 No binary probe. Stop closed handles, drained handlers and released
 game, store and codec. The remaining dumps were available to other
-server readers. This does not establish the final dump-free goal.
+server readers. This run establishes independence from the Huffman
+binary only.
 
 With offline controls present, `python -m tools.verify --full`
 passed 2,805 Python and 635 Node tests plus the separate complete
@@ -2358,6 +2360,20 @@ server. This exercises plugin binding and startup as well as direct calls.
   Measure retained memory separately from serialized size.
 
 ### Varbits and inventory
+
+**Revision 243 symbol baseline.** In the [pinned dump tree](#inputs-and-reproduction),
+split the UTF-8 files below on tabs. Count rows, distinct integer IDs in
+column one and distinct nonempty names in column two separately. All three
+counts agree within each file. Compare each original row as well as both
+lookup directions when consolidating readers.
+
+| Symbol source | Rows | Extra check |
+|---|---:|---|
+| [varbit.sym](../../data/osrs-dumps/symbols/varbit.sym) | 19,926 | `side_transparency` resolves to 4609. |
+| [varp.sym](../../data/osrs-dumps/symbols/varp.sym) | 6,274 | Column three marks 118 IDs as `long`, including `ge_newoffer_price` at 5753. |
+| [inv.sym](../../data/osrs-dumps/symbols/inv.sym) | 1,037 | `trawler_rewardinv` resolves to 0. Check capacities separately against 2/5. |
+
+These source counts do not establish Stage 4 runtime parity.
 
 For record comparisons below use the independent split from the complete
 snapshot. Compare key differences in each direction before comparing common
@@ -2566,8 +2582,10 @@ fields, aliases and postprocessing need their own controls.
   floors at one. Preserve fallback for missing sequences, sequence symbols
   and separate attack timing. Verify frame references and skeletal cases.
 - **Retain ID-only consumers.** All 4,478 spot IDs in 2/13 match the dump.
-  `_sym` can parse `dump.spot` for spot labels. Models in 7, animation
-  assets, spot visuals and interface rendering have no general Python
+  [`_sym` and `_spot_names`](../../api/parsers/sym_resolve.py) scan
+  [dump.spot](../../data/osrs-dumps/config/dump.spot) and extract the ID
+  and bracketed name from each header for spot labels. This snapshot has
+  no `symbols/spotanim.sym`. Models in 7, animation assets, spot visuals and interface rendering have no general Python
   geometry or animation decoder to replace. `tools/profile_npc_poses.py`
   reads 9/0 for texture dependencies. All 216 records are seven bytes and
   `fo` reads sprite u2 first. Check sprite references in 8, including
@@ -2663,9 +2681,9 @@ before removing each projection.
    if measured beneficial. Keep opt-in CRCs, release temporary splits and
    avoid retaining every decoded group. Tournament currently splits 5,993
    records for one lookup, then caches the resulting list.
-2. Remove duplicate runtime tuples, repeat symbol scans and full text scans
-   only after migration of their consumers. Music can use the existing DB
-   before release. Avoid a permanent second set of entity objects. Measure
+2. Retire duplicate tuples and full definition scans after migrating callers.
+   Share repeated symbol reads while preserving every lookup. Music can
+   use the existing DB before release. Avoid a permanent second set of entity objects. Measure
    retained and peak memory separately. Keep offline dump-only paths.
 3. `DumpsLoader.load` reads or saves `.dumps_cache.pkl`. Its fingerprint
    is only the newest immediate child mtime across four directories.

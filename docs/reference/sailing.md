@@ -15,10 +15,11 @@ Server comparisons below use [TSPS 62775a16](https://github.com/RSPSApp/tsps/tre
 
 The [server](../../game_server.py) passes `dumps_path` to
 [load_sailing_content](../../api/sailing/sailing_content.py). The catalogue still
-reads dump symbols and decompiled CS2. Passing packed parity tests does not
-make those runtime inputs optional.
+reads dump symbols and decompiled CS2. [Symbol resolution](../../AGENTS.md#revision-symbols)
+remains a runtime dependency. The decompiled script is a separate
+[migration item](../plans/sailing.md#14-migrate-sailing-definitions-and-retain-symbols).
 
-At `fbcc4934`, an instrumented full cache-2796 cold startup observed eight Python modules opening dump files and nine additional modules calling the shared symbol reader. There were 11,289 distinct dump files opened (11,277 by `DumpsLoader` alone). The browser has no dump reader. These measurements are scoped to startup, not an exhaustive count of every gameplay path. Both packed and dump definitions are currently loaded in parts of the server; the issue is redundant ownership and revision correctness rather than a demonstrated frame-rate gain. The wider game still uses dump-backed entity definitions, UI/script/enum/struct loaders, symbols, animation durations, music, var names and Huffman. Do not claim whole-server dump-free startup after fixing Sailing alone.
+At `fbcc4934`, an instrumented full cache-2796 cold startup observed eight Python modules opening dump files and nine additional modules calling the shared symbol reader. There were 11,289 distinct dump files opened (11,277 by `DumpsLoader` alone). The browser has no dump reader. These measurements are scoped to startup, not an exhaustive count of every gameplay path. Both packed and dump definitions are currently loaded in parts of the server; the issue is redundant ownership and revision correctness rather than a demonstrated frame-rate gain. That run included entity definitions, UI/script/enum/struct loaders, symbols, animation durations, music, var names and Huffman. [Stage 3](../evidence/cache-readers.md#packed-chat-ownership) has since moved Huffman to the packed cache. Sailing checks alone do not establish whole-server coverage.
 
 ## Boarding, services and teardown
 

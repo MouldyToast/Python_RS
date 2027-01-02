@@ -2,11 +2,11 @@
 
 **rev243_pure_python · Stage 3 verified · Stage 4 next**
 
-**End goal · Zero server dependency on `osrs-dumps`.** Keep
-[`data/osrs-dumps`](../../data/osrs-dumps) in Git for AI tracing, manual
-checks and optional one-off tools. Use packed OpenRS2 cache 2796 for game
-data and the verified revision 243 client for decoding and behaviour.
-Keep correct Python implementations and their proven optimisations.
+**Goal · Packed definitions with revision-matched symbols.** Keep the full
+[`data/osrs-dumps`](../../data/osrs-dumps) snapshot in Git on every revision
+for runtime name resolution, AI research, manual checks and optional tools.
+Use packed OpenRS2 cache 2796 for shipped data and the verified revision 243
+client for decoding and behaviour. Preserve proven Python optimisations.
 
 This plan runs independently of benchmarking and WebGL. It introduces
 no prerequisite for either roadmap and changes neither one's status.
@@ -20,38 +20,108 @@ benchmark tools, protocol redesign and revision upgrades outside this plan.
 [VarbitStore._load](../../engine/game/varbits.py). Compare 2/14 with
 the injected constructor, load_names and
 [DumpsLoader._load_varbit_defs](../../api/parsers/dumps_loader.py).
-Reconcile all 19,926 tuples, reverse names and the 118 long markers
-absent from 2/16. Verify missing and malformed data, bit bounds,
+Reconcile all 19,926 packed tuples with the existing readers. Keep
+`varbit.sym` (19,926 names), `varp.sym` (6,274 names including 118 long
+markers absent from 2/16) and `inv.sym` (1,037 names) as the symbol sources.
+Verify missing and malformed data, bit bounds,
 signed writes, dirty order, resync and saves before consolidating
 runtime readers. Preserve offline comparisons. Then check 2/5 and
 inventory bounds against the [Stage 0 controls](../evidence/cache-readers.md#varbits-and-inventory).
 Repeat matched world trials, tracking [four-worker variation](../evidence/cache-readers.md#js5-matched-costs).
 
+### Stage 4 continuation prompt
+
+```text
+Begin Stage 4 of the Revision 243 Cache and Definition Reader Migration
+on rev243_pure_python. Follow AGENTS.md, including incremental server
+improvements. Read docs/README.md, docs/plans/cache-readers.md,
+docs/evidence/cache-readers.md and docs/reference/revision-upgrade.md
+in full. Verify the remote branch and preserve work since Stage 3
+(45ac64924ae0840e8f587f01bf38ead863b6252c). Authenticate the latest
+complete r243.zip, named.zip, cache 2796 and matching osrs-dumps tree
+against the evidence. Confirm Stages 1, 2A–2E and 3 remain intact.
+
+Keep osrs-dumps in Git for every revision. Its symbolic names, ID
+mappings, aliases and necessary symbol metadata are the sole permanent
+runtime exception. Preserve all names, including unused entries, both
+lookup directions, numeric inputs and all long markers. Do not replace
+names with numeric IDs or generate a replacement registry. Keep the
+matching dump symbols available at startup and during gameplay.
+Use packed definitions for properties. Retire only proven duplicates.
+Independently verify any necessary non-symbol data absent from the
+cache before retiring its existing source. Report unresolved cases.
+
+Start at engine/game/varbits.py VarbitStore._load. Trace equivalents,
+aliases, callers, registrations, fallbacks, ownership, cache lifetime,
+failure, retry, cancellation and cleanup. Include load_names,
+DumpsLoader._load_varbit_defs, PlayerVarps, dirty tracking, login,
+resynchronisation, persistence and save validation. Start with named
+sources, then confirm owners, descriptors, arithmetic and execution
+order in mappings, direct sources and injected bytecode. Execute the
+original implementations independently wherever possible.
+
+Reconcile 19,926 packed 2/14 tuples, 19,926 varbit names, 6,274 varp
+names and 118 long markers by ID. Check inclusive ranges, signed and
+32-bit boundaries, unknown opcodes, missing IDs, malformed records and
+partial publication. Then check 1,037 packed 2/5 capacities and 1,037
+inventory names separately, INV_SIZES, unknown IDs, defaults, tournament
+registration, temporary and shared inventories, exchange settlement,
+shipyard callers and save bounds. Defer general parameters to Stage 5.
+
+Reproduce discrepancies and measure matched performance and memory
+before edits. Add independent fixtures. Consolidate equivalent readers,
+compare every affected mapping and repeat combined populations, prior
+regressions and measurements. Account for Stage 2E and 3 timing and
+four-worker variation. Preserve optimised terrain, scenery, collision,
+bulk reads, scoped config reuse, packed Huffman and world preparation.
+
+Run all project and roadmap checks including full Python and Node
+suites, pinned protocol comparison, sequential and parallel worlds,
+startup, interruption, cancellation, rollback, cleanup, native and
+browser integrations and the separate complete four-login sequence.
+Investigate every failure, skip and unexpected change. Never weaken
+assertions, coverage or timeouts. Leave unrelated migrations, WebGL
+and benchmarking code and roadmaps untouched.
+
+Update this checkpoint, evidence and relevant references. Leave gaps
+open. Push each verified responsibility separately to rev243_pure_python.
+Verify each remote commit, parent, tree and changed file. Report client
+evidence, corrections, consolidation, retained symbols and exceptions,
+population differences, matched costs, checks, failures, skips, per-file
+changes and separate production, test, documentation and data totals.
+Give the exact next action and a copyable prompt retaining the symbol
+exception. Stop before Stage 5.
+```
+
 ## Runtime boundary
 
-- Cover setup required to run the server, all launchers, imports, plugin
-  discovery, world preparation, login, gameplay, commands, lazy lookups,
-  fallback paths, saves, restart and shutdown. No server path may require
-  a dump reader, probe the directory, read a symbol file from it or load
-  its pickle. A required pre-launch converter or repackaged dump would
-  keep the same dependency.
-- Optional tools such as [cache comparisons](../../tools/cache_diff.py),
-  [revision audits](../../tools/protocol_diff.py) and one-off importers
-  may continue to read dumps directly. Keep their readers and comparison
-  fixtures usable. Trace actual callers regardless of directory. Any helper
-  the server needs to run falls inside the migration. Keep offline parsing
-  out of the server import graph.
-- For each name or annotation, trace its consumers. Use a verified ID or
-  packed field where sufficient. For information absent from the cache,
-  establish its meaning independently and retain only the necessary
-  revision-specific declarations with provenance, validation and callers.
-  Check the [118 long-varp markers](../evidence/cache-readers.md#varbits-and-inventory)
-  and [unnamed scripts](../evidence/cache-readers.md#interfaces-scripts-and-symbols)
-  explicitly. Preserve registration, ambiguity and save semantics. Leave
-  an unresolved mapping open. Never infer a name from a matching count.
-- Keep authored rules and [server definitions](../../data/definitions/README.md)
-  separate from decoding. Preserve attribution. Update launch instructions
-  when the last runtime dependency is gone. Keep offline reference guidance.
+- **One permanent exception.** Use the matching [symbol files](../../data/osrs-dumps/symbols)
+  for exact names, IDs, aliases and required type annotations. Keep all
+  entries available, including unused names. Preserve named and numeric
+  inputs, reverse lookups, namespace precedence, ambiguity handling,
+  registration, diagnostics and save behaviour. Compare mappings by entry
+  in both directions. Report missing, extra, changed or conflicting entries.
+  A count or a matching display name cannot establish identity.
+- Reuse [shared resolution](../../api/parsers/sym_resolve.py) and honour
+  the configured root. If a symbol exists only in a dump header, document
+  the file, consumer and permitted fields. For example, revision 243
+  [spot labels](../evidence/cache-readers.md#sequence-model-and-chat-data)
+  use the ID and name in `config/dump.spot`. No other fields qualify.
+  Never generate a parallel registry, copy a dump or substitute unexplained
+  numeric literals. Keep unresolved mappings open.
+- Migrate all other runtime dump uses, including indirect imports, launchers,
+  plugins, commands, lazy paths, fallbacks, saves and shutdown. Use packed
+  data for definition properties, display text, capacities, scripts and
+  binaries. Keep [server rules](../../data/definitions/README.md) separate.
+  Check [unnamed scripts](../evidence/cache-readers.md#interfaces-scripts-and-symbols)
+  and [long markers](../evidence/cache-readers.md#varbits-and-inventory).
+  Preserve attribution. No required converter, dump pickle or repackaged
+  definitions may stand in for a migrated reader.
+- [Cache comparisons](../../tools/cache_diff.py), [revision audits](../../tools/protocol_diff.py),
+  optional importers, research and offline fixtures may use the entire tree.
+  Keep offline parsing out of the server import graph. Refresh the
+  [revision snapshot](../reference/revision-upgrade.md#revision-symbols)
+  on every upgrade. Keep launch instructions accurate throughout migration.
 
 ## Delivery order
 
@@ -68,14 +138,14 @@ satisfy a row without a rewrite. Keep one responsibility active at a time.
 | 2D | [Text and signed hashes verified](../evidence/cache-readers.md#stage-2d-verification). Only hidden NPC and item ground slots changed in the packed replay. | `api.cache.text` and `definition_reader` replace duplicate scans, conversions and base action handling. Preserve counted chat, world and inventory rules, credential bytes and packet failures. |
 | 2E | [Binary inventory verified](../evidence/cache-readers.md#stage-2e-verification). Direct object selection rejects bad widths. World membership reads signed types and both optional blocks. | Packet framing and callers share widths and transforms. Keep stream and error contracts, optimised maps, bulk and offline formats. Injected replay, combined populations and both clients passed. |
 | 3 | [JS5 files](../evidence/cache-readers.md#stage-3-verification) and [packed chat](../evidence/cache-readers.md#packed-chat-ownership) verified. All ordered files matched the injected client. Each world uses 10/1/0 without the binary dump. | CacheStore shares one config decode during startup with private projections. Shared inflation and checked splits retire duplicate codecs and unused sizing. PlayerRegistry replaces global chat state. Keep raw delivery, optional CRCs and map profiling. |
-| 4 | Varbits and inventories. Reconcile all 19,926 tuples and 1,037 capacities, missing IDs, names, long markers and save bounds. Defer general inventory parameters to Stage 5. | Reuse the packed readers. Remove duplicate runtime tuples, symbol scans and dump size checks. Preserve offline snapshots. |
-| 5 | Enums, structs and parameters. Build on shared 249 widths. Check typed consumers and inventory parameters. Check struct and parameter defaults, quoted symbols, enum order, repeated keys and lookup semantics. | Replace runtime dump lookups. Share equivalent typed reads and avoid repeated full splits for single lookups. Preserve the first matching entry where the client uses it. |
+| 4 | Varbits and inventories. Reconcile all 19,926 tuples and 1,037 capacities, missing IDs, names, long markers and save bounds. Defer general inventory parameters to Stage 5. | Reuse the packed readers. Retire duplicate tuples and dump size checks. Share repeated symbol reads while preserving every mapping and long marker. Preserve offline snapshots. |
+| 5 | Enums, structs and parameters. Build on shared 249 widths. Check typed consumers and inventory parameters. Check struct and parameter defaults, quoted symbols, enum order, repeated keys and lookup semantics. | Replace dump value lookups. Keep symbol resolution. Share equivalent typed reads and avoid repeated full splits for single lookups. Preserve the first matching entry where the client uses it. |
 | 5A | DB and world entities. Check schema defaults, unknown types, optional fields, sailing joins, music table 44 and all derived indexes. | Reuse verified projections before releasing DB state. Remove the runtime music text scan and duplicate indexes where equivalent. |
 | 6 | Items, NPCs and scenery. Compare each family separately, including transforms, actions, examines, collision and server-owned overrides. | Migrate callers off parallel text definitions and fallback scans. Avoid duplicate entity graphs. Preserve terrain, scenery, collision and worker optimisations. |
 | 7 | Animation and model data. Verify sequence delays and combat death timing, then frame, model and spot references. Leave client-only formats with their owners. | Replace runtime sequence text scans. Share derived delays and avoid loading full models for ID-only callers. |
 | 8 | Interfaces and CS2. Separate IF1, IF3 and script group zero. Check the [four unread IF3 suffixes](../evidence/cache-readers.md#constructor-and-population-replay). Verify component IDs, listeners, operands, jumps, switches, symbols, execution, settings and sailing gates. | Replace runtime text parsing with verified packed semantics or explicit server rules. Remove retained source text and repeated scans. Check loading and index lifetimes. |
-| 9 | Remaining runtime dependencies. Recheck every startup and lazy caller, including aliases, direct paths, plugins, commands and optional content. | Remove residual server uses of `DumpsLoader`, dump-backed `EntityDefs`, path resolution, symbol scans, fallbacks and `.dumps_cache.pkl`. Isolate readers used only offline. |
-| 10 | Final verification. Apply the [runtime acceptance checks](#runtime-acceptance) to both clients and every launch path. | Confirm no duplicate runtime source remains. Compare startup work, retained and peak memory against the matched baseline. Record the purpose of each remaining offline reader. |
+| 9 | Remaining runtime dependencies. Recheck every startup and lazy caller, including aliases, direct paths, plugins, commands and optional content. | Retire remaining server uses of mixed `DumpsLoader`, dump-backed `EntityDefs`, dump fallbacks and `.dumps_cache.pkl` after separating shared symbol resolution and its path handling. Isolate offline readers. |
+| 10 | Final verification. Apply the [runtime acceptance checks](#runtime-acceptance) to both clients and every launch path. | Verify every retained symbol source and exclude all other dump dependencies. Compare startup work, retained and peak memory against the matched baseline. Record the purpose of each remaining offline reader. |
 
 ## Implementation rules after Stage 0
 
@@ -107,20 +177,23 @@ satisfy a row without a rewrite. Keep one responsibility active at a time.
 ## Runtime acceptance
 
 1. Repeat the [caller search](../evidence/cache-readers.md#caller-recheck).
-   Classify every remaining reference as documentation, offline tooling,
-   comparison fixture or a runtime blocker. Cover indirect imports, path
-   overrides, generated files and missing-data branches. Close all blockers.
-2. Use an isolated export without the dump directory, external overrides,
-   pickle or prebuilt dump products. Leave the tracked reference intact.
+   Classify each reference as a permitted symbol source, offline tool,
+   comparison fixture, documentation or runtime blocker. Record allowed
+   paths, fields and consumers. Close all blockers before final acceptance.
+2. In a clean isolated export, supply only the matching symbol files and
+   any documented ID/name headers under the dump root. Exclude other dump
+   data, overrides, pickles and generated products. Leave Git data intact.
    Exercise fresh cache discovery and an existing installation. Run the
    native, browser and standalone entry points through world readiness.
    Check both clients, new and returning logins, representative gameplay,
    lazy plugins, settings, sailing, commands, saving, reload and cleanup.
-3. Repeat with the reference present and stale dump caches in the isolated
-   copy. Trace file access from before imports and fail on attempted runtime
-   access even if caught. Compare resolved definitions, registrations,
-   gameplay results and failure behaviour with the absent case. Require
-   zero dump reads, writes, path probes or fallback dependence in either run.
+3. Repeat with the complete matching tree and stale dump caches. Trace
+   access before imports in both runs. Reject any other dump probes, reads,
+   writes or fallback attempts even if caught. Compare resolutions in both
+   directions, long markers, registrations, definitions, gameplay and errors.
+   Test missing, malformed and conflicting symbols separately. Exercise
+   overrides, restart and a second world to detect stale or mixed mappings.
+   Verify that changing non-symbol fields cannot alter migrated behaviour.
 4. Run the [project checks](../../AGENTS.md#verification-and-delivery)
    with reference files available to offline comparisons. Verify those tools
    still work independently. Record coverage, remaining gaps and matched
