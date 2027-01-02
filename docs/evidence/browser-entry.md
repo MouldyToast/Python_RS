@@ -551,8 +551,8 @@ All three successful entries exposed minimap maps and location 24970 at
 fountain, walls, minimap, side panel and chat after entry. The masked
 capture shows the red Play button, banner and message panels over black.
 Text at the top and bottom of the membership panel was cut off in this
-frame. Check animation, clipping and the corresponding native panel before
-classifying the difference. A screenshot after reveal cannot date the first
+frame. See the [later clip comparison](#membership-panel-geometry) for the
+repeat frames and injected font replay. A screenshot after reveal cannot date the first
 player pixel. actorReady follows an NPC buffer upload and can occur on
 either side of a ready draw. It cannot identify the first local pose,
 visible NPC draw or correctness of every location. The worker binding loss
@@ -967,6 +967,280 @@ Focused controls on this source used `python -m tools.verify` with
 All 49 Python and two Node checks passed with no skips. The live controls
 here concern startup and admission. The earlier [full four-login result](#runner-diagnosis-and-entry-control)
 remains tied to its recorded source.
+
+## World preparation and presentation controls
+
+Replayed `80eb6355a200796d93ce57adb3cbc58e238dae63`, tree
+`6d0a3271dfdb630fed129465c88d89a8dcb8e1c0`. Rechecked the [input hashes](cache-readers.md#inputs-and-reproduction),
+all 2,499 named paths and contents, the D2 bundle verifier, GPU archive
+and manifest, transport reference hashes and [symbol tree](#provenance).
+Temporary probes ran outside Git against isolated loopback saves.
+Only the diagnostic HTTP responses were instrumented. Project client,
+tests, cache and configuration stayed unchanged.
+
+### Required files and the GPU path
+
+Use [E7–E8](#control-flow-checks) with the D2 direct and injected views.
+
+- RuneLiteMapLoader.load (`rl4.rg()Z`, direct/rl4.java 196,204) calls
+  getFileIds at BCIs 54/109 and loadData at 76/131. Null files in a
+  listed group can return false at 163. The model check at 248 can
+  return false at 264. For expanded-only regions the corresponding
+  reads at 982/994 and test at 1052 set a per-region decision.
+  areRegionObjectModelsLoaded (`rl4.zt([BII)Z`) tests flag 16 at 160
+  and calls ObjectComposition.needsModelFiles (`oa.os()Z`) at 176/214
+  or 234. The supplied GPU plugin sets ZBUF (0x10) in setupGpuFlags.
+  Check strict interior limits and the instance exception before
+  treating a definition as required. No player or NPC pose test here.
+- For centre chunk 402,402, the normal footprint spans regions 49–51
+  on both axes. With expansion zero it still prioritizes the exterior
+  ring at 2489 after building. The optional decode above and the
+  priority request have different purposes. Use the actual packet centre
+  for other entries. A browser job's border is relative to its 64² core.
+- For the root, distinguish callback dispatch at 2611/2628 from GPU work.
+  DrawCallbacks.loadScene(Scene) has an empty default. GpuPlugin.java
+  1668–1969 implements the world-view overload. Compare zone translation,
+  dirty state, 3×3 neighbourhood, instance templates, sizing, allocation
+  and upload. Client.applyCompletedMapLoader (`client.dh(Lrl4;)V`)
+  refreshes piles at 359, conditionally swaps at 433 and calls build
+  completion at 438. GpuPlugin.swapScene at 2070 transfers reusable
+  zones, retires displaced storage and updates roof associations.
+- Scene.beginDraw (`eu.ob(ZZ)V`) calls preSceneDraw at 476.
+  Scene.drawGpuScene (`eu.hu(Lfx;Lfx;)V`) calls drawZoneOpaque at 243,
+  processes dynamic objects, tiles, temporary objects and renderables,
+  then pass 0 at 376. Scene.drawAlphaPasses (`eu.bk(Lfx;)V`) calls
+  pass 2 at 32, drawZoneAlpha at 90, pass 1 at 198 and postSceneDraw
+  at 207. See direct/eu.java 5339,5362,7280–7300,11303. Check GPU
+  preSceneDraw/top-level projection, depth clear 0 and GREATER, dynamic
+  and temporary submission, pass handling and postSceneDraw at
+  840–1348. draw(int) at 1475–1517 blits a valid scene framebuffer,
+  draws UI and swaps buffers. These are source and bytecode checks.
+  An installed scene, even after the client queues opcode 61, does not
+  establish a displayed frame.
+
+### Square fault and first frame replay
+
+Use the [Welcome fixture](../../tests/test_web_welcome_login.py) with the
+[I1 isolation](#runner-diagnosis-and-entry-control), four available CPUs,
+Chromium 149.0.7827.0, SwiftShader and a 1000×640 viewport. Use a fresh
+page and new save per fault. Extend instrument_http in a temporary harness,
+passing WebSocket upgrades through unchanged. Observe only the requested
+JS responses. Leave the actual worker, geometry, streaming queue, renderer
+and network running. Repeat without a fault on a returning save.
+
+1. Split archive 5 with CacheStore, ArchiveIndex and read_group_files.
+   All 2,964 indexed groups contain 0 and 1. No empty location file.
+   Group 12850 contained 60,239 terrain and 11,135 location bytes.
+   Group 13106 had 3,009 location bytes. Test a real hole separately
+   by giving CacheIndex the complete packed fileIds and calling
+   [SceneBuilder.readSceneFile](../../web/rs/scene/SceneBuilder.js) via
+   MapFileLoader at 47,66, beside indexed 46,66. Both calls returned
+   undefined without marking missingFile. No fetch was needed.
+2. For an indexed miss, discard just file 1 **after** the awaited read
+   and **before** the length check, for every request of the named pair.
+   For a thrown read, raise instead. For a model miss, return undefined
+   from LocModelLoader.getModel for location type 1124 only. Record
+   input.square, initial key presence, scene.incomplete, attempt.key
+   presence and resident availability after residentSquare. Observe
+   sceneProbe.publish in MapManager immediately after grid commit.
+3. At [drawGroundedPose](../../web/scene.js) count local and other
+   submissions. In the first non-held state 30 draw without a mask,
+   bracket each with WebGL2 ANY_SAMPLES_PASSED. Read available results
+   later. Capture the scene canvas synchronously after finishSceneFrame,
+   mask decision and presentMinimap. Also inspect a later page capture,
+   testLocAnchors and testLocAnimation. A submission can fail the depth
+   test. A passing sample can still be covered later. The canvas capture
+   identifies game output before browser composition or physical scanout.
+
+| Run at 3222,3218,0 | Worker and publication | Observed output |
+|---|---|---|
+| Control | Both ordinary jobs retained keys, published 50,50 and 50,49 | First unmasked canvas showed local player, fountain, buildings, bushes and paths. Anchor 24970 at 3205,3221, shape 10, sequence 478. |
+| Indexed 50,50 location miss | Both jobs incomplete, keys cleared, residents retained, same targets published | Player and paths, no surrounding buildings, bushes or fountain. Empty anchor, no sequence. Minimap walk still sent. |
+| Model miss | 1124 branch reached, both keys cleared, both residents published | Entered 30 with draw and minimap walk. No claim that a particular missing mesh was visible. |
+| Indexed 51,50 location miss | Border-only for these browser targets, both keys cleared, residents published | Centre fountain and sequence retained, local player and minimap walk present. This square can be required by the native footprint. |
+| Simulated unindexed location | Repeat the 50,50 drop with absent forced true only for that file. Both keys survived | Same absent fountain. This is a classification control, separate from the real unindexed pair. Key retention alone does not prove a completed record was written. |
+| Thrown 50,50 read | Both jobs failed. No grid publication | Returned to state 10, root −1, no current scene, session hidden. |
+
+The [cache path](../../web/rs/cache/CacheIndex.js) retries a sparse miss
+and can fall back to group HTTP. Fetch rejection and invalid archive
+splits can throw. A missing return value from a previously indexed read
+was deliberately injected here. The run establishes the consequence
+of that value, not its prevalence or a normal network failure mode.
+
+### Draw, input and replacement controls
+
+- The direct control reached the world-ready callback in 25 with 161,
+  session hidden and no minimap hit geometry. Focus followed at 30.
+  The first unmasked frame had a positive local sample and **zero**
+  NPC submissions. A later frame had nine nonlocal submissions. The
+  same absence on the first frame occurred in the location and border
+  runs. This does not identify every NPC that should have been visible.
+- On the returning control the first ready masked draw at 378 also had
+  a local submission and zero NPCs. The first unmasked draw after Escape
+  had a positive local query and nine NPC queries, seven positive. The
+  minimap click geometry was still absent at that draw. The later
+  [minimap check](../../tests/test_web_welcome_login.py) matched the
+  actual transmitted tile. In a separate fresh entry click 12 CSS pixels
+  east of the minimap centre. Screen 904,84 resolved to 3224,3216,
+  the walk named that tile, the server moved there and the scene was
+  interpolating from the previous tile. Do not assume these coordinates
+  for another camera yaw.
+- Use telejump on the isolated session. Change plane 0→1→0 at 3222,3218,
+  then visit 2965,3380 and 3208,3220. Observed publication sets were
+  50,50 + 50,49, then 46,52 + 46,53, then 50,50 + 49,50. At the last
+  position testLocPoint projected a triangle and ray-tested 24970 at
+  3205,3221 at screen 229,367. At spawn the same helper returned no
+  point. Do not equate an anchor with a currently selectable triangle.
+- Hold waitForInitialWorld with the fixture, close the socket, wait
+  for 10 then release. No late reveal, scene or interaction view.
+  [Window replacement](../../tests/map-loading-regression.test.mjs),
+  [GPU upload cancellation](../../tests/map-geometry-upload.test.mjs)
+  and [instance replacement](../../tests/test_web_instance_terrain.mjs)
+  separately exercise obsolete work, late older results, a normal
+  rebuild during instance preparation and cancellation on exit.
+  [Floor invalidation](../../tests/test_web_scene_streaming.mjs),
+  [spawn reuse](../../tests/test_web_square_npc_instances.mjs) and
+  [menu checks](../../tests/test_web_world_menu.mjs) cover stale picks,
+  a replaced NPC slot and an obsolete Examine action. These controls
+  do not time every transition or certify instance pixels.
+- For a separate pile check, call GroundItemStore.update with five
+  distinct UIDs at the same root tile, synthetic nonstackable item IDs
+  1,2,3,4,2 and prices equal to IDs. Supply ready mesh entries keyed by
+  item ID and quantity 1. Pass getAllStacks to updateGroundItemMeshes
+  then rebuildGroundItemsForMap at 3200,3200, level 0. The callback saw
+  1,2,3,4,2, while getPileAt reversed for the menu gave 2,3,2,1,4.
+  The injected client selects at most three distinct IDs for display.
+  This measures callback selection, without assuming five visible models.
+
+
+### Welcome mounting and release
+
+Use the [same-page controls](#same-page-and-account-changes) for account
+changes. For the frame comparisons use the isolated fixture above. Hold
+one await at a time in [WidgetManager](../../web/widgets/WidgetManager.js).
+Record state, requested root, active mounts, session and overlay visibility,
+mask, focus, scene interaction view and minimap click geometry separately.
+
+- Before setRootInterface starts for 378, let the world settle. State
+  stayed 25 with 161, worldReady true, session hidden and mask set.
+  After release the session showed 378 in 30. Four page captures at
+  least 520 ms apart kept the same membership panel. Scene draw counts
+  increased 169→209→247→285 and fountain frames went 3→2→3→2.
+  The scene had an interaction view, but no minimap click geometry.
+  Clicking 50,100 produced no walk or widget action. Escape restored
+  161. No optional sparse prefetch call was observed while masked.
+- Double click Play at 500,330. Hold before opening 161, then before
+  installing 162 and 163 in succession. One action 72. The initial
+  hold kept Welcome visible. The mount holds left the session visible,
+  overlay hidden, mask set and canvas unfocused. With 162 alone at
+  161:96 there was still no reveal. Releasing 163 at 161:93 cleared
+  the mask and focused the canvas before minimap click geometry.
+  Repeated with the root hold inside prepareGroupForOpen. The
+  root ID had already changed to 161 while the previous presentation
+  was still visible. IDs alone cannot date a frame.
+- Close during the real prepareGroupForOpen await for the returning
+  161. After closure and release, state 10, root −1, no scene, no
+  interaction or reveal. An earlier diagnostic suspended **before**
+  setRootInterface assigned its request token and then explicitly ran
+  the deferred call on the cleared manager. It produced hidden root
+  161 in state 10. There is no demonstrated suspension there in the
+  production caller. Keep this artificial ordering separate from the
+  real await. Neither check proves all listeners are retired.
+
+### Matched Welcome images
+
+Click the banner at 500,151 in the ordinary returning browser fixture.
+Observed one action 76 and roots 161→378→161. On another returning
+login in the same isolated server, compare the captured replacement
+root with a **browser-rendered modal control**. Temporarily suspend
+updateWidgetsOverlay during the comparison to prevent the normal
+restoration gate hiding a non-161 root. Call setRootInterface(165,true),
+openSubInterface((165<<16)+40,378,0,true), restore the server text
+at child 6 and run 1207 with 781,1104,"Play",0,0. Show the widget
+overlay and request a redraw. Confirm group 378 and modal type 0 at
+the target. Capture once with the scene mask and again after clearing
+it and requesting scene and overlay draws.
+
+All three 1000×640 RGB images compared equal, including membership,
+Play and banner. Omitting 1207 left the spinner, so compare like
+script state. This isolates the host choice in one renderer. The
+control did not transfer every native pane or reproduce the RuneLite
+GPU compositor. Keep the [owner’s RuneLite result](../plans/webgl-interfaces.md#shared-welcome-checkpoint)
+separate from this image comparison.
+
+### Membership panel geometry
+
+1. Compare `3/378:66` (type 4 under child 62) and `3/165:40` in packed
+   2796. At 1000×640, game canvas 974×640, log widget 66 at
+   [renderWidgetTree](../../web/widgets/gl/widgetsGl/renderWidgetTree.js).
+   The text box started at 704,296, size 132×82. Parent clip
+   [620,840)×[292,382). Font 495, advance 14 vertically, both alignments
+   1, shadow on. Use the full runtime string, including the blank line,
+   both orange renewal segments and explicit breaks. The four RGB panel
+   crops had identical SHA-256 prefix `a3977c12f274`.
+2. Decode sprites 8/495 with SpriteBufferState.decodeSpriteBuffer
+   (`iz.as([BI)V`, guard −602439270). Construct Font (`abd`) using
+   13/495 and zh.ax, za.aj, za.ac, aaz.ab, za.aq, mo.ag. Use
+   Rasterizer2D.setRasterBuffer (`zk.de([III[F)V`) and setClip
+   (`zk.db(IIII)V`) over a fresh 974×640 solid grey raster per case.
+   Call FontTypeFace.drawLines (`abq.bh(Ljava/lang/String;IIIIIIIIIIZ)I`)
+   with the captured string, 704,296,132,82, 0xffff00,0,256,1,1,14,false.
+   The final boolean is the default. Across 10,330 parsed scripts
+   (exclude the two-byte group 0), none contained 1153 or 2153 to
+   set the type-4 trimming flag.
+3. In WidgetRenderer.drawInterface (`gh.at([Llw;IIIIIIIIIILwx;II)V`)
+   check inherited clip at BCI 35, restoration at 5080 and the type-4
+   font call at 5914. See direct/gh.java 107–111 and 745. It tests
+   intersection but does not set a new text-box scissor there.
+   [Browser text](../../web/widgets/components/TextRenderer.js) uses
+   similar baseline arithmetic but the tree clips each child to its box.
+
+| Clip applied to injected font | Ink rows including shadow | Foreground pixels |
+|---|---|---:|
+| Full canvas | 275–401 | 1,526 |
+| Parent panel | 292–381 | 1,097 |
+| Browser child rectangle | 296–377 | 895 |
+
+Font baseline, max ascent and max descent were 12,12,4. Nine lines need
+128 pixels by the centring formula. Count only exact yellow and orange
+(0xffff00 and 0xff9040) pixels at X 704–835, Y 272–401. The browser
+and child-clip masks had zero differing positions. The parent allowed
+202 more foreground pixels and still clipped the paragraph. This
+isolates the extra clipping from the text overflow. The native check
+executes the injected font at matched geometry. It does not capture a
+live RuneLite window or establish a service-specific message.
+
+### I4 verification selections
+
+Run these two selections separately from the checkout with packed
+2796 and the shared browser lock. Use Bash for the brace lists. The second
+command used Linux CPUs 0–3, which were available on this runner.
+
+```sh
+python -m tools.verify tests.test_protocol_rebuild \
+  tests.test_welcome_screen \
+  tests.test_web_cs2_welcome \
+  tests.test_construction \
+  tests.test_instance_swap \
+  tests.test_instance_region \
+  tests/test_web_{scene_streaming,completed_square,shared_scene,scene_frame_hold,instance_terrain,scenery_animation,actor_tile_selection,npc_scene_pass,scene_raycaster,camera_viewport}.mjs \
+  tests/{map-geometry-upload,minimap-input,minimap-projection,scene-chunk-cache}.test.mjs
+taskset -c 0-3 python -m tools.verify tests/{map-loading-regression,map-stream-policy,map-far,immersive-roofs,minimap-walls,minimap-worlds,minimap-floors,scene-buffer}.test.mjs \
+  tests/test_web_{actor_lighting,npc_ecs,square_npc_instances,world_menu,camera_follow,scene_normals,height_map,world_entities}.mjs \
+  tests.test_web_scene_depth \
+  tests.test_web_world_menu \
+  tests.test_ground_obj_interaction \
+  tests.test_web_welcome_login
+```
+
+Both passed without skips, including fresh, Play, Escape and mobile
+in the unchanged four-login sequence. The system Chromium wrapper
+pointed to a missing executable. The project fallback installed by
+`python -m tools.browser_test_config` launched successfully. In the
+first temporary observation harness the HTTP wrapper tried to inspect
+a WebSocket upgrade as an HTTP response. That blocked the diagnostic
+login. Passing the upgrade through fixed the harness. Neither runner
+issue establishes a client failure.
 
 ## Declaration index
 

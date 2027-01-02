@@ -5,11 +5,11 @@ different boundaries. Before credentials, revision 243 establishes storage,
 loaders, presentation resources and an empty view. After the first rebuild it
 can construct the specific scene. Only after publication can normal packet
 processing expose the server's Welcome interfaces. A browser can have a valid
-session, a committed terrain grid and even a visible interface without proof
-that the local player has drawn. That last distinction is the main correctness
-risk. The [four-login control](../evidence/browser-entry.md#runner-diagnosis-and-entry-control)
-passed after freeing memory on the runner. Its input assertions establish
-later interaction. They do not establish the exact first frame.
+session, a committed grid and a visible interface while other work remains.
+The [frame controls](../evidence/browser-entry.md#draw-input-and-replacement-controls)
+show the local player before NPCs on fresh entry and a later minimap
+input boundary after Welcome. An indexed location miss can also leave a
+playable but incomplete scene under a controlled fault.
 
 See the [evidence and raw descriptor index](../evidence/browser-entry.md)
 for the exact source snapshot, direct declarations, bytecode E1–E9, packed
@@ -774,28 +774,126 @@ path can also set missingModel and then incomplete. On an ordinary miss,
 buildCompletedSquare clears attempt.key, still derives compact resident
 data outside location updates and proceeds to terrain. The
 [dispatch control](../evidence/browser-entry.md#independent-controls)
-confirmed the loss of the key and retention of the compact input. Neither
-this dispatch nor the compact shape proves installation or a visible gap.
-Check a required model separately from optional borders and unindexed holes.
+isolates that decision before any real downstream builders run.
 
-MapManager.isTargetGridReady checks every target. isTargetMapReady accepts
-known invalid IDs or requires source, mesh, near-detail suitability, current
-location revision and reuse eligibility. Commit target to active, resolve
-initialWindow and request draw. Instance readiness is separate.
-waitForInitialWorld races the current readiness promise against scene change
-and retries on replacement. enterWhenReady rechecks socket identity,
-scene and OPEN. A false result closes the socket. A successful result sets
-worldReady. Neither this test nor the target grid specifies a successful
-local player draw, correct face, NPC pose or working click.
+[The fault replay](../evidence/browser-entry.md#square-fault-and-first-frame-replay)
+reached a visible incomplete scene. Suppressing the indexed location
+result for the player’s square removed buildings and the fountain while
+the local player, terrain and walk input survived. A thrown read instead
+returned to login. All 2,964 map groups in this snapshot have both files
+and a nonempty location payload. The injected missing return is a test
+of the boundary. It does not imply ordinary HTTP failure silently loses
+scenery.
 
-[Frame render](../../web/render/render/frame/render.js) calls host.draw
-before applying the ready streaming batch and queued uploads. Held frames
-still drain uploads. Subsequent frames can be necessary for the installed
-data to appear. The scene schedules ordinary and urgent NPC uploads, uploads
-materials in batches, advances effects and samples camera/bridge heights.
-Masks can cover the result after drawing. See [actors](webgl-actors.md)
-and [minimap and camera](minimap-camera.md). Plane, teleport, dynamic
-location, template and deck changes require their own invalidation checks.
+### Which work gates a browser frame
+
+1. [MapManager.update and orderStream](../../web/game/MapManager.js)
+   derive a grid from position, scene base, view distance, padding,
+   cache budget and available terrain. Preserve the head within its tier,
+   near before other visible before offscreen. With scene-base streaming
+   the near test uses at most 25 tiles. waitForVisible selects all visible
+   targets. Otherwise the near set gates publication. Offscreen preload waits for
+   transition completion and checks policy and outstanding work.
+2. For ordinary builds the pending descriptor goes to the integrated
+   map job. [SceneBuilder.buildSceneSteps](../../web/rs/scene/SceneBuilder.js)
+   reads a 64×64 core with six tiles of padding on each side from as many
+   as nine regions. Missing centre terrain throws. Missing outer terrain
+   can use fill. A missing location result permits an empty contribution.
+   The indexed file test uses membership of the requested file ID.
+   Native load checks group existence. A real hole can be outside the
+   planned grid and still fall inside a neighbouring job’s reads.
+3. Apply terrain before locations. Rotate the footprint, sample heights
+   and retain render and collision levels. Plane-one flag 2 lowers
+   collision for both locations and blocked floors. Keep bridge links
+   for surface choice. Resolve variable-driven alternatives, static
+   and animated models, lighting and seam normals. Compare
+   [placement and model lighting](webgl-scene.md#b--construction-lighting-and-animation).
+   A missing rest model can leave a placement and collision without
+   the corresponding drawable mesh. The combined incomplete bit
+   cannot distinguish required scenery from an optional border.
+4. [buildMap](../../web/render/render/streaming2.js) checks current
+   window, detail, location version, revision and tracked variable reads.
+   For the ordinary full job it constructs the new source from resident,
+   revision and detail. It waits for materials and the requested static
+   NPC loads. That wait does not cover all later animated poses.
+   [Streaming](../../web/render/render/streaming.js) discards obsolete
+   work and respects grid head, upload slices and batch policy before
+   [installation](../../web/render/render/map.js). Cancel unused
+   prepared [buffers](../../web/render/WebGLMapSquare.js) on exit.
+5. isTargetGridReady checks every target. isTargetMapReady accepts
+   known invalid keys or requires source, mesh,
+   appropriate detail, current revision and reuse eligibility. There is
+   no independent required-file or pose check. Commit the target grid,
+   resolve initialWindow true, request draw. A required failure when
+   every target is either ready or failed resolves false. A deferred
+   retry timer does not reverse a settled initial promise.
+   [waitForInitialWorld](../../web/scene.js) reselects on scene change.
+   [enterWhenReady](../../web/game/OsrsClientApp.js) checks the scene,
+   socket identity and OPEN before setting worldReady on success or
+   closing on failure. This protects the initial entry only.
+6. [Frame render](../../web/render/render/frame/render.js) draws before
+   applying ready stream and queued uploads. A [held frame](../../web/render/SceneFrameHold.js)
+   needs a valid prior image and lasts at most ten seconds per hold.
+   It still advances upload work, clears interaction view and scene
+   geometry, runs mouse-following timers and can refresh the minimap.
+   Hold expiry alone cannot establish completeness.
+7. In a normal draw, derive camera follow height and viewport, update
+   frustum, visible maps, roof cutaway, interaction ray and projected
+   geometry. Submit visible terrain and scenery, poses, effects and
+   ordered translucent work. Resolve, draw overlays, present, mask
+   when required, then publish the minimap. Keep [camera and minimap](minimap-camera.md)
+   bridge, projection and click geometry distinct. GPU zone culling and
+   depth differ from browser bounds, roof masks and LEQUAL. A placement
+   occlusion flag or tile lighting shadow alone cannot prove final visibility.
+   See [camera and depth](webgl-scene.md#d--camera-depth-visibility-and-passes).
+8. Preserve ordinary and urgent NPC uploads, batched materials and
+   dynamic location invalidation. [Actor selection](webgl-actors.md) filters by plane, view, tile
+   ownership and spawn. preparePoses, actor grounding and face order
+   precede local submission. NPCs additionally need a suitable installed
+   bundle, usable pose or fallback and visibility. [Frame and travel checks](../evidence/browser-entry.md#draw-input-and-replacement-controls)
+   separate these draws from publication. A plane change clears scene
+   interactions and roof state. Entering a template scene suspends the
+   ordinary grid and changes the readiness promise. Keep instance exit,
+   changing destination, late jobs and stale menu targets in scope.
+   [Click dispatch](../../web/render/render/interact/check.js) checks
+   socket, current interaction, raycaster, map collection, area and
+   selections around the asynchronous pick. Reusing an index does
+   not establish spawn identity.
+
+**Neighbour priority.** The native loader can use expanded data without
+waiting for it and separately prioritizes an exterior ring. Browser
+square borders feed the current build. Optional later square work follows
+grid policy. [Sparse prefetch](../../web/game/OsrsClient.js) checks
+logged-in state and polls for an unmasked ready scene at 100 ms intervals
+after the initial zero-delay check. [Its range pass](../../web/game/Caches.js)
+targets models and animations. It does not reproduce the native map ring.
+The [GPU checks](../evidence/browser-entry.md#required-files-and-the-gpu-path)
+also distinguish load, zone reuse, swap, draw and final presentation.
+
+**Technique comparison.** At [TSPS main](https://github.com/RSPSApp/tsps/tree/b3e0ff077a84cf2455b571256e2b49abd96b8341/client),
+game/MapManager.ts checks gatesScene, canRender(frameCount) and detail.
+render/loader/SdMapDataLoader.ts drives rs/scene/SceneBuilder.ts
+buildSceneSteps. render/render/frame/render.ts applies a generation
+batch then takes a prepared queued map. Keep Python_RS revision-aware
+resident checks, cancellation and incremental uploads. Neither browser
+defines the native model gate.
+
+### Ground piles and completion signals
+
+Client.updateItemPile (`client.re(Ldf;III)V`) delegates to
+GroundItemPile.updateItemPile (`lc.ev(Ldf;IIIB)V`). Select the most
+valuable stack, accounting for stackability and the maximum-count
+case, then up to two other distinct IDs. [Browser visibility](../../net/browser_server.py)
+filters by observer, area, zone, plane or deck. [GroundItemStore](../../web/game/data/ground/GroundItemStore.js)
+preserves stack identity and orders the top value for the
+[menu](../../web/render/render/interact/check.js).
+refreshGroundItemMeshes supplies all stacks to [GroundItemMeshes](../../web/render/render/draw3.js).
+The [draw loop](../../web/scene.js) uses quantity variants, sample plane,
+surface height and depth. The [five-stack control](../evidence/browser-entry.md#draw-input-and-replacement-controls)
+found different draw eligibility. Preserve menu and server targeting
+independently of any future display decision.
+
+
 The native [MAP_BUILD_COMPLETE](../../net/protocol_defs_r243.py) is
 opcode 61 with zero payload. [Input processing](../../engine/process/player_input_process.py)
 admits it even during Welcome and publishes map_build_complete. The only
@@ -823,14 +921,29 @@ packet schedule cannot be deduced from the interface archive.
 |---|---|---|
 | Eligibility | [welcome_screen](../../content/interfaces/welcome_screen.py) after actor tick. New accounts, mobile, preview, selected Wilderness areas and saved Fight Cave runs bypass. | Same decision supplied via login_ok. No second client decision. |
 | Installation | Transfer gameframe panes to 165 and mount 378 at 165:40. State 30 processing can dispatch after the initial build. | Root 378 replaces the gameframe. Tick relay and asynchronous widget preparation can progress during 25. updateWidgetsOverlay refuses presentation before worldReady. |
-| Content | 378:0 init 312, including 4729,1188 and key setup 2350. Text 6, Play 72 with label 77, hover 2810 and op 489, banner 76 via 1207. Check varps 261/1781, timer 4220 and sound 2266. | OsrsClient widget preparation, CS2 repository, open listeners, transmits, text and event grants. Packed script and VM checks cover a subset. No original pixel comparison yet. |
+| Content | 378:0 init 312, including 4729,1188 and key setup 2350. Text 6, Play 72 with label 77, hover 2810 and op 489, banner 76 via 1207. Check varps 261/1781, timer 4220 and sound 2266. | OsrsClient widget preparation, CS2 repository, open listeners, transmits, text and event grants. Packed script and VM checks cover a subset. See the [injected font comparison](../evidence/browser-entry.md#membership-panel-geometry). |
 | Visible | The viewport remains mounted behind the modal. Normal logged-in processing can continue. Exact covered pixels, camera steps and draw suppression remain unverified. | presentGame hides login and enters 30. The overlay is visible, worldImageMasked conceals scene output. Actor ticks and scheduled scene work can continue. Optional sparse prefetch remains gated. |
-| Input | [PlayerInputProcess](../../engine/process/player_input_process.py) blocks gameplay before plugin dispatch. Allow operational traffic, Play, Escape or banner op 1 and applicable native modal close. | Widget input is available. Walking/world actions are gated. Verify minimap, hotkeys, menus and stale mouse targets while masked. |
+| Input | [PlayerInputProcess](../../engine/process/player_input_process.py) blocks gameplay before plugin dispatch. Allow operational traffic, Play, Escape or banner op 1 and applicable native modal close. | Widget input is available. Walking/world actions are gated. No walk from the sampled masked click. Full hotkey and menu coverage remains separate. |
 | Dismissal | Close 165:40, restore the saved root and move current panes once. | Replay overlays, modal/grants and ranges. Wait for 161 with 162 at 161:96 and 163 at 161:93. Clear mask, request draw and focus canvas. Direct entry also checks mounts. |
 
-The browser can spend rendering work behind an opaque mask and can wait
-after the first terrain commit for interfaces. The evidence does not show
-that dropping either the initial world barrier or the chat barrier is safe.
+[Delayed opens and dismissal](../evidence/browser-entry.md#welcome-mounting-and-release)
+show why the state number, requested root, installed mounts and actual
+image need separate checks. [WidgetManager](../../web/widgets/WidgetManager.js)
+sets the root ID before awaiting group preparation. It rechecks the
+request token before activation. An interrupted preparation left no
+scene or visible root in the tested case. During Welcome the world
+still drew and animated. Removing hidden draws or a chat mount wait
+could change first input, resources or script order.
+
+[Matched images](../evidence/browser-entry.md#matched-welcome-images)
+showed the same membership clipping under both hosts in the browser.
+At matched geometry the injected font also overflows the parent. The
+browser further clips type-4 text to the child intersection, including
+the outer lines of 378:66. A wider clip alone cannot fit nine lines
+in this panel. Keep the shared interface owner involved in any change
+to text, clipping, hit bounds or damage redraw. A live RuneLite pixel
+comparison remains separate from these controls.
+
 Preserve [shared Welcome behaviour](webgl-interfaces.md#login-and-restoration).
 First truly playable means the intended current scene, actor and interface
 are visible, focus and picking agree with that scene, a movement command
@@ -921,12 +1034,13 @@ improvement are preservation decisions.
 | L4 · S5 | Partially matching · high under controlled delay | E4/E6 ex.ab skips form Escape in 20. Browser returnToStart closes the socket while handle_browser can still finish binding | A new player was saved after Escape when the write was held across admission | Preserve cancellation and server authority. Verify closure before and after admission, unbind, save and retry. No guarantee of rollback from UI state. |
 | L2 · S7 | Missing · high | E6/E9 client.ie/xf.bg → closeSession and handle_game_login reject continuation | Disconnect requires a fresh build | Keep clean return. Require independently supported reconnect before exposing retry-as-resume. |
 | L3 · S8 | Matching · high, bounded | E6 db.fc/ia.dk → rebuild_r243 and decode_login | Injected readers recover the generated ordinary local coordinate and footer | Preserve this case. Other planes, active neighbours and partial packets require separate coverage. |
-| B1 · S8 | Unverified · medium | E7 rl4.zt → SdMapDataLoader and buildCompletedSquare can return an incomplete candidate | Possible transient missing scenery or later rebuild | Trace required versus optional misses to installation and pixels. Check non-cacheable output too. |
-| B2 · S8 | Partially matching · high | E7–8 rl4.rg/client.dh → MapManager, frame.render and enterWhenReady | Grid publication before following draw can precede visible poses | Require proof of local draw, mandatory NPCs and correct picks. Preserve incremental uploads. |
-| B3 · S8 | Partially matching · high | E7 group priority → startSparsePrefetchWhenSceneReady and streaming | Different order of adjacent and model work. First travel may encounter misses | Compare outer ring and optional expansion separately. Avoid delaying required jobs. |
+| B1 · S8 | Incorrect under controlled fault · high | E7 rl4.rg/zt → buildCompletedSquare clears the cache key but publishes a compact resident through buildMap | Missing core locations reached first unmasked output and input. Thrown reads returned to login | Distinguish required input, unindexed holes and optional borders. Keep valid cache reuse and test missing models separately. |
+| B2 · S8 | Partially matching · high | E7–8 client.dh → MapManager and enterWhenReady precede later draws and picks | Local samples preceded NPC submission on direct entry. After Escape a frame with NPC samples preceded minimap hit geometry | Preserve incremental uploads and holds. Establish which visible poses and input must coincide before changing release. |
+| B3 · S8 | Partially matching · high | E7 rl4.rg → orderStream and startSparsePrefetchWhenSceneReady | Native outer ring, browser border reads and deferred model and animation ranges serve different work | Keep foreground ahead of optional work. No travel cost inferred. |
 | B4 · S8 | Browser-specific requirement · high | E8 client.nk()V → Construction uses root_scene on browser house ticks in place of packet 61 | House overlay release can precede presentation. Ordinary login has no such gate | Keep entry independent. Verify house overlay timing in its owner before changing the signal. |
-| U1 · S9 | Partially matching · high | E8–9 pb.ao/at → updateWidgetsOverlay uses replacement 378 and scene mask | Different backdrop and mounting, hidden GPU work possible | Keep single eligibility decision. Verify draw, ticks and script order before skipping work. |
-| U2 · S9 | Unverified · open | E9 client.iw/dp.ax → presentation waits on worldReady then restoration waits on chat | Delayed mount race unproved. Membership text clipped in one captured frame | Capture both first interactive frames, dismissal and delayed mounts. Preserve guards until proved redundant. |
+| B5 · S8 | Partially matching · high on selection | E8 client.re/lc.ev → refreshGroundItemMeshes passes all visible stacks | Five mesh callbacks including duplicate IDs versus three distinct native display slots | Compare overlap and surface height with scene owner. Preserve menu and pickup targeting. |
+| U1 · S9 | Partially matching · high | E8–9 pb.ao/at → updateWidgetsOverlay uses replacement 378 and a scene mask | Scene draws and animation continued behind Welcome. Matched browser hosts looked alike | Preserve one server eligibility decision, live viewport and return path. No proof that hidden draws can be skipped. |
+| U2 · S9 | Partially matching · high at matched geometry | E9 gh.at/abq.bh → renderWidgetTree clips text to child bounds. Restoration checks 161 and both chat mounts | Child clip removed 202 additional foreground pixels at 378:66. Focus returned before minimap geometry | Separate paragraph overflow from clipping. Preserve mount guards. Check native composition and damage redraw with interface owner. |
 | R1 · S10 | Incorrect · high on binding | E2/E9 vv.rd/cr.on → loadScene repeats pool.initCache without files | Worker lost its previous sparse source on both later entries. HTTP cost and visible delay unquantified | Separate session jobs from valid cache bindings under scene 3A. |
 | R2 · S10 | Unnecessarily duplicated · high on call sequence | E9 client.iv/iy.ay → closeSession then resetSession both reset widgets, GL program and texture storage recreated on next scene | Repeated setup and possible expensive shader work | Audit which resets protect intervening callbacks. Prove compatible reuse and invalidation before deletion. |
 | R3 · S10 | Unverified · open | E9 uu.ahq/client.iv → worker stop retains failure, disposeStartup differs from scene disposal | Potential rejected future work or orphan resources on partial initialization | Trace replacement, page exit, context loss, deferred listeners and second account. No confirmed leak. |

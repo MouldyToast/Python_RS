@@ -13,20 +13,20 @@ to other plans.
 
 ## Current checkpoint
 
-**Next investigation — I4, world preparation and presentation.** Start with
-RuneLiteMapLoader.load (`rl4.rg()Z`) and [buildCompletedSquare](../../web/game/worker/RenderDataWorker.js).
-First trace one required indexed location or model miss alongside an
-unindexed hole and an optional border through [the existing dispatch control](../evidence/browser-entry.md#independent-controls)
-to installation and the first unmasked draw. Keep build completion,
-actor readiness, overlay release and first usable input separate.
-[Admission](../reference/browser-entry.md#when-a-player-is-admitted)
-and login_ok cannot establish any of those boundaries. Preserve W1/W3,
-the B4 house exception and the outstanding hardware and service limits.
+**Next investigation — I5, ownership and coverage review.** Start at
+Client.logOut (`iy.ay`), GameEngine.kill (`uu.ahq`), [closeSession](../../web/game/OsrsClientApp.js)
+and [loadScene](../../web/scene.js). First follow one sparse worker
+binding through first login, logout, same-page return and a different
+account. Compare [the observed missing binding](../evidence/browser-entry.md#same-page-and-account-changes)
+with each retained reader, request and disposal owner. Distinguish
+session cancellation from cache lifetime and final shutdown. Preserve
+W1/W3, the B4 house exception and the outstanding hardware and service
+limits. Keep [scene prerequisites](webgl-scene.md#stage-3) intact.
 
 - [x] I1. [Unchanged four-login control](../evidence/browser-entry.md#runner-diagnosis-and-entry-control) passed after freeing runner memory. [Same-page replay](../evidence/browser-entry.md#same-page-and-account-changes) covered rejection, retry, logout and account change. The entry boundary is established. First-pixel completeness stays in I4 and worker lifetime in I5. Investigation only, no runtime changes.
 - [x] I2. [Native controls](../evidence/browser-entry.md#mode-and-response-replay) and [Chromium](../evidence/browser-entry.md#browser-title-and-cancellation-replay) distinguished form, cancellation and preference behaviour. [Selector lifetime](../evidence/browser-entry.md#list-readiness-and-controller-lifetime) and [packed consumers](../evidence/browser-entry.md#packed-list-consumers) identify W1 and W3. Index 5 still has no identified internal route. External services, beta reload and hardware remain bounded. No runtime changes.
 - [x] I3. [Startup controls](../evidence/browser-entry.md#startup-and-authentication-controls) verified archive flags, art, fonts, startup failure and retry. [Header replay](../evidence/browser-entry.md#injected-login-and-fragmented-bridge-headers) separates the two readers. [Admission](../evidence/browser-entry.md#setup-cancellation-and-admission) can outlast Escape. Preserve both [876 passes](../evidence/browser-entry.md#packed-login-scripts-and-preferences) and server ownership. No runtime changes.
-- [ ] I4. Resolve B1–B3 and U1–U2. Retain the B4 house exception and compare overlay release against actual presentation. Start at RuneLiteMapLoader.load (`rl4.rg`) and [buildCompletedSquare](../../web/game/worker/RenderDataWorker.js). Follow required, absent and optional input through placement, bridges, collision, occlusion, heights, lighting, item piles, viewport projection, NPC/player pose, minimap, GL upload, swap, draw and click. Compare actual GPU callbacks and modal versus replacement-root images. Exercise disconnected and late callbacks, changed destination, plane, instance and stale actor input. Check clipped membership text across frames and confirm which work can continue behind Welcome.
+- [x] I4. [Square faults](../evidence/browser-entry.md#square-fault-and-first-frame-replay) distinguished required inputs, holes and borders. [Draw and input](../evidence/browser-entry.md#draw-input-and-replacement-controls) separated publication, actors, ground piles and picks. [Welcome](../evidence/browser-entry.md#welcome-mounting-and-release) retained server ownership and both mount guards. [Text replay](../evidence/browser-entry.md#membership-panel-geometry) separated overflow from extra clipping. Live native pixels remain outside this control. No runtime changes.
 - [ ] I5. Finish ownership and coverage review from Client.logOut (`iy.ay`), GameEngine.kill (`uu.ahq`), closeSession and [loadScene](../../web/scene.js). Trace every retained repository, binding, promise, worker error, subscriber, image, GPU object and alternate entry on repeat, account change, context loss, teardown and supported transfer. Search aliases and non-page consumers before declaring anything dead. Resolve or explicitly bound each open case, update the inventory and seek implementation authority only after review.
 
 Keep a failed dependent check open. Other independent documentation checks
@@ -55,8 +55,8 @@ and API boundaries. The cumulative controls below apply to **every** row.
 | S5 · S4 and verified local response set | T5,T6,L1,L4. network/serverConnection/login.js sendLogin, game/OsrsClientApp.js startLogin/closeSession, game/login/LoginRenderer.js. Compare repo/net/browser_server.py authenticate, repo/net/game_login.py and repo/net/native_client_r243.py. E4/E6 response dispatcher (`bx.az`), Client.doCycleLogin (`client.ie`) | Represent supported response and retry states, preserve local creation, bridge, native wire, hints and validation. Use one failure path per attempt. Retire displaced generic handling only where structured cases exist. No invented external service flows. | Reject, duplicate account, invalid name, slow welcome, code 6/7, close during submission, wrong protocol, split success header, late login_ok and cancellation on either side of admission. Check slot release and save outcome. Check message and retry focus, native login, no stale bind or retained secret. Stop at supported responses only. |
 | S6 · S5 and verified configuration source | W1,W3. game/login/LoginRenderer.js and renderer/assets.js, game/OsrsClientApp.js, repo/net/world_list.py WorldList, repo/main.py create_proxy_http_server and repo/net/browser_server.py HTTP handling. E5 World.loadWorlds (`aq.al`), selector (`wf.sv/iw/ac`) | Use the authoritative existing source if available to the browser. Gate unsupported controls. Reuse list encoding and revision assets. Remove duplicate configuration only if encountered. Check 69:0 and rs/cs2/handlers/ClientOps.js registerClientOps with the interface owner. Trace all 3318 readers before sharing the configured id. No fabricated occupancy or new worlds. | Check native list unchanged, unavailable, retry, cancel, sort/filter/page and tooltip in isolated parser fixtures, configured single row in live UI. Verify keyboard dismissal and no connection change. Stop at honest current-world display, or document missing source. |
 | S7 · S6 and separately authorized infrastructure if it exists | W2,L2. network/serverConnection/login.js, game/state/GameStateMachine.js, game/OsrsClientApp.js. Inspect repo/net/game_login.py handle_game_login and repo/net/browser_server.py. E5–6/E9 World.setWorld (`pp.aa`), Client.handleConnectionLost (`xf.bg`) | Capability decision first. Preserve clean fallback while transfer and reconnect are unsupported. Only with a real contract add supported transition, resource invalidation and rollback. Retire unreachable routes only after verifying consumers. No independent service migration. | Verify current disconnect, retry, native 18 rejection and no phantom selector. With real destinations require successful and failed switch, membership, logo, beta isolation and reconnect. Stop at documented unsupported boundary or accepted supported flow. Later local work does not require new worlds. |
-| S8 · S3,S5, S7 disposition and applicable scene decisions | L3,B1,B2,B3,B4. game/worker/RenderDataWorker.js buildCompletedSquare, render/loader/SdMapDataLoader.js, game/MapManager.js, scene.js, render/render/frame/render.js, game/OsrsClientApp.js. E6–8 initializePlayerSlots (`db.fc`), RuneLiteMapLoader.load (`rl4.rg`), Client.applyCompletedMapLoader (`client.dh`) | Integrate verified required-input and publication conditions with existing active grid, hold, uploads and frame lifecycle. Distinguish optional neighbours, actor availability and server acknowledgement. Retire superseded gates only under [scene 4D–4E](webgl-scene.md#stage-4) where owned. Preserve export fallback. | Missing model and impostor, late upload, empty group, stale generation, pending disconnect, boundary, forced rebuild, bridge, teleport, instance and plane. Inspect first unmasked actor, NPC, scenery, animation, minimap, click and movement. Stop only on complete current scene or clean failure. |
-| S9 · S8 and shared interface controls | U1,U2. game/OsrsClientApp.js updateWidgetsOverlay, game/OsrsClient.js widget preparation, scene.js mask, widgets/gl/widgetsOverlayFactory.js. Inspect repo/content/interfaces/welcome_screen.py and repo/engine/process/player_input_process.py. E8–9 Client.processServerPackets (`client.jz`), openSubInterface (`pb.at`) | Keep eligibility and one-shot return server-owned. Correct proven display-order defects. Remove only redundant waits or hidden passes after proving script, tick, upload, chat and interaction equivalence. No second Welcome authority. | Native modal, browser root, bypasses, delayed 378/161 and both chat mounts, Play, Escape, banner, repeated click, loss during dismissal. Compare image, focus, camera, actor motion and first click. Stop at one restoration, no title flash or hidden input. |
+| S8 · S3,S5, S7 disposition and applicable scene decisions | L3,B1,B2,B3,B4,B5. game/worker/RenderDataWorker.js buildCompletedSquare, render/loader/SdMapDataLoader.js, game/MapManager.js, scene.js, render/render/frame/render.js, game/OsrsClientApp.js. E6–8 initializePlayerSlots (`db.fc`), RuneLiteMapLoader.load (`rl4.rg`), Client.applyCompletedMapLoader (`client.dh`) | Integrate verified required-input and publication conditions with existing active grid, hold, uploads and frame lifecycle. Distinguish optional neighbours, actor availability and server acknowledgement. Retire superseded gates only under [scene 4D–4E](webgl-scene.md#stage-4) where owned. Preserve export fallback. Review pile display separately with the scene owner. Keep all valid pickup targets. | Missing core and border files, thrown read, missing model and impostor, stacked duplicates, late upload, empty group, stale generation, pending disconnect, boundary, forced rebuild, bridge, teleport, instance and plane. Inspect first unmasked actor, NPC, scenery, animation, minimap, click and movement. Stop only on complete current scene or clean failure. |
+| S9 · S8 and shared interface controls | U1,U2. game/OsrsClientApp.js updateWidgetsOverlay, game/OsrsClient.js widget preparation, scene.js mask, widgets/gl/widgetsOverlayFactory.js. Inspect repo/content/interfaces/welcome_screen.py and repo/engine/process/player_input_process.py. E8–9 Client.processServerPackets (`client.jz`), openSubInterface (`pb.at`) | Keep eligibility and one-shot return server-owned. Correct proven display-order defects. Separate 378:66 overflow from child clipping with the interface owner. Remove only redundant waits or hidden passes after proving script, tick, upload, chat and interaction equivalence. No second Welcome authority. | Native modal, browser root, bypasses, delayed 378/161 and both chat mounts, Play, Escape, banner, repeated click, loss during dismissal. Compare matched modal and root images, text and damage clips, focus, camera, actor motion and first click. Stop at one restoration, no title flash or hidden input. |
 | S10 · S9 and applicable scene 3A, 3E, 4D, 4E decisions | R1,R2,R3,R4. scene.js loadScene/dispose, game/worker/RenderDataWorkerPool.js and RenderDataWorker.js initCache, game/OsrsClient.js resetSession, render/render/init/cache.js. E2,E7–9 WorldViewManager.clear (`cr.on`), GameEngine.kill (`uu.ahq`) | Adopt existing [worker lifetime decisions](webgl-scene.md#stage-3). Separate cache/GL generation from session jobs. Preserve server static preparation. Retire redundant resets, program recreation or stale subscriptions only with verified invalidation. | Same account twice then different account, changed cache, storage denial, worker loss, failed init, abort, context replacement, shutdown. Verify no stale UI, actors, contacts, effects, uploads or surviving jobs. Stop after both clients and cumulative controls, with residual gaps assigned. |
 
 ## Cumulative acceptance rules
@@ -115,13 +115,13 @@ Preparation Parity Audit on rev243_pure_python. Investigation only.
 Follow AGENTS.md and docs/README.md. Fetch and preserve concurrent work.
 Read docs/plans/browser-entry.md, docs/reference/browser-entry.md and
 docs/evidence/browser-entry.md plus all relevant linked owners in full.
-Resume I4 only, starting at RuneLiteMapLoader.load (rl4.rg) and
-buildCompletedSquare in web/game/worker/RenderDataWorker.js. Follow
-the full I4 checklist, starting with required, absent and optional
-input through publication, first visible draw and input. Use the I1
-same-page and Welcome controls and I3 admission boundaries. Compare
-modal and replacement roots, delayed callbacks and the clipped text.
-Preserve the house exception B4 and the unresolved W1 and W3 findings.
+Resume I5 only. Start at Client.logOut (iy.ay), GameEngine.kill
+(uu.ahq), closeSession in web/game/OsrsClientApp.js and loadScene in
+web/scene.js. Trace the missing sparse binding across same-page login,
+logout, return and account change. Complete the entire I5 checklist,
+including aliases, alternate consumers, context loss and teardown.
+Review the full discrepancy inventory against its owners and evidence.
+Keep W1/W3, B4, the I3 admission and I4 presentation limits intact.
 Distinguish runner failures from application defects. Never record
 credentials. Keep live service, desktop clipboard and hardware checks
 separate from the loopback controls.
@@ -129,7 +129,8 @@ Authenticate named.zip, D2 r243.zip, packed 2796 and GPU 1.13.10.
 Keep revision 243 authoritative and preserve the complete osrs-dumps
 symbol exception. No implementation, benchmark changes or service work.
 Keep failed checks open. Publish verified documentation only, verify the
-remote commit, parent, tree and every file, then stop before I5.
+remote commit, parent, tree and every file. Report unresolved decisions
+and stop before implementation. Do not start S1.
 ```
 
 ## First implementation prompt
