@@ -20,8 +20,7 @@ def decode_inv(data):
     while True:
         code = reader.integer()
         if code == 0:
-            if reader.offset != len(data):
-                raise reader.error("trailing bytes")
+            reader.finish()
             return size, params
         if code == 2:
             size = reader.integer(U16)

@@ -43,8 +43,7 @@ def decode_param(param_id, data):
     while True:
         opcode = reader.integer()
         if opcode == 0:
-            if reader.offset != len(data):
-                raise reader.error("trailing bytes")
+            reader.finish()
             if type_id >= 220:  # aaj.aj length in revision 243
                 raise reader.error(f"invalid parameter type {type_id}")
             return ParamType(type_id, default_int, default_long, default_string, members_only)
@@ -73,8 +72,7 @@ def decode_struct(struct_id, data, definitions):
     while True:
         opcode = reader.integer()
         if opcode == 0:
-            if reader.offset != len(data):
-                raise reader.error("trailing bytes")
+            reader.finish()
             return values
         if opcode != 249:
             raise reader.error(f"unknown opcode {opcode}", reader.offset - 1)

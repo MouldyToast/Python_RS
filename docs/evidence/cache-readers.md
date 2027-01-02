@@ -11,7 +11,7 @@ supersedes the short smart, packed integer and chat prefix findings.
 [Stage 3](#stage-3-verification) supersedes the JS5 file and chat source findings.
 [Stage 4](#stage-4-verification) supersedes the variable and inventory reader findings.
 [Stage 5](#stage-5-verification) supersedes the enum, struct and parameter findings.
-[Stage 5A](#stage-5a-verification) supersedes the original DB findings.
+[Stage 5A](#stage-5a-verification) supersedes the original DB and world entity findings.
 Other definition comparisons come from the Stage 0 audit of
 `ed7c04add5d256ae9dda3ef2cab7a28c0485560f`.
 Migration of non-symbol dump reads remains open. The [runtime boundary](../plans/cache-readers.md#runtime-boundary)
@@ -2871,6 +2871,48 @@ quest gates, XP or timing. Keep the server supplements and the separate
 script migration. The weapon attack importer remains an offline DB text
 consumer. The Slayer reference is provenance only.
 
+### World entity records
+
+Trace [WorldEntityConfig](#client-evidence) from jk.al through the
+injected constructor and ix.ao(Ldf;Lzd;I)V. Exclude null-only oc.ax,
+ab and af. Pass each 2/72 file and ID to oc. Check the Buffer offset,
+oc.ph, aj, ac, four bounds getters, name, interaction, all five
+actions, oc.qh, sprite and tint. Compare getCategory, ak and the two
+selectors through ao. All 14 records matched the server projection,
+IDs and names in both directions. Zero missing, extra or changed.
+
+- Categories were 2395 for 1–3, 2439 for 13–14, otherwise −1.
+  Only 4 selected type 1. The others used 2. Policy 1 applied to
+  1–3 and 9, otherwise 2. Invalid selector bytes ab and cd selected
+  null. The server consumes these fields without assigning movement
+  rules. Entry 9 has Board in slot zero and zero bounds. Entries 13
+  and 14 have Attack in slot one. Seven entities allow interaction.
+- Run the [synthetic vectors](../../tests/test_world_entity_repository.py)
+  through oc as well. Replacing Use with mixed-case Hidden cleared
+  the action but kept interaction. An empty label stayed empty.
+  Idle ffff produced 65535 and sprite 7fff produced −1. Opcode 28
+  set ak with no payload. No shipped entity sets it. The flag affects
+  client scene handling. The [browser decoder](../../web/rs/config/worldentitytype/WorldEntityType.js)
+  would reject it. Replay 1c 00 there before adopting data using 28.
+- With 00 01 the client returned at offset one. The old server
+  accepted the suffix. Enforce exact file boundaries in the shared
+  [DefinitionBuffer](../../api/cache/definition_reader.py) for world
+  entities, inventories, DB rows and schemas, structs and parameters.
+  Keep the inventory fast path and the separate enum cursor. JS5
+  already checks exact stripe ranges, duplicate IDs and completeness.
+  Retire the redundant world key set comparison. Exercise an invalid
+  second file with sparse IDs in a correctly sized stripe.
+
+[WorldEntityScene](../../api/instances/world_entity_scene.py) validates
+identity and zone dimensions 1–15 for ADD and rebuild. BoatHull uses
+fine bounds for collision. Preserve both, including validation before
+deck publication, missing definitions, gangplank entry, shipyard
+preview, static ships and [restore](../reference/sailing.md#catalog-and-saved-state).
+At the OpenRune pin RegionRegistry manages slot and UID lifetime and
+WorldEntityProvider supplies RSProt. Neither establishes Python hull
+or boarding rules. No change to movement, replacement, cancellation,
+view removal or packet timing.
+
 ### Stage 5A combined checks
 
 Repeat the [Stage 5 controls](#stage-5-combined-checks). Compare the
@@ -2918,6 +2960,12 @@ first login passed. On the final DB build, all 2,830 Python and 648
 Node checks passed with zero skips. The separate first, Play, Escape
 and mobile sequence passed in 144.1 s. No timeout or assertion changed.
 
+After the world boundary change, 107 focused checks passed. Repeat
+the combined disk, field, symbol, installer, startup, fault, native,
+protocol and world checks above. The same populations and reports
+matched. All 2,831 Python and 648 Node checks passed without skips.
+The complete separate four-login test passed in 143.1 s.
+
 ### Stage 5A matched costs
 
 Use [the Stage 5 process controls](#stage-5-matched-costs) with CPython
@@ -2930,6 +2978,8 @@ Take medians across three processes per build. Times in ms, traced bytes.
 | Stage 5 DB | 295.37 | 296.14 | 30,194,497 | 35,009,392 |
 | Checked DB before scalar path | 333.49 | 327.71 | 27,058,145 | 31,873,040 |
 | Final DB | 277.61 | 360.85 | 27,058,145 | 31,873,040 |
+| World entities before | 0.658 | 0.304 | 11,251 | 1,665,498 |
+| World entities after | 1.248 | 0.404 | 11,251 | 1,665,498 |
 
 The DB construction samples include the new checks. Slotted records
 save 3,136,352 traced bytes. Measure join indexes separately from the
@@ -2947,6 +2997,11 @@ the first of four per block. The remaining twelve per build measured
 286–583 ms (median 338) and 231–584 ms (median 283) respectively.
 No consistent end-to-end speedup established.
 
+For 2/72 repeat ABBA BAAB with 100 reads per block under timeit.
+The median full read moved from 0.516 to 0.520 ms with overlapping
+ranges. Decoding the same 14 pre-split files took 0.0511 and 0.0515 ms.
+Keep the boundary check for correctness. Avoid a second metadata cache.
+
 Check every gc_probe coverage field and trial_errors in fresh processes.
 Use zero workers and then four twice. For boot use the same key, prices,
 cold pickle and four-worker listener. Seconds and MiB below.
@@ -2956,6 +3011,7 @@ cold pickle and four-worker listener. Seconds and MiB below.
 | Stage 5 | 16.651 | 19.735, 18.445 | 25.422 / 25.431 | 18.051 / 1.551 | 983.37 / 644.74 |
 | Before scalar path | 17.319 | 20.577, 24.795 | 29.489 / 29.207 | 20.632 / 2.427 | 982.40 / 644.42 |
 | Final DB | 16.761 | 25.818, 23.447 | 35.933 / 33.388 | 21.672 / 3.799 | 982.45 / 643.52 |
+| World entities | 18.233 | 18.972, 22.042 | 27.544 / 26.075 | 18.231 / 2.930 | 981.10 / 639.50 |
 
 Before the scalar path both four-worker trials had eight jobs at peak. Terrain waits rose
 from 0.431 to 1.398 s and GC pauses from 1.172 to 1.418 s. The slower
@@ -2964,7 +3020,10 @@ The probe does not instantiate the DB. Preparation and loader changes
 accounted for 3.46 s of the 4.07 s difference between the single boots.
 Final four-worker trials again peaked at eight jobs, with 2.431
 and 1.602 s terrain waits and 1.605 and 1.292 s GC pauses. The
-single final boot spent 25.471 s in preparation and loader alone.
+single final DB boot spent 25.471 s in preparation and loader alone.
+After 2/72 the same phases took 21.161 s. Four-worker terrain waits
+were 0.446 and 1.869 s with 0.948 and 1.200 s in GC. The sub-ms
+decoder trials cannot explain the boot swings.
 Raw admission stayed at 13,979,974 bytes. As in [Stage 2E](#timing-investigation),
 [Stage 3](#js5-matched-costs), [Stage 4](#stage-4-cost-controls) and
 Stage 5, separate variability in untouched work from reader costs.
@@ -3204,7 +3263,8 @@ settings, smithing and emotes. Exercise long defaults and values synthetically.
 ### Database, world entities and music
 
 See [Stage 5A](#db-rows-and-schemas) for the verified DB dispatch,
-bounds, defaults and shared sailing indexes.
+bounds, defaults and shared sailing indexes. See [world entity records](#world-entity-records)
+for the exact file boundary and optional field replay.
 
 - **Retain the [world-entity projection](../../api/cache/world_entity_repository.py).**
   All 14 IDs in 2/72 match `dump.worldentity`. All loaded and

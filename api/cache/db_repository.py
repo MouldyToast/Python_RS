@@ -103,10 +103,6 @@ class _DbBuffer(DefinitionBuffer):
             columns[column_id] = column
         return MappingProxyType(columns)
 
-    def finish(self):
-        if self.offset != len(self.data):
-            raise self.error("trailing bytes")
-
 
 def load_db_row(file_id: int, data: bytes) -> DbRow:
     buffer = _DbBuffer(data, f"DB row {file_id}")

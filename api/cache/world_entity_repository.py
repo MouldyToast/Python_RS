@@ -83,6 +83,7 @@ def load_world_entity_type(file_id: int, data: bytes) -> WorldEntityType:
             pass  # Client flag, no payload or server geometry effect.
         else:
             raise buffer.error(f"unknown opcode {opcode}", buffer.offset - 1)
+    buffer.finish()
     return WorldEntityType(file_id, actions=tuple(actions), **fields)
 
 
@@ -91,8 +92,6 @@ class WorldEntityRepository:
         try:
             index = ArchiveIndex.parse(cache, CONFIG_ARCHIVE)
             files = read_group_files(cache, CONFIG_ARCHIVE, index, WORLD_ENTITY_GROUP)
-            if files.keys() != set(index.group_file_ids[WORLD_ENTITY_GROUP]):
-                raise ValueError("world entity group returned incomplete files")
             definitions = {file_id: load_world_entity_type(file_id, data)
                            for file_id, data in files.items()}
         except ValueError as error:

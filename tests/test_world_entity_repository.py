@@ -44,8 +44,22 @@ class WorldEntityDecoderTests(unittest.TestCase):
         self.assertTrue(entity.is_interactable)
         self.assertEqual(entity.actions, (None,) * 5)
 
+    def test_flag_and_action_replacement(self):
+        # Client flag 28 consumes no payload. Hidden clears, empty stays empty.
+        entity = load_world_entity_type(77, bytes.fromhex(
+            "14 abcd 17 03 18 02 1c 0f 55736500 0f 48694464454e00 10 00 19 ffff 1a 7fff 00"
+        ))
+        self.assertEqual(entity, WorldEntityType(
+            77, is_interactable=True, actions=(None, "", None, None, None), idle_animation_id=65535,
+        ))
+        self.assertEqual(load_world_entity_type(77, bytes.fromhex("1c 00")), WorldEntityType(77))
+
     def test_invalid_records_have_file_and_byte_context(self):
         for encoded, message in (("ff", "byte 0: unknown opcode 255"),
+                                 ("00 01", "byte 1: trailing bytes"),
+                                 ("1c 14 12", "byte 2: unexpected end of file"),
+                                 ("17", "byte 1: unexpected end of file"),
+                                 ("18", "byte 1: unexpected end of file"),
                                  ("04 12", "byte 1: unexpected end of file"),
                                  ("0c 41", "byte 1: unterminated string"),
                                  ("1a 80 00", "byte 1: unexpected end of file"),
@@ -69,6 +83,11 @@ class WorldEntityRepositoryTests(unittest.TestCase):
         self.assertIsNone(repository.get(6))
         with self.assertRaises(TypeError):
             repository.types[6] = WorldEntityType(6)
+
+        # A valid stripe can still contain an invalid second file.
+        groups[2, 72] = container(first + second + b"x" + struct.pack(">iiB", 1, len(second), 1))
+        with self.assertRaisesRegex(ValueError, f"Cache synthetic: World entity 9 at byte {len(second)}: trailing"):
+            WorldEntityRepository(cache)
 
     def test_missing_group_is_not_silently_replaced(self):
         cache = SimpleNamespace(cache_dir=Path("synthetic"), read_group=lambda *_: None)

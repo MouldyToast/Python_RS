@@ -22,6 +22,10 @@ class DefinitionBuffer:
     def error(self, message: str, offset: int | None = None) -> ValueError:
         return ValueError(f"{self.label} at byte {self.offset if offset is None else offset}: {message}")
 
+    def finish(self):
+        if self.offset != len(self.data):
+            raise self.error("trailing bytes")
+
     def string(self) -> str:
         try:
             value, self.offset = read_string(self.data, self.offset)
