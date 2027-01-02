@@ -73,6 +73,82 @@ dependency injection frameworks, Kotlin module layouts, Gradle, code generation,
 database services, `or-cache` and YAML. Obtain approval for a new subsystem
 or top-level package.
 
+## Multi-agent investigation and verification
+
+You are explicitly authorised and encouraged to spawn multiple independent
+sub-agents whenever delegation improves depth, accuracy, coverage, reliability
+or speed. No repeat request is needed. Consider parallel work at the start of
+each substantial task and as dependencies emerge. Use fresh agents in
+successive waves where useful. Keep trivial work local. When prior conclusions
+could bias a review, start with a fresh context and supply only the task,
+applicable rules and authorised evidence. Withhold prior hypotheses and
+other reviewers' findings until independent conclusions are recorded.
+
+Delegate parts of the current responsibility only. All agents follow this
+guide, the selected plan, reference pins, approval boundaries and stopping
+points. The coordinator owns scope, architecture, integration, verification
+and delivery. Only the coordinator may commit or push unless the user
+explicitly authorises otherwise.
+
+### Trace references and establish parity
+
+- For substantial comparisons, assign independent traces of Python_RS and
+  each relevant reference (e.g. TSPS and the revision 243 client). Give
+  investigators the exact revision, commit or archive digest and the question
+  each source can answer. Apply the source priorities below. Separate
+  original client behaviour from RuneLite injections, plugins and extensions.
+- Follow the trace in step 2 through every relevant dependency. Account for
+  initialisation, dispatch, event and tick order, replacement, validation,
+  exceptions, persistence and cleanup. For client-visible paths connect
+  packet producers to decoders, scripts, state and presentation. Trace
+  equivalent callers even when they bypass the expected API.
+- Require reproducible evidence for material claims. Identify the build,
+  files, symbols, signatures and relevant lines or instruction offsets.
+  Record the call chain, conditions, state changes, controls, observed
+  results and limits. Distinguish runtime observations, possible paths in
+  code, inference and unknowns. Keep relevant failures and counterexamples.
+- The coordinator checks decisive evidence directly and resolves conflicting
+  accounts against the authoritative source or a distinguishing test. Agent
+  agreement, names and comments cannot establish behaviour. Identify exact
+  matches, gaps, partial or incorrect behaviour, timing differences,
+  duplication and unverified assumptions. Preserve required behaviour in
+  Python_RS architecture. Justify and disclose any deviation.
+
+### Plan, implement and challenge
+
+- For substantial plans, investigate reusable infrastructure, missing
+  dependencies, migration order, legacy removal, compatibility and risks
+  before settling the design. Define independently verifiable stages with
+  scope, references, prerequisites, affected callers, expected behaviour,
+  checks, completion criteria, open questions and continuation instructions.
+  Have an independent reviewer challenge omissions and assumptions. Resolve
+  material objections before finalising the plan. Planning grants no
+  implementation authority.
+- For difficult or recurring bugs, give fresh investigators the original
+  symptoms and reproduction conditions. Require expected and actual
+  behaviour, the failing path, competing causes, a distinguishing test,
+  the proposed correction and regression risks. Reproduce the failure where
+  practical and establish the cause before editing. Repeat the failing
+  scenario after the fix.
+- Before parallel edits, agree on behaviour, interfaces and ownership.
+  Assign disjoint files where practical and sequence shared edits. Each
+  implementer checks their changes and reports limitations. The coordinator
+  reviews the combined diff, reconciles interfaces and verifies the
+  integrated result against the checks below.
+- For substantial or high-risk changes, use a fresh reviewer outside the
+  implementation team where practical. Have them derive expectations
+  independently before inspecting the solution. Challenge missed callers,
+  boundary cases, state corruption, resource leaks, timing, leftover paths,
+  performance and tests that could pass despite a defect. Require evidence,
+  correct confirmed defects in scope and repeat affected checks.
+
+Coordinate memory, ports, processes and mutable fixtures. Schedule heavy
+suites and benchmarks separately when contention could distort results or
+exhaust resources. Keep temporary investigation tools outside production
+code. Reconcile all findings before delivery. Report material investigations,
+reference differences, review findings, corrections and remaining uncertainty
+with the verification results. Passing tests alone cannot establish parity.
+
 ## Gameplay review for every item affecting gameplay
 
 Before editing, trace both callers of the shared operation and gameplay that
