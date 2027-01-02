@@ -286,9 +286,9 @@ class SailingBoardingTests(unittest.TestCase):
         social = get_social(self.owner)
         social.private_filter = 1
         self.assertFalse(is_visible_to(self.owner, self.guest))
-        social.friends["gUeSt"] = True
+        social.friends.add("gUeSt")
         self.assertTrue(is_visible_to(self.owner, self.guest))
-        social.ignores["Guest"] = True
+        social.ignores.add("Guest")
         self.assertFalse(is_visible_to(self.owner, self.guest))
         packet, payload = resume_namedialog("Owner")
         self.assertEqual(packet, ClientProt.RESUME_P_NAMEDIALOG)

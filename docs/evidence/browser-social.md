@@ -315,3 +315,34 @@ listener installation, which does not establish friend event dispatch. The JVM a
 above add actual Huffman and routing evidence. Full suites, uninterrupted
 four-login discovery, native GUI, real world hopping, hardware, successful
 browser PM delivery and long-duration stale-account tests remain unverified.
+
+## Implementation controls
+
+Use the inputs above, both cache variables and Chromium 149. Repeat the
+focused baseline with the identity and social fixtures, then run
+`python -m tools.verify --full` per responsibility. Use disposable save
+directories, a loopback server, real packed Huffman and separate native
+connections. Tap NativeClientR243.receive before browser filtering. Browser
+results here use Playwright and WebGL. Native evidence combines original
+JVM calls and real protocol sessions, without manual desktop GUI sign-off.
+
+### Identity
+
+Replay the injected name vectors in [Python](../../tests/test_social_identity.py)
+and [JS](../../tests/test_web_social.mjs). Alice and Cara list Bob-J, Bob-J
+lists Cara. Adding Bób J then Bob_J gave Alice one row. A PM to bob_j
+produced one 69 and one 6. Admit Bob_J as a distinct account. Repeating
+the send while both were connected and after the second left gave 119
+without either 69. Alice's next login restored Bob-J. Also replay a cold
+repository scan with both owners. In two rendered pages with prefetch disabled and two reported cores, compare accents,
+NBSP, #[], icon and length vectors. Send to Dora_M and Evan and check
+69 at each native gateway. This does not test browser PM display.
+
+Unchanged ASCII Bob-J online add and offline login payloads are 30 and
+13 bytes respectively. CPython 3.12, best of three 5,000-lookup batches
+on the last row including key conversion, old scan versus index in µs,
+one name 0.412 → 0.823, 400 names 12.967 → 0.963. At 400 rows the index
+and saved references cost about 35.6 KB excluding source strings. The
+startup index retains keys, never sessions. No new tick callback, queue
+or redraw. The existing gateway pair of tuples and minimap set remain
+until native list consumption.

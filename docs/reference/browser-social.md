@@ -15,11 +15,15 @@ ineligible clients. A missing chat line on screen says nothing about disclosure 
    `session_login` (high priority), `session_engine_login` (after `fully_ready`)
    and `session_logout`, registers six messages and `SocialPersistence`. It is discovered
    as an API plugin. There is no separate native-only contact service.
-2. [SocialState](../../api/social/social.py) belongs to the session. Ordered dictionaries
-   contain display strings mapped to True, with no stable user ID, alias, rank, note,
-   expiry or last-world field. `AccountSavingService` merges nonempty `social.friends`
-   and `social.ignores` arrays through `save_all`. Loading inserts keys without validation.
-   Both empty omits the segment. `private_filter` defaults to 0 and is never serialized.
+2. [SocialState](../../api/social/social.py) belongs to the session.
+   [Contacts](../../api/social/identity.py) indexes the first usable spelling
+   of each key, up to 400 rows. It retains the ordered source entries,
+   including duplicates and malformed data, separately from the usable
+   index. A deliberate delete removes equivalent valid entries. The
+   persistence segment preserves unknown fields, retaining malformed containers
+   under unresolved keys. The server has no historical display-name source.
+   Never derive a previous name from a login alias.
+   Empty state omits the segment. `private_filter` defaults to 0 and is never serialized.
    Public and trade are echoed without storage here. Distinguish the later
    `apply_varps` pass over the login baseline from social persistence.
 3. [PlayerInputProcess](../../engine/process/player_input_process.py) handles the login gate
@@ -182,9 +186,9 @@ is a search aid. The live system is `MayaAnimationCurveLoadWorker.friendSystem`
   UTF-16 length **before** removing disallowed characters. Ordinary `abr.ao`
   allows 1–12. Fold internal separators to underscore, allowed accents to base
   letters, ß to b, preserve # and square brackets. No output means invalid.
-  [SocialSort](../../web/rs/cs2/SocialSort.js) drops the three special characters.
+  [SocialSort](../../web/rs/cs2/SocialSort.js) preserves the three special characters.
   `PlayerType.stripModIcon` (`iz.hr(Ljava/lang/String;I)Ljava/lang/String;`)
-  strips a recognized leading icon in tests, versus the JS numeric regex.
+  strips a recognized leading icon, as does the browser.
   The injected `MessageNode.onSet` hook additionally uses the suffix after the last
   closing tag. Keep display text separate from identity and never trust a client crown.
 - `Nameable.setUsernames` (`sl.bk(Labj;Labj;I)V`) keeps current `sl.at` and
@@ -193,11 +197,16 @@ is a search aid. The live system is `MayaAnimationCurveLoadWorker.friendSystem`
   current key, optionally merges an old current row if flagged, removes an overlapping
   old row or reuses it, reindexes and displaces a conflicting previous alias.
   `removeByUsername` (`sb.yn(Lsb;Labj;S)Z`) requires a current key.
-  Server `lower()` lookup, `casefold()` visibility and filesystem
-  [account_key](../../api/account/character/character_repository.py) differ.
-  Accounts may use 1–20 browser login characters. A hyphen is significant to a
-  save key but equivalent to a space socially. An ambiguous match cannot select
-  the first account. Never silently rename files or merge saves.
+  The server and browser use the same comparison keys. Server account
+  routing also requires a display-safe spelling (up to 12 permitted characters).
+  [CharacterRepository.saved_usernames](../../api/account/character/character_repository.py)
+  supplies the startup index. Check each saved username against its file
+  key and fall back to the filename if unavailable. SocialPlugin registers
+  admitted spellings in the same world-local index. One clean spelling
+  associated with different account keys stays unavailable even when one
+  owner logs out. No account files are merged or renamed. A 13–20 character
+  browser login still works and never routes to a truncated social name.
+  Membership tests recognize previous names in supplied client rows.
 - `FriendSystem.markAsLoading` (`bp.af(I)V`) moves 0 → 1, including 2 → 1 on
   refresh. `readUpdate` (`bp.au(Lze;IB)V`) calls `FriendContainer.decode`
   (`rq.ap(Lze;II)V`), then sets state 2 and invalidates player, message and
@@ -391,10 +400,10 @@ matter. A database or separate service is unnecessary for this local server.
 | Decision | TSPS | Pinned OpenRune | Python_RS and conclusion |
 |---|---|---|---|
 | Login and presence | `sendSnapshot` projects visibility, `restorePanel`/`showPanel` restore 429/432 via 6516 | `CentralSocialClientPackets.kt` writes 74/66/29/121 with previous display names, real worlds and later presence | Initial zero worlds then unconditional reveals, even for hidden players. Compute per-viewer initial world and changed edges only |
-| Names and list edits | `handleRelationAction` resolves `typedAccount`. Relations validate and use fixed 200/100 | `FriendListAddHandler`, `FriendListDeleteHandler` and ignore equivalents call central. `CentralSocialMessages.kt` includes missing, self, duplicate, full and privacy failures | Lowercase duplicates silently ignored, unrestricted self/conflict/nonexistent, flat 400 each, misses silent. Validate independently of the UI. Use actual account membership. Current 400 matches the login flag, not both modes |
+| Names and list edits | `handleRelationAction` resolves `typedAccount`. Relations validate and use fixed 200/100 | `FriendListAddHandler`, `FriendListDeleteHandler` and ignore equivalents call central. `CentralSocialMessages.kt` includes missing, self, duplicate, full and privacy failures | Clean-key duplicates and self rejected, conflict/nonexistent still possible, flat 400 each, misses silent. Validate independently of the UI. Use actual account membership. Current 400 matches the login flag, not both modes |
 | Ignore refresh | Complete projected lists | Successful ignore deletion requests a full social snapshot including 29 | `_send_full_ignore_snapshot` emits 74/121 alone. Use an incremental row and explicit removal, or a complete ready sequence with deletion reconciliation |
 | Filters | `setChatFilters` updates modes, 13674 and affected viewers | `SetChatFilterSettingsHandler` awaits success then echoes 21/66. Blank and failed requests are distinct | Browser checks integer ranges 0–4/0–2/0–2, native accepts arbitrary bytes. No social save of modes or watcher refresh. Restore before scripts and publish the effective setting once |
-| PM eligibility | `handlePrivateMessage` requires sender lists target. `canReceivePrivateMessageFrom` requires target visibility and no ignore. Offline-style denial. Off sender changed to Friends | `MessagePrivateHandler` trims to 255, passes sender crown. Service ignores blank input. Only Ok echoes. Ignored produces nothing, Failed uses social feedback | No sender-list, self or target-mode gate. Exact lowercased target ignore suppresses 69 but sends 6. Missing recipient gets 119. Reject forbidden delivery before constructing 69. A service result named Ignored does not prove a particular ignore-list policy |
+| PM eligibility | `handlePrivateMessage` requires sender lists target. `canReceivePrivateMessageFrom` requires target visibility and no ignore. Offline-style denial. Off sender changed to Friends | `MessagePrivateHandler` trims to 255, passes sender crown. Service ignores blank input. Only Ok echoes. Ignored produces nothing, Failed uses social feedback | No sender-list, self or target-mode gate. Canonical target ignore suppresses 69 but sends 6. Missing recipient gets 119. Reject forbidden delivery before constructing 69. A service result named Ignored does not prove a particular ignore-list policy |
 | PM content | `deliverPrivateMessage` normalizes server-side with 160 limit, custom 3/6, no native duplicate key | `writeCentralPrivateMessage`, hour-seeded atomic counter and server-supplied crown | Python starts a process-global counter at 0, increments modulo 24 bits, skips internal 0 then adds world modulo 24 bits. First wire value 2 on world 1. No session persistence. Crown always 0. Inspect reconnect, wrap and simultaneous worlds before changing allocation. Native client owns decoding and normalization |
 | Public and trade | Separate public recipient tests and trade settings | Filter handler transports all three preferences | Public is ordinary observer-mask traffic with client display and ignore checks. Trade filter affects packed history. No evidence that mode 49 alone enforces all gameplay trade requests. Do not conflate private eligibility with either |
 
@@ -415,7 +424,6 @@ The only production users found for `is_visible_to` are the two checks in
 [sailing boarding](../../content/skills/sailing/sailing_gangplank.py).
 They exclude ignored viewers. TSPS `isVisibleTo` uses mode and friendship
 alone for presence. Python's login, add and logout paths currently bypass
-both policies. Preserve boarding behaviour. Treat ignored presence,
-whether sender-list membership is a server requirement, denial vs silent
-echo, account alias migration and restart semantics as explicit policy
-decisions wherever the available evidence is insufficient.
+both policies. The project owner selected sender-list membership,
+offline-style rejection for ignored PMs and mode-based presence independent
+of ignore. Keep the separate boarding restriction. These are explicit server decisions.

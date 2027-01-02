@@ -23,7 +23,7 @@ fold(" _- ", "_");
  * name (empty or longer than 12 characters).
  */
 export function cleanPlayerName(name) {
-    if (name == null) return null;
+    if (typeof name !== "string") return null;
     let start = 0;
     let end = name.length;
     while (start < end && isNameSeparator(name[start])) start++;
@@ -35,7 +35,7 @@ export function cleanPlayerName(name) {
         const ch = name[i];
         const mapped = NAME_LETTERS.get(ch);
         if (mapped !== undefined) out += mapped;
-        else if (/[0-9A-Za-z]/.test(ch)) out += ch.toLowerCase();
+        else if (/[0-9A-Za-z#\[\]]/.test(ch)) out += ch.toLowerCase();
         // Any other character is not part of a name and is dropped.
     }
     return out.length === 0 ? null : out;
@@ -43,12 +43,12 @@ export function cleanPlayerName(name) {
 
 /** Removes a leading rank icon tag (`<img=N>`) from a name as chat shows it. */
 export function stripNameIcon(name) {
-    const match = /^<img=\d+>/.exec(name);
+    const match = /^<img=(?:[0123]|10|22|4[1-9]|52|55|56)>/.exec(name);
     return match ? name.substring(match[0].length) : name;
 }
 
 export function listHasPlayer(list, name) {
     if (!list?.length || !name) return false;
     const clean = cleanPlayerName(stripNameIcon(name));
-    return clean !== null && list.some(entry => cleanPlayerName(entry.name) === clean);
+    return clean !== null && list.some(entry => cleanPlayerName(entry.name) === clean || cleanPlayerName(entry.previousName) === clean);
 }

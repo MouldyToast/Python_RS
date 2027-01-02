@@ -12,6 +12,10 @@ outside the repository and separate from the runtime game cache.
 The [interface guide](../docs/reference/webgl-interfaces.md) traces
 login, widget loading, CS2, input validation and keyboard ownership. See the [interface plan](../docs/plans/webgl-interfaces.md) for open routes.
 
+The [social reference](../docs/reference/browser-social.md) covers revision
+243 name comparison, list data and presence. The [social plan](../docs/plans/browser-social.md)
+owns private messaging and contacts. Preserve packed chat and actor ordering.
+
 ## Run locally
 
 Run the browser launcher from the Python_RS repository root, alongside `main.py`. Follow the [cache setup instructions](../README.md#game-cache) first.

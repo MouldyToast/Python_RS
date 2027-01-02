@@ -4,7 +4,7 @@ This plan owns contacts, presence, private messages and their integration
 with chat, settings and the minimap on `rev243_pure_python`. The
 [interface plan](webgl-interfaces.md) retains general input, Account,
 channels and unrelated tabs. Its checkpoint and the cache migration are
-independent. **No implementation has started.**
+independent. **Stage 1 is active.**
 
 - [x] **Stage 0 · Investigation · High.** Traced `SocialPlugin.startup`
   through both clients. The [native replay](../evidence/browser-social.md#injected-controls)
@@ -13,14 +13,13 @@ independent. **No implementation has started.**
 
 ## Current checkpoint
 
-**Next when authorized — Stage 1A.** Read [api/social/social.py](../../api/social/social.py)
-in full starting at `SocialPlugin.startup`. Map `get_social`, load, lookup,
-both lists, watcher comparisons, PM lookup, boarding and save back to
-account identity. Compare `Username.cleanName` (`aar.at`), `NameableContainer`
-(`sb`), TSPS `typedAccount` and `PlayerRelations` and OpenRune
-`CentralSocialService`. Start with conflicting login keys and the injected
-name vectors. Before edits, record the working map, policy evidence and
-ordered changes here. No automatic save merges.
+**1B · Server authorization.** Start with handle_message_private in
+api/social/social.py. Require the sender to list the target. An ignored
+sender gets the offline response without an echo. Check 49, the saved
+varp behind 13674, 21/66 and packed 924 before and after login. Verify
+against the injected client, TSPS and OpenRune with both gateways. In
+1C keep presence mode-based even for ignored viewers and retain the
+separate boarding restriction. Browser PM composition remains later.
 
 The [reference](../reference/browser-social.md) supplies raw owners, descriptors,
 packet fields, existing callers and comparator rules for every item below.
@@ -36,7 +35,7 @@ working browser sender would expose both failures to another client.
 |---|---|
 | Ordinary public type 0 | Verified within overhead A–C scope. Keep observer selection, allocation, history, timing, projection, effects, filters, clipping and reuse |
 | Native lists, PM and persistence | Working basic framing, delivery, echo, offline response, list save and restore. Partial validation, single-world presence, no previous names produced |
-| Server authority | Incorrect. Off and nonfriend delivery, hidden presence, unsaved modes, inconsistent identities, unvalidated mutations, incomplete ignore refresh. Both clients affected |
+| Server authority | Incorrect. Off and nonfriend delivery, hidden presence, unsaved modes, incomplete validation, incomplete ignore refresh. Both clients affected |
 | Browser contacts | Partial change-only `chatContacts` for public/history. Duplicated access via disconnected VM fields. 3600 is a zero fallback. Native 74/29/121 discarded |
 | Friends and ignores | 429 mounts and prompts open. Valid rows, readiness, notifications, sort, friend transmit, switch receiver and mutations unavailable. 432 and row scripts exist behind missing dependencies |
 | Private history | Generic storage, script layout, colours, split and feedback exist. 69/6 dropped. No private decoder, duplicate ring, arrival or authoritative echo integration |
@@ -126,17 +125,10 @@ single-world test cannot close a multiworld claim.
 `FriendsChatManager`, `OsrsClient` subscriptions and OpenRune social handlers
 and `CentralSocialClientPackets`. Use 162/429/432 and 925/123/127 as readers.
 
-- [ ] **1A · Identity and account lifetime.** Start at `api/social/social.py`
-  `SocialPlugin.startup` as above. Resolve current and previous names,
-  own name, valid display and canonical keys consistently in add/delete,
-  ignore, PM, presence and `is_visible_to`. Preserve save keys and displayed
-  spelling. Replace ad hoc lower/casefold scans, migrate JS
-  `web/rs/cs2/SocialSort.js` `cleanPlayerName` and equivalent consumers.
-  Test identical and conflicting aliases, accents, #[], NBSP, icon prefixes,
-  12/13 characters, 20-character logins, corrupt legacy entries and reconnect.
-  Reject ambiguous delivery, retain unresolved save data and document any
-  required owner decision. Stop when both clients agree on keys and no
-  lookup can route to the wrong account.
+- [x] **1A · Identity and account lifetime.** SocialNames and Contacts replace
+  case scans without changing file keys. Native collision and reconnect
+  probes and WebGL name vectors agree. Ambiguous owners remain unavailable.
+  The server has no previous-name source. Preserve supplied client aliases.
 - [ ] **1B · Server authorization and preference round trip.** Start at
   `api/social/social.py` `handle_message_private`. Trace `is_visible_to`,
   `handle_set_chatfiltersettings`, `SocialPersistence`, login varps, 113,
@@ -146,13 +138,13 @@ and `CentralSocialClientPackets`. Use 162/429/432 and 925/123/127 as readers.
   sends, contradictory defaults and routine cleartext PM logging. Compare
   27/69/6/119 for On, Friends both directions, Off, ignored, self, offline,
   unknown, malformed and blank. Verify no prohibited bytes reach the
-  recipient and 924/relogin never relaxes Off. Resolve sender-list and
-  ignored-echo policy explicitly before changing either. Failed writes must
+  recipient and 924/relogin never relaxes Off. Enforce the confirmed sender-list
+  and offline-style ignore policy. Failed writes must
   not leave a permissive fallback. Stop before presence publication.
 - [ ] **1C · Presence and list protocol.** Start at `api/social/social.py`
   `send_social_login`. Migrate add, delete, mode, ignore, both login
   directions and logout to consistent per-viewer visibility. Preserve
-  boarding semantics and decide ignored presence with evidence. Replace
+  boarding restrictions and apply mode-based presence despite ignore. Replace
   unconditional world broadcasts, fabricated initial offline changes and
   `_send_full_ignore_snapshot`. Use `net/social_codecs.py` `friends` and
   `ignores`, authoritative 74/66/29/121 login, delta 29 and incremental
@@ -388,9 +380,9 @@ and `closeSession`. Follow `resetSession`, `resetWidgetSession`, native
 ## Stage 1 continuation prompt
 
 ```text
-Implement Stage 1 only of docs/plans/browser-social.md on rev243_pure_python.
-Follow AGENTS.md independently for 1A–1D. Start with api/social/social.py
-SocialPlugin.startup and the linked evidence. Preserve concurrent changes,
+Continue Stage 1 only of docs/plans/browser-social.md on rev243_pure_python.
+Follow AGENTS.md independently for 1B–1D. Start with api/social/social.py
+handle_message_private and the linked evidence. Preserve concurrent changes,
 overhead A–C and the complete revision-matched osrs-dumps symbolic tree
 including aliases, ID mappings and metadata under 7ef6e808. Verify both
 clients, full suites, four logins and live multi-account controls. Update

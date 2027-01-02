@@ -1,3 +1,4 @@
+import { cleanPlayerName, stripNameIcon } from "../../../rs/cs2/SocialSort.js";
 import { spriteMaskRows } from "./widgetDrawRules.js";
 import { hintArrow, hintArrowTileOffset, isHintArrowBlinkOn } from "../../../game/HintArrow.js";
 import { npcActorId } from "../../../game/ecs/NpcEcs.js";
@@ -186,14 +187,19 @@ function drawMinimapDots(client, view, minimap, textures) {
     const localTeam = minimapTeam(view.local, loader);
     const context = client.cs2Vm?.context;
     const name = actor => actor.name?.replace(/<[^>]*>/g, "").trim().toLowerCase();
-    const friends = new Set(context?.friendList?.map(name));
+    const friends = new Set();
+    for (const row of context?.friendList ?? []) {
+        friends.add(cleanPlayerName(row.name));
+        if (row.previousName) friends.add(cleanPlayerName(row.previousName));
+    }
     const friendsChat = new Set(context?.clanMembers?.map(name));
     const clan = new Set([...(context?.clanSettings?.memberNames ?? []), ...(context?.clanChannel?.userNames ?? [])]
         .map(value => name({name: value})));
     function playerDot(player, deck) {
         const {x, z} = actorPosition(player, now, playerFraction);
         const username = name(player);
-        const frame = username && friends.has(username) ? 3 :
+        const friendKey = cleanPlayerName(stripNameIcon(player.name ?? ""));
+        const frame = friendKey && friends.has(friendKey) ? 3 :
             localTeam && localTeam === minimapTeam(player, loader) ? 4 :
             username && friendsChat.has(username) ? 5 : username && clan.has(username) ? 6 : 2;
         if (deck) {

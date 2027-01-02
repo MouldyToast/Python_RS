@@ -56,7 +56,7 @@ class SocialPackets(TestCase):
                 ("Bob", (69, -2), b"A\0\0\1\0\0\2\0hi"),
                 ("A", (6, -2), b"Bob\0hi"),
             ])
-            social.get_social(self.target).ignores["a"] = True
+            social.get_social(self.target).ignores.add("a")
             self.send(27, b"Bob\0two")
             self.assertEqual(self.sent[2:], [("A", (6, -2), b"Bob\0two")])
             with self.assertLogs("rsprox.social", "WARNING"):

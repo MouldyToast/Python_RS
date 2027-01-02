@@ -21,6 +21,7 @@ Packet layouts and bindings live in net.social_codecs and net.protocol.
 
 import logging
 
+from api.social.identity import Contacts, SocialNames, display_key
 from net import social_codecs as wire
 from net.protocol import register_social_handler
 from api.player_output.output import _send
@@ -45,11 +46,13 @@ OSRS_PLATFORM = 8             # desktop client
 
 class SocialState:
     """In-memory friend/ignore lists for one session."""
-    __slots__ = ("friends", "ignores", "private_filter")
+    __slots__ = ("friends", "ignores", "private_filter", "names", "legacy")
 
     def __init__(self):
-        self.friends: dict[str, bool] = {}   # name → True (stored)
-        self.ignores: dict[str, bool] = {}   # name → True (stored)
+        self.friends = Contacts()
+        self.ignores = Contacts()
+        self.legacy = {}
+        self.names = None
         self.private_filter: int = 0         # 0=on, 1=friends, 2=off
 
 
@@ -108,48 +111,49 @@ def send_social_login(session, send):
          else "UPDATE_IGNORELIST(empty)")
 
 
-def _find_session_by_name(players_dict, name: str):
-    """Look up a session by username (case-insensitive).
-    players_dict is GameServer._players: dict[int, PlayerSession]."""
-    target = name.lower()
-    for sess in players_dict.values():
-        if getattr(sess, "fully_ready", False) and \
-           getattr(sess, "username", "").lower() == target:
-            return sess
+def _owner_key(session):
+    key = display_key(session.username)
+    names = get_social(session).names
+    return None if names and names.ambiguous(key) else key
+
+
+def _find_session_by_name(players_dict, name):
+    key = display_key(name)
+    if key is None:
+        return None
+    match = None
+    for player in players_dict.values():
+        if display_key(player.username) != key:
+            continue
+        if match is not None or _owner_key(player) is None:
+            return None
+        match = player
+    if match and match.fully_ready and getattr(match, "logged_in", True):
+        return match
     return None
 
 
 def is_visible_to(target, viewer):
     social = get_social(target)
-    viewer_name = viewer.username.casefold()
-    if any(name.casefold() == viewer_name for name in social.ignores):
+    key = _owner_key(viewer)
+    if key is None or _owner_key(target) is None or social.ignores.has(key):
         return False
     return social.private_filter == 0 or (
-        social.private_filter == 1 and any(name.casefold() == viewer_name for name in social.friends)
+        social.private_filter == 1 and social.friends.has(key)
     )
 
 
 def notify_friends_login(session, players_dict):
-    """When `session` logs in, send an online UPDATE_FRIENDLIST to
-    every other player who has `session.username` on their friend
-    list. Also send online status of already-connected friends to
-    this session."""
-    my_name = session.username
-    my_social = get_social(session)
-
+    key = _owner_key(session)
+    if key is None:
+        return
     for other in players_dict.values():
-        if other is session or not getattr(other, "fully_ready", False):
+        if other is session or not other.fully_ready or _owner_key(other) is None:
             continue
-        other_social = get_social(other)
-
-        # Other has me as a friend → tell them I'm online
-        if my_name.lower() in (k.lower() for k in other_social.friends):
-            _send_friend_presence(other, my_name, world_id=WORLD_ID)
-
-        # I have them as a friend → tell me they're online
-        other_name = other.username
-        if other_name.lower() in (k.lower() for k in my_social.friends):
-            _send_friend_presence(session, other_name, world_id=WORLD_ID)
+        if get_social(other).friends.has(key):
+            _send_friend_presence(other, session.username, WORLD_ID)
+        if get_social(session).friends.has(_owner_key(other)):
+            _send_friend_presence(session, other.username, WORLD_ID)
 
 
 def _send_friend_presence(session, friend_name: str, world_id: int):
@@ -162,78 +166,41 @@ def _send_friend_presence(session, friend_name: str, world_id: int):
 #  Client→Server handlers
 # ===================================================================
 
-def handle_friendlist_add(session, name, players_dict):
-    """FRIENDLIST_ADD (88, VAR_BYTE) — gjstr(name).
-    Mirrors OpenRune FriendListAddHandler."""
-    if not name:
-        return
-    social = get_social(session)
-    if name.lower() in (k.lower() for k in social.friends):
-        logger.info(f"[{session.username}] friend add: {name!r} (already exists)")
-        return
-    if len(social.friends) >= 400:
-        _send_social_message(session, "Your friend list is full.")
-        return
-    social.friends[name] = True
-    logger.info(f"[{session.username}] friend add: {name!r}")
+def _add_contact(session, name, contacts, label):
+    key = display_key(name)
+    names = get_social(session).names
+    if not key or key == display_key(session.username) or (names and names.ambiguous(key)):
+        return False
+    if contacts.has(key):
+        return False
+    if len(contacts) >= 400:
+        _send_social_message(session, f"Your {label} list is full.")
+        return False
+    return contacts.add(name)
 
-    # Check if the friend is currently online
+
+def handle_friendlist_add(session, name, players_dict):
     target = _find_session_by_name(players_dict, name)
-    world = WORLD_ID if target is not None else 0
-    _send(session, *wire.friends([name], world, WORLD_NAME, OSRS_PLATFORM, added=True),
-          f"FRIENDLIST_ADD({name})")
+    if target:
+        name = target.username
+    if _add_contact(session, name, get_social(session).friends, "friend"):
+        world = WORLD_ID if target else 0
+        _send(session, *wire.friends([name], world, WORLD_NAME, OSRS_PLATFORM, added=True),
+              "FRIENDLIST_ADD")
 
 
 def handle_friendlist_del(session, name, players_dict):
-    """FRIENDLIST_DEL (70, VAR_BYTE) — gjstr(name).
-    Mirrors OpenRune FriendListDeleteHandler."""
-    if not name:
-        return
-    social = get_social(session)
-    to_remove = None
-    for k in social.friends:
-        if k.lower() == name.lower():
-            to_remove = k
-            break
-    if to_remove is not None:
-        del social.friends[to_remove]
-    logger.info(f"[{session.username}] friend del: {name!r}")
+    get_social(session).friends.remove(name)
 
 
 def handle_ignorelist_add(session, name, players_dict):
-    """IGNORELIST_ADD (48, VAR_BYTE) — gjstr(name).
-    Mirrors OpenRune IgnoreListAddHandler."""
-    if not name:
-        return
-    social = get_social(session)
-    if name.lower() in (k.lower() for k in social.ignores):
-        logger.info(f"[{session.username}] ignore add: {name!r} (already exists)")
-        return
-    if len(social.ignores) >= 400:
-        _send_social_message(session, "Your ignore list is full.")
-        return
-    social.ignores[name] = True
-    logger.info(f"[{session.username}] ignore add: {name!r}")
-
-    # Send the full updated ignore list back (OpenRune re-sends the
-    # snapshot after an ignore add)
-    _send_full_ignore_snapshot(session)
+    target = _find_session_by_name(players_dict, name)
+    if _add_contact(session, target.username if target else name, get_social(session).ignores, "ignore"):
+        _send_full_ignore_snapshot(session)
 
 
 def handle_ignorelist_del(session, name, players_dict):
-    """IGNORELIST_DEL (89, VAR_BYTE) — gjstr(name).
-    Mirrors OpenRune IgnoreListDeleteHandler."""
-    if not name:
-        return
-    social = get_social(session)
-    to_remove = None
-    for k in social.ignores:
-        if k.lower() == name.lower():
-            to_remove = k
-            break
-    if to_remove is not None:
-        del social.ignores[to_remove]
-    logger.info(f"[{session.username}] ignore del: {name!r}")
+    get_social(session).ignores.remove(name)
     _send_full_ignore_snapshot(session)
 
 
@@ -254,13 +221,13 @@ def handle_message_private(session, message, players_dict):
 
     # Find the target session
     target = _find_session_by_name(players_dict, name)
-    if target is None:
+    if target is None or _owner_key(session) is None:
         _send_social_message(session, "That player is not online.")
         return
 
     # Check if the target has us on their ignore list
     target_social = get_social(target)
-    if session.username.lower() in (k.lower() for k in target_social.ignores):
+    if target_social.ignores.has(_owner_key(session)):
         # Silently drop — sender still gets echo (OpenRune behavior)
         _send_pm_echo(session, name, text, codec)
         return
@@ -321,18 +288,21 @@ class SocialPersistence(PersistenceSegment):
         social = getattr(session, "_social", None)
         if social is None:
             return None
-        friends = list(social.friends.keys())
-        ignores = list(social.ignores.keys())
-        if not friends and not ignores:
-            return None
-        return {"friends": friends, "ignores": ignores}
+        data = social.legacy.copy()
+        friends, ignores = social.friends.saved(), social.ignores.saved()
+        if friends or ignores:
+            data.update(friends=friends, ignores=ignores)
+        return data or None
 
     def load(self, session, data):
         social = get_social(session)
-        for name in data.get("friends", []):
-            social.friends[name] = True
-        for name in data.get("ignores", []):
-            social.ignores[name] = True
+        social.legacy = dict(data) if isinstance(data, dict) else {"unresolved": data}
+        for field in ("friends", "ignores"):
+            entries = social.legacy.pop(field, [])
+            if not isinstance(entries, list):
+                social.legacy["unresolved_" + field] = entries
+                entries = []
+            setattr(social, field, Contacts(entries))
 
 
 class SocialPlugin(PluginScript):
@@ -343,6 +313,11 @@ class SocialPlugin(PluginScript):
 
     def startup(self, bus, server):
         self.server = server
+        self.names = SocialNames()
+        repository = getattr(server, "character_repository", None)
+        if repository is not None:
+            for name in repository.saved_usernames():
+                self.names.register(name)
         # Lifecycle hooks
         bus.subscribe_unbound("session_login", self._on_session_login)
         bus.subscribe_unbound("session_engine_login",
@@ -362,6 +337,8 @@ class SocialPlugin(PluginScript):
         server.persistence_registry.register(SocialPersistence())
 
     def _on_session_login(self, session, send):
+        self.names.register(session.username)
+        get_social(session).names = self.names
         send_social_login(session, send)
 
     def _on_engine_login(self, session, players):
@@ -369,10 +346,11 @@ class SocialPlugin(PluginScript):
 
     def _on_logout(self, session, players):
         name = session.username
+        key = _owner_key(session)
         for other in players.values():
             if other is session or not other.fully_ready or not other.logged_in:
                 continue
-            if not any(friend.lower() == name.lower() for friend in get_social(other).friends):
+            if not get_social(other).friends.has(key):
                 continue
             try:
                 _send_friend_presence(other, name, world_id=0)

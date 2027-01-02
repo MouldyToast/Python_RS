@@ -22,6 +22,26 @@ class CharacterRepository:
     def _path(self, username):
         return os.path.join(self.save_dir, account_key(username) + ".json")
 
+    def saved_usernames(self):
+        """Read display spellings once at world startup, without loading character state."""
+        if not os.path.isdir(self.save_dir):
+            return
+        with os.scandir(self.save_dir) as entries:
+            for entry in entries:
+                if not entry.name.endswith(".json") or not entry.is_file():
+                    continue
+                key = entry.name[:-5]
+                try:
+                    with open(entry.path, encoding="utf-8") as file:
+                        data = json.load(file)
+                    name = data.get("username") if isinstance(data, dict) else None
+                    if isinstance(name, str) and account_key(name) == key:
+                        yield name
+                        continue
+                except (OSError, ValueError):
+                    pass
+                yield key
+
     def exists(self, username):
         return os.path.exists(self._path(username))
 

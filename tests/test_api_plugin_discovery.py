@@ -78,6 +78,6 @@ class ApiPluginDiscoveryTest(unittest.TestCase):
         ):
             self.assertIsNotNone(server.packet_registry.get(packet[0]))
 
-        get_social(session).friends["Bob"] = True
+        get_social(session).friends.add("Bob")
         self.assertEqual(server.persistence_registry.save_all(session),
                          {"social": {"friends": ["Bob"], "ignores": []}})

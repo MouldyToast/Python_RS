@@ -125,7 +125,7 @@ class LogoutFailures(unittest.TestCase):
                                  magic_spell_registry=Mock(combat_spells=lambda: []))
         SocialPlugin().startup(self.bus, server)
         for friend in (broken, healthy):
-            get_social(friend).friends[player.username] = True
+            get_social(friend).friends.add(player.username)
         broken.writer.write.side_effect = BrokenPipeError()
         self.bus.subscribe_unbound("session_logout", Mock(side_effect=ValueError("listener")))
         player.combat = CombatState()
