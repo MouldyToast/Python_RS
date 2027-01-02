@@ -1,7 +1,7 @@
 # Browser entry evidence for revision 243
 
 Use with the [chronological comparison](../reference/browser-entry.md) and
-[open investigation](../plans/browser-entry.md). These are bounded checks,
+[roadmap](../plans/browser-entry.md). These are bounded checks,
 not visual acceptance or performance measurements.
 
 ## Provenance
@@ -71,14 +71,14 @@ are needed for these calls.
 
 | Reference | Injected evidence and boundary |
 |---|---|
-| E1 Engine | Client.init BCI 628 opens cache. 723–735 passes 765, **503**, 243, 1 and guard 114 to startThread. The named height 1380216496 is wrong. The acb.at factors 644387507 and 1906994299 multiply to 1 modulo 2³². GameEngine.run 35/39/98/122/138/146 initializes canvas and setup, waits, ticks, conditionally draws and posts. |
+| E1 Engine | GameEngine.initialize at 8 dispatches to the client override (client.acz). BCI 628 calls cache setup. 723–735 passes 765, 503, 243, 1 and guard 43 to startThread. See [dispatch](#native-entry-and-exit-dispatch). The acb.at factors 644387507 and 1906994299 multiply to 1 modulo 2³². GameEngine.run 35/39/98/122/138/146 initializes canvas and setup, waits, ticks, conditionally draws and posts. |
 | E2 Progress | Client.doCycle calls JS5 at 66, stages at 515/556, map poll at 524, logged-in cycle at 434. Client.draw 200 calls drawInitial, 299/446/575/743 drawTitle, 753 drawLoggedIn. Archive.loadAllLocalInternal 135 queues disk reads. JagNetThread.processNetwork 1954 calls Archive.write. Check group trailer handling at direct/vv.java in rd. |
 | E3 Preparation | Client.runLoadingStages 223/256 contain 53/36, 505 decodes defaults, 2349 contains 65. 2717–2757 constructs the 104×104 view, 512² sprite and calls far clip then visibility. 3320 initializes map elements. 3962/4053 load model data. 4090/4128 use 13/14. 4344/4353/4375 use 20, 128 and palette construction. 5249 initializes the overview. 5316/5325 change state and login step on beta. |
 | E4 Title | TitleScreenRenderer.drawTitle 3 calls the injected wide background, 106 draws selector. Login.loginScreen 67/78/133 dispatch input, retrieve selection and set world. 791/809 check readiness and layout. 1222 tests warning, 1274/1401/1518 route migration. 2017/2889/3857/4397 are state calls. Verify Login.promptCredentials alongside resetLoginScreen and the response dispatcher. |
 | E5 Selector | WorldSelectController readiness wf.sv 24 and 65 loads assets and list, wo.ac 2/116 requests then sorts. Input wf.iw 38 reaches yx.ao. Do not use the null calls at 7/12 of wf.sv/iw. Client.processServerPackets 7731/7749 changes state then sets world on hop. |
 | E6 Login | Client.doCycleLogin 1591 requests socket. 4234–4550 contain response dispatch transitions. 6835/6844/6849/6863 reset, initialize slots, select camera focus and read normal rebuild. 7353 is a different slots call on reconnect. PlayerUpdateManager.initializePlayerSlots 66/221 read the bit counts. Client.readRebuildNormal 28/52 calls the snapshot builder then top-level loader. |
 | E7 Build | Client.loadTopLevelMap 113/203/292 constructs, conditionally applies and starts. RuneLiteMapLoader.start 26 submits. run 1/11 loads and sleeps on misses. load 76/131 reads, 248 tests models, 331 builds Scene, 1230/1318 decode terrain, 1598/1682 objects, 1933/2256 instance paths, 2287 builds, 2489 prioritizes neighbours, 2508 computes bounds, 2567 makes minimap data, 2611/2628 call both root callback forms. buildScene 1685 applies model lighting. |
-| E8 Publish | Client.processTopLevelMapLoader 146 checks done, 199/203 applies base then scene. Client.applyCompletedMapLoader 200 detaches old dynamics, 359 updates piles, 405 posts tile events, 433 conditionally swaps, 438 queues build completion, 445 refreshes dynamics. Use client.nk()V 12/22, not the actor overload. Client.doCycleLoggedIn 210 runs network, doNetworkCycle 1/98/160 checks pending, reads packets and finishes. |
+| E8 Publish | Client.processTopLevelMapLoader 146 checks done, 199/203 applies base then scene. Client.applyCompletedMapLoader 200 detaches old dynamics, 359 updates piles, 405 posts tile events, 433 conditionally swaps, 438 queues build completion, 445 refreshes dynamics. Use client.nk()V 12/22, not the actor overload. Client.doCycleLoggedIn 210 runs network, doNetworkCycle 1/98/220 checks pending, reads packets and finishes with the live guard. See [replacement](#native-entry-and-exit-dispatch). |
 | E9 UI and exit | Client.processServerPackets 2857/7995 sub and 7877/15316 top opens include bulk and single paths. Compare lm.gc, lw.aj, pb.au, dp.ax and lt.fh. Client.logOut 5/10/18/42/107 closes, clears caches and views, resets slots and returns to title. GameEngine.kill 40/102/113 invokes shutdown, task closure and final hook. |
 
 ### Checksum and allocation cross-checks
@@ -1029,7 +1029,10 @@ JS responses. Leave the actual worker, geometry, streaming queue, renderer
 and network running. Repeat without a fault on a returning save.
 
 1. Split archive 5 with CacheStore, ArchiveIndex and read_group_files.
-   All 2,964 indexed groups contain 0 and 1. No empty location file.
+   All 2,964 indexed groups contain nonzero-length files 0 and 1.
+   Group 25287 has 38 three-byte files and is excluded by
+   [map_loader](../../engine/map/map_loader.py). Of 2,963 maps, 427 have
+   just a single zero terminator in file 1. These have valid empty scenery.
    Group 12850 contained 60,239 terrain and 11,135 location bytes.
    Group 13106 had 3,009 location bytes. Test a real hole separately
    by giving CacheIndex the complete packed fileIds and calling
@@ -1242,12 +1245,321 @@ a WebSocket upgrade as an HTTP response. That blocked the diagnostic
 login. Passing the upgrade through fixed the harness. Neither runner
 issue establishes a client failure.
 
+## Ownership and coverage review
+
+I5 used `54cbdb4827c912605285a505890be11c80cdfac0`, tree
+`a2e00ef92ffaffce2aeb3fb814dbf915937e10de`. Only guides and audit
+documents changed from the I4 test base through this revision. Repeated
+the [input checks](#provenance), D2 bundle verification, 2,499-file
+comparison, all 69 GPU manifest entries and cache validation. Generating
+the transport manifest with `python -m web.cache_transport --cache "$OSRS_CACHE_2796" --cache-id 2796 --revision 243`
+matched web/game-cache.json. The complete symbol tree matched the pin.
+Independent client, browser, server/technique and review traces were
+checked against specific branches, packed inputs and isolated replays.
+Use the [ownership matrix](../reference/browser-entry.md#lifetime-and-ownership-matrix)
+for the resulting allocation of work.
+
+### Native entry and exit dispatch
+
+Reconciled the 104 prior declaration rows against named/mapping/methods.tsv,
+null-only exclusions, named/direct declarations and the last instruction in
+each injected Code attribute. Used classfile parsing for I5. The javap
+procedure above gives equivalent offsets. Resolve branch targets and
+constant-pool references for the exact descriptor. Two prior citations
+changed after following dispatch. The index now also includes initialize
+and its virtual target.
+
+1. **E1.** GameEngine.initialize (`uu.initialize()V`) loads GAME_FIXED_SIZE,
+   calls setSize at 4, the virtual override at 8 and start at 12.
+   Client initialization (`client.acz()V`, descriptive lead in the index)
+   calls cache setup at 628 and passes **765, 503, 243, 1, 43** at
+   723/726/729/732/733/735. The same offsets in `client.init()V` pass
+   **765, 1380216496, 243, 1, 92**, as in the named source.
+   The **503, 114** height/guard pair belongs to `client.acm()V`
+   (direct/client.java 31744–31863). The cache counts differ too.
+   Follow the maximum archive ID excluding 255 through ox.al, client
+   class initialization 218–225 and the factor at 621. For 26, multiplying
+   by 23949557 then −1578124451 gives 26 modulo 2³². Substituting
+   −1384609379 gives signed −323742566. Do not substitute either copy
+   for the override. GameEngine.startThread (uu.ahb) stores height at 102
+   with factor 446236819, inverse 786781595. GameEngine.run at 35 calls
+   initCanvas (uu.tk), then addCanvas (uu.ahs at 4 in tk). Container
+   dimensions, minima and applicable insets determine the canvas before
+   setup. This identifies the supplied initialize route. It neither
+   launches an external applet nor fixes the final viewport size.
+2. **E8.** Client.doCycleLoggedIn (`client.in(I)V`) at 207/210 passes
+   −2099873416. In doNetworkCycle (`client.jh(I)V`), 1 calls
+   processPendingMapLoads (`client.pv()V`). For a completed root, 29/39
+   test done and assign client.uz, 44/48 clear tg and dc, 92 calls
+   applyTopLevelMapLoader (`client.rh(Lrl4;)V`) with state 25 expected.
+   A child has its own branch from 121. The packet reader at 98 can now
+   run with the block flag clear. A false result passes 131/133/136 to
+   219. The 100-packet limit without an active group also goes to 219.
+   Both call processCompletedMapLoadInternal (`client.ws()V`) at **220**.
+   BCI 160 belongs to the other guard outcome (compare −1406843849).
+   The separate initial state-25 path still uses er.du.
+3. **E8/E9 overlap.** Check `client.jz(Ldo;B)Z` against direct/jo.java
+   89, 100 and 50. Ordinary logout 85/0 calls iy.ay at 11151.
+   Reason 96/1 reads at 2498 and calls cp.ah at 2507, logging out
+   before reason handling. Hop 0/−1 enters 45 at 7731, closes the
+   socket at 7738 and calls pp.aa at 7749. These exits can return false.
+   Searching all 769 injected classes for putstatic client.uz of type
+   Lrl4 finds only pv 39, ws 29 and nv.dr 233 (non-30 replacement).
+   If a promoted value survives, ws clears it at 29. The state-25
+   check at 32–54 is assertion-dependent. It can apply at 56 and set
+   LOGGED_IN at 63. Test a replacement completing on the logout, reason
+   or same-beta hop cycle with callbacks and assertions tracked. This is
+   static reachability under the stated conditions. No such packet race,
+   GPU swap or stale image was observed live.
+4. **Loss.** Content type 205 at ej.gm 19, script 5630 at bj.bz 25
+   and the dual-idle path at client.in 6803–6828 can set 250. Account
+   for decrement before loss processing, the >750 idle path and flush
+   failure. Client.handleConnectionLost (xf.bg) takes logout at 71 for
+   a positive timer. Otherwise it stops timing, enters 40, retains the
+   current socket and detaches the writer. Check jw.au lines 79–97 for
+   closure outside 20/40. Response 15 in 40 reaches Client.resetForReconnect
+   (hi.aa) at client.ie 7344 and slot initialization at 7353. Writer,
+   menu, minimap, destination, players, NPC targets and containers are
+   reset and 30 entered before the slot import. No ordinary success
+   rebuild or Welcome replay here. Response 21 in 20 is a separate wait.
+5. **Logout.** In iy.ay follow execution order, including 5/10/18,
+   projectile references 51/116, slots at 42, input 88, GC request 24,
+   audio 72/77/31/100 and title transition 107. Count reset and injected
+   tick hook 58/62, optional CRM close 127 and item bits 131 do not
+   establish a remote acknowledgement. Check cr.on 76 → cr.ax → cr.xc
+   before removal (event conditional on map regions, draw callback
+   separate), df.pf at 154 and primary reinsertion at 30. See direct/df.java
+   952–994 and eu.java 11581–11604. Count 23 conditional clearFiles
+   calls (vs.cd) in lv.bf. Compare lm.aj 177–186 with uu.ai 2814–2860.
+   For a fresh title gu.al 785 passes false to vu.aj, which writes 3
+   when connected. Requeue is separate at direct/vu.java 1580–1673.
+6. **Shutdown.** In direct/uu.java compare stop 1365–1373 (now + 4000)
+   with the injected run loop 1551–1583 (tests zero) and destroy
+   2666–2675 (wait 5000). Kill marks killed at 21. Listener removal
+   and shutdown are best effort. Frame exit 69 can precede task closure
+   and the final hook. In client.iv check Varcs 83/49, recorder 59/63,
+   packet 72, mouse/wheel 151/98, PCM 120, JS5 37, disk 142, URL
+   requester 162/166, handles 172 and executor 133. ArchiveDiskActionHandler
+   waitForIdleCycles (ir.aq, direct 102–125) can wait once then clear both
+   queues. Compare vt.run 24–73. This is insufficient evidence for a
+   guaranteed drain or cancellation of all pending RuneLite map loads.
+
+GPU 1.13.10 GpuPlugin.java 1078–1085 and 1475–1517 mark and test frame
+validity. At 1647–1665 a state below LOADING invalidates the scene FBO,
+while STARTING releases the texture array. Compare deferred zone dirtiness
+1348–1433, discarded staging 1676–1711, overlap conditions 1736–1828 and
+1942–1970, child release 2052–2066 and root replacement 2070–2117.
+Plugin shutdown 444–486 changes callbacks and pacing and conditionally
+releases renderer resources on the client thread. No blanket child/staging
+sweep or hardware reclamation follows from the logout callback alone.
+
+### Same-worker replay
+
+Use Linux CPython 3.12.16, Node 24.24.0, Chromium 149.0.7827.0 with
+SwiftShader, CPUs 0–3, a fresh 1000×640 page, the project browser lock,
+temporary key, prices and saves and the real loopback servers as in
+[test_web_welcome_login](../../tests/test_web_welcome_login.py).
+Keep the same page, context, pool and server for this entire sequence.
+No secret or account text is needed in the observations.
+
+1. In a temporary harness extend instrument_http only for the application
+   module. Expose read-only observations of the client, renderer, pool,
+   worldReady, connection and sceneryVars by closure. Preserve upgrades
+   and update response length. In a page init script wrap Worker to count
+   initCache payload fields, chunk posts and termination. Forward every
+   argument. At title wrap fetch inside the existing worker. Record only
+   group paths containing `/scene/cache/2796/`. Reset counts before each
+   login action. Count successful WebGL2 creates and matching deletes by
+   object identity in WeakSets for canvas **map only**.
+2. Enter fresh A, logout via 161:46 then 182:8, wait for state 10 and
+   server removal. Return as A, dismiss 378 with Escape, logout again,
+   then enter fresh B. Sample after 30, root 161, unmasked and minimap
+   clickGeometry. Inspect the same worker object throughout. Keep the
+   [earlier rejection control](#same-page-and-account-changes) separate.
+
+| Sample | Latest worker init payload (files / sparse / channel) | Worker group fetch calls so far for this visit | Other state |
+|---|---|---:|---|
+| A first | yes / yes / yes | 0 | 25 loaded groups, 1 scene resize listener |
+| A logout | unchanged | 0 | Root −1, 0 groups, 0 scene resize listeners, 25 NPC actors and 17 types still referenced |
+| A return | absent / absent / absent | 74 | 26 loaded groups, 1 scene resize listener |
+| A second logout | unchanged | 77 | Root −1, 0 groups, 0 scene resize listeners, 24 actors and 16 types still referenced |
+| B first | absent / absent / absent | 17 | 25 loaded groups, 1 scene resize listener |
+
+Both later samples began with 2/3, 7/28515 and 7/26632. No archive 5
+fetch appeared in those windows. These are **calls**, including possible
+HTTP cache hits. They are not settled totals, transferred bytes, avoided
+misses or latency. Counts can vary with scheduling. The main sparse
+object, channel and chunk subscription survived. Cumulative chunk posts
+were 40 at first logout and 41 at second play. This does not date a
+specific post relative to reinitialization. At each logout the CS2
+token changed, scene, interaction view and map manager detached, and
+worldReady was false. A local name was still set and pool affinity
+held 16 then 15 entries. Program, shader, buffer, texture, sampler,
+VAO, framebuffer and renderbuffer balances all returned to zero.
+This excludes the widget context, unreachable objects, driver memory
+and later callbacks. It measures API pairing only.
+
+### Delayed writes and failure controls
+
+Each variation starts fresh. The deliberate faults below are **open
+application cases** even when the surrounding functional suite passed.
+
+| Control | Observation and boundary |
+|---|---|
+| After first logout hold the return of the next pool.initCache **after** awaiting its real replies. Record setVars by state and object identity. Close the connection during the hold, wait for state 10 and server removal, then release. | The reset call in 20, current vars in 25 and a late old object in 10 reached setVars. No old scene appeared. The first harness tried to press a hidden title button after this return to form. Repeating with the already visible form completed B's login. |
+| Repeat, restore the original init method for B and keep A's continuation waiting. Capture the identity of A's vars at the hold. Release only after B reaches the play sample. Count fulfilled setVars replies 500 ms later. | Six acknowledgements before release, seven afterwards. The extra call in state 30 used A's object, distinct from B's current one. B retained the scene and root. This demonstrates an acknowledged stale write under controlled scheduling. Values could be equal on these saves. No claim of visible corruption, account disclosure or natural frequency. |
+| Dispatch an ErrorEvent named error on worker zero after A logs out. Attempt the same login. | One termination, no second init post, form at 10 with no scene and server removal. This triggers the error handler directly. Compare the [Windows loss and restart](webgl-measurements.md#windows-reconnect-and-linked-paving-results) and [healthy walks](webgl-measurements.md#windows-healthy-walk-result). A silent loss has different settlement semantics. |
+| After title make the map context's first vertexAttribI4ui throw once at scene.js 186, after takeSceneResources. | The connection closed and state returned to 10. Two programs, one buffer, 27 textures and two samplers still lacked matching deletes, equal to the title balances. Forced JS exception only. No proof of permanent allocation or the behaviour of a real GPU failure. |
+| At B play use WEBGL_lose_context on map. Wait for webglcontextlost, request restoreContext and sample after 900 ms. Close the page and await removal. | defaultPrevented false, isContextLost true, connection OPEN, session shown, worldReady true, 30/161. Server players reached zero on close. No guaranteed restore, hardware verdict, proof of final heap release or back-forward cache test. |
+
+For the late write compare scene.js 89–99 with OsrsClientApp.js 209–233,
+298–318 and 367–397, RenderDataWorkerPool.js 122–136, RenderDataWorker.js
+475 and 863–875, WorldMapTileJob.js 33–47 and WorldMapArchiveRenderer.js
+381–382. The worker consults its current selector when resolving transformed icons.
+net/browser_server.py 914–916 sends tick vars on change. A later tick is
+not guaranteed to repair the write. The page abort check still rejects
+the old scene.
+
+**Isolated Node controls.** Use the checkout modules with Node
+`--input-type=module`. Use Promise.withResolvers to hold only the
+specified operation. These controls separate the mechanisms from the
+particular saves, browser permissions and rendered output.
+
+- Instantiate OsrsClient, WorldMapController(undefined, noop, pool)
+  and a one-member RenderDataWorkerPool with a mock member. Hold only
+  its initCache request. Forward setVars to WorldMapTileJob.prototype.setVars
+  on an object with empty rendererOptions. Use manifest source cache,
+  empty rendererAssets, hasLoadedScene true. Set scenery vars to
+  `{varps:{1:11}}`, start loadScene at 3222,3218,0 with those vars,
+  abort the scene, set varp 1 to 22 via setSceneryVars, release init.
+  Observed 11 → 22 → 11 on the tile owner and AbortError. The client
+  VarManager stayed at 22. This uses distinct artificial values.
+- Keep the real pool and spawnWorker wrapper. Substitute a Worker that
+  records posts and sends no replies. With one member, loadNpcPose
+  resolved undefined after its 3 s timer. The reservation count was
+  still one and a second request returned busy. Deliver the first
+  onmessage reply and drain microtasks. Count zero. Dispatch a map on
+  square 50,50, abort its signal and withhold the reply. The caller got
+  AbortError, load and cancelLoad shared ID 2, pending stayed one and
+  the next map queued. terminate rejected the queued caller, stopped the
+  stub and reduced queue and pending to zero after settlement. This
+  isolates a silent member from the explicit error event above.
+- Give CacheIndex.read(7,1,store,coordinator) a store throwing
+  GroupMissingError and reporting missing. Close WorkerJs5Coordinator
+  immediately. Pending size went 1 → 0. The replacement rejection still
+  reached the fetch stub for /scene/cache/2796/7/1.dat2 and surfaced its
+  499. No external request. Compare CacheIndex.js 50–77 with
+  Js5Coordinator.js 35–81 and RenderDataWorker.js 200–230.
+- Use a WidgetManager loader returning one type-4 child 6 with text
+  fresh per group. Delay group 378. Call handleInboundUi on a new
+  client with widget action set_text for 378:6 and text old. After loader
+  entry call resetWidgetSession then resetSession. Resolve the loader,
+  await work and mount 378. The token changed but lookupGroups contained
+  378 and the mounted text was old. Mount 161 **before** the delayed
+  action and repeat. No stale lookup and mounted text fresh.
+  See WidgetManager.js 65 and 434–442 and OsrsClient.js 1008–1025 and
+  1132–1142. The normal login sends a root before this work and Welcome
+  opens 378 before setting text (player_login_process.py 350–371,
+  welcome_screen.py 55–62, browser_server.py 809–828). No live rootless
+  precondition was established.
+- Start GroundMarkerSharingManager.promptForImport with getClient
+  returning the same OsrsClient. Hold the clipboard read stub, perform
+  both resets, reject the stub and await completion. Message type 0
+  lengths were zero in the old history and one in its replacement
+  (read failure). See game/plugins/groundmarkers/GroundMarkerSharingManager.js
+  19–39. Export has a similar direct callback. No real clipboard was read,
+  no import confirmed and no live desktop or visible message inferred.
+
+### Server and alternate callers
+
+Paths below are repository-relative unless a client prefix is specified.
+
+- Compare net/browser_server.py 970, 1065 and 1374, content/interfaces/logout_tab.py
+  15 and engine/process/player_logout_process.py 24–89. Requested logout
+  can be vetoed by area or the ten-second combat check. Reader EOF or
+  cancellation can independently queue logout. Normal LOGOUT can yield
+  logout_response if the relay wins. Reason, disconnect and a successful
+  save are different observations. The binary PREVIEW branch in
+  net/browser_gateway.py 107–152 has its own acknowledgement. Compare
+  engine/process/player_login_process.py 281–307 for a ready offline
+  predecessor and the _logout_saved guard. See web/__main__.py 24–43
+  and game_server.py 550–580 for shutdown and GC restoration.
+- web/index.html 12 loads /game/OsrsClientApp.js directly. web/app.js
+  imports the same module as an alternate route (net/browser_server.py
+  249 and 279).
+  net/browser_server.py 1396–1486 shields shared CacheScenes work from
+  individual cancellation. CacheScenes.close cancels and gathers remaining
+  tasks and shuts down the executor at 1488–1492 on server exit.
+  Inspect handle_http and process_request at
+  1571–1595 and 1636–1645 for scene_dir and cache priority.
+  web/export_scene.mjs 51–55 uses the direct loader. Compare
+  tools/profile_immersive_roofs.py 24–33, tools/profile_terrain_draw.py
+  483–488, tools/scene_hooks.py 106 and tests/test_web_shared_scene.mjs
+  around 489. Search initCache, initWorker, loadScene, queueLoad,
+  setVars, setNpcInstances, addCacheChunk, pagehide, terminate and
+  webglcontextlost across web, net, tools and tests before inferring
+  dead code. Include handlers discovered by EventBus and source probes.
+- [TSPS client](https://github.com/RSPSApp/tsps/tree/c22adec5b1a17f5e0ac3516d520414fef0c1928a/client)
+  was checked at `c22adec5b1a17f5e0ac3516d520414fef0c1928a`.
+  Browser techniques only. game/OsrsClient.ts 7656–7735 binds cache and
+  coordinator before worker init. Compare game/worker/RenderDataWorkerPool.ts
+  88–112 and WorkerStarter.ts startup retry. At 6623–6637 a transition
+  can perform partial and full reset. Compare 9861–10104 with
+  render/render/session.ts 194–275 for cancellation versus resource
+  destruction. game/OsrsClientApp.tsx 129–137 and 243–259 distinguish
+  context loss reporting from unmount cleanup. The reload banner does
+  not restore GL. The chunk unsubscribe on rebind is no proof that every
+  subscription is removed at exit. GameRenderers can prefer WebGPU.
+  WorldSwitcher.ts 231–279 calls switchToServer. OsrsClient.ts 4772–4785
+  and 7175–7331 distinguish logout and server selection from changing
+  an ID. The connection close handler has its own identity and retry
+  rules. These require a supported destination and transport.
+
+### Coverage review
+
+These are dispositions of the earlier findings, including counterexamples.
+Historical captures and Java method replays retain their recorded builds.
+The review did not rerun every historical image, network or Java fixture.
+
+| Inventory | Independent check and disposition | Evidence still needed for an implementation decision |
+|---|---|---|
+| T1 | Fresh page as above. Initial BODY focus plus Enter left title visible. Focus play then new-user separately and press Enter. Both opened the correct form with username focus and current-password then new-password autocomplete. Escape left both forms open. Back restored play then new-user focus. No socket. Confirms the [input controls](#browser-title-and-cancellation-replay). | S1 needs single activation with native focused buttons, no interference with submit, IME or connecting Escape, plus visible focus and real retry. |
+| A1, A2, A8 | E1 dispatch corrected. Client cycles, renderer scheduling and browser progress are distinct. Rechecked phased and direct startup, constructor, inner catch and outer termination against [failure replay](#startup-fault-replay). Guarded double termination does not cover all throws. | S2 needs real progress visibility and separate failure and suspension checks. Worker recovery stays with scene 3E. |
+| A3–A7, A9, A10 | E2–3 and [archive gates](#archive-flags-and-title-gates) distinguish bytes, validation, warm-up and first use. Reread 2/19 via VarcIntType. Confirmed 1,595 definitions, 654 persistent, 60 persistent arrays. Repeated the [876 graph](#packed-login-scripts-and-preferences), 180 scripts with 146/259/21/3 distinct read IDs. Preserve both observed calls. The CPU palette match covers only its sampled settings. | S3 needs cold and restored policy, storage denial, version changes, first glyph, heading, camera, map, brightness and preference consumption. No assumption that an empty view permits spawn work. |
+| T2–T6 | E4 and [mode replay](#mode-and-response-replay) still separate supported local creation, stored name and cancellation from external routes. The title key test cannot cover hidden names, mute, long text or all response indices. | S4–S5 need configuration, visible geometry, privacy, audio and supported local responses. Index 5 remains untraced internally. External identity, clipboard and beta paths lack live acceptance. |
+| W1, W3, W2, L2 | Repeated [packed scan](#packed-list-consumers) with parseScriptFromBytes on 10,330 scripts. 6500 occurred in 747, 841, 6916, 6511 in none. All twelve 3318 reader IDs matched the previous scan. [World 301](browser-social.md#browser-boundary) is observable outside blocked 69. Check 821:1 separately. E5/E9 and [wire controls](#isolated-wire-and-lifecycle-replay) distinguish list, hop, refusal and reconnect. | S6 checks configuration and social 2A integration. S7 requires actual transport support for a positive case. A healthy fresh login does not establish resume. |
+| L1, L4 | E6 and the [fragmented header](#injected-login-and-fragmented-bridge-headers) distinguish a fixed local read from validating the announced size. [Admission](#setup-cancellation-and-admission) can outlive Escape. Rechecked save, relogin and shutdown owners above. | S5 needs both readers, each cancellation boundary, persistence failure and retry under the supported contract. |
+| L3, B1–B5 | E6–8 retain the ordinary rebuild control. Repeated archive 5 split, including 12850 and 13106. Corrected the group count and empty-file distinction. [Fault](#square-fault-and-first-frame-replay) and [draw](#draw-input-and-replacement-controls) observations separate required inputs, borders, poses and picks. Pile callbacks alone do not prove overlap pixels. | S8 needs scene owner decisions, actor and click criteria, stale replacement, template and plane coverage. Keep Construction root_scene separate from native 61 and ordinary login. |
+| U1, U2 | E8–9, [mounting](#welcome-mounting-and-release) and [text](#membership-panel-geometry) separate server eligibility, restoration, hidden draws, child clip loss and paragraph overflow. Focus alone did not establish minimap readiness. | S9 needs matched native composition, both chat mounts, modal and root, input, damage and first click. Preserve the accepted shared server decision. |
+| R1–R5 | [Same-worker replay](#same-worker-replay) confirms lost binding. [Faults](#delayed-writes-and-failure-controls) distinguish retained references, repeated work, late writes and actual retry failure. R2 redundancy remains unproved. R4 launch preparation is independent. | Scene 3A–3E and 4D–4E own their respective controls. S10 requires equivalent invalidation, settled work, context policy, multiple workers, both clients and hardware evidence before any lifetime or cost claim. |
+
+### I5 verification selection
+
+Using the Linux setup above and Bash, the following focused selection
+passed with no skips (139 Node and 87 Python, including the unchanged
+fresh, Play, Escape and mobile sequence). This was a documentation
+review. Full implementation suites, physical graphics checks and live
+service acceptance are separate.
+
+```sh
+taskset -c 0-3 python -m tools.verify \
+  tests.test_game_login tests.test_protocol_session tests.test_cycle_login \
+  tests.test_protocol_rebuild tests.test_web_cache_startup tests.test_web_asset_workers \
+  tests.test_welcome_screen tests.test_web_cs2_welcome tests.test_construction \
+  tests.test_logout_failures \
+  tests/test_web_{sparse_dat2,scene_streaming,scene_frame_hold,renderer_capabilities,shared_scene,completed_square,instance_terrain,frame_pacing,widget_root,widget_presentation,game_message,world_map_icons}.mjs \
+  tests/{widget-lifecycle,minimap-floors,map-geometry-upload}.test.mjs \
+  tests.test_web_welcome_login
+```
+
 ## Declaration index
 
 ### Engine
 
 | Readable lead | Injected member | Named line | Direct line | Last BCI |
 |---|---|---:|---:|---:|
+| `GameEngine.initialize` | `uu.initialize()V` | 1100 | 1175 | 15 |
+| `Client.dispatchVoid13790` † | `client.acz()V` | 1515 | 592 | 764 |
 | `Client.init` | `client.init()V` | 9488 | 31620 | 738 |
 | `Client.getRevision` | `client.getRevision()I` | 8844 | 14388 | 7 |
 | `GameEngine.startThread` | `uu.ahb(IIIIB)V` | 649 | 382 | 222 |

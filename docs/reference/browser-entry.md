@@ -1,6 +1,6 @@
 # Revision 243 browser startup, login and world entry
 
-**Investigation checkpoint, partial.** The ordinary desktop path has three
+**Revision 243 comparison.** The ordinary desktop path has three
 different boundaries. Before credentials, revision 243 establishes storage,
 loaders, presentation resources and an empty view. After the first rebuild it
 can construct the specific scene. Only after publication can normal packet
@@ -25,12 +25,15 @@ below establish Python_RS behaviour only.
 
 **E1–E2.** Static client storage precedes the applet entry, including state 0,
 the view manager, player slot/index tables of length 2,048 and a random
-source future. Client.init (`client.init`) takes environment, language,
+source future. GameEngine.initialize (`uu.initialize()V`) dispatches the
+client initialization override (`client.acz()V`), which takes environment, language,
 membership, build and world parameters. JagexCache.setupCache (`ll.ao`)
 selects the game/build directory including beta differences, random file,
 DAT2, master index and individual indices. GameEngine.startThread (`uu.ahb`)
-starts through TaskHandler at 765×503, revision 243, subrevision 1.
-The named source's height is unreliable. GameEngine.run (`uu.run`) installs
+starts through TaskHandler with 765×503, revision 243, subrevision 1.
+The literal Client.init (`client.init()V`) is a different path. The
+[dispatch check](../evidence/browser-entry.md#native-entry-and-exit-dispatch)
+separates all three copies and the later container size. GameEngine.run (`uu.run`) installs
 the canvas, calls Client.setUp (`client.ip`) and advances logical cycles from
 the clock wait (20 ms, minimum sleep argument 1). Graphics ticks are separate.
 Account for the injected start delay when enabled.
@@ -497,13 +500,16 @@ using logout succeeded despite this error. The [packed consumer trace](../eviden
 shows why the list cannot recover. Both the immediate draw and the
 timer installation follow the failed instruction.
 
-A separate mismatch is hidden behind that failure. Native
+The list failure masks a second issue in group 69. Native
 Interpreter.handleClientInfoOpcode (`pr.bu`) returns the configured
 world for 3318. [ClientOps](../../web/rs/cs2/handlers/ClientOps.js)
 returns 301 regardless of configuration. The native proxy sets parameter
 12 to 1. A shared current-world value affects script 7271's heading,
 960's current-row comparison and ten other packed readers. This does
-not establish that any particular row appeared in the browser.
+not establish that any particular selector row appeared in the browser.
+The [Friends header](../evidence/browser-social.md#browser-boundary)
+did display World 301. [Social 2A](../plans/browser-social.md#stage-2--friends-panel-worlds-sorting-and-notices)
+owns the shared opcode correction.
 A selector needs a configured source and honest availability. A switch
 needs an authorized destination and orderly session transfer. Reconnect
 needs server support. Without those dependencies, only display of
@@ -780,8 +786,9 @@ isolates that decision before any real downstream builders run.
 reached a visible incomplete scene. Suppressing the indexed location
 result for the player’s square removed buildings and the fountain while
 the local player, terrain and walk input survived. A thrown read instead
-returned to login. All 2,964 map groups in this snapshot have both files
-and a nonempty location payload. The injected missing return is a test
+returned to login. Of 2,964 archive 5 groups, 25287 is auxiliary.
+All 2,963 maps have both files. In 427 the location file consists only of
+a zero terminator. Empty scenery is valid. The injected missing return is a test
 of the boundary. It does not imply ordinary HTTP failure silently loses
 scenery.
 
@@ -956,7 +963,7 @@ works and no prior account input can execute.
 | Start and title | Cache files, preferences, audio, registries, empty root and title assets. | Page, pool, cache generation, title DOM, persistent storage, client config and initial GL bundle. Reuse only on compatible generation, settings and context. |
 | Failure before login_ok | Login socket, response state, retry counter, title retained or re-entered. | sendLogin closes, closeSession checks identity and resets UI even before a scene exists. Browser name may remain. Never reuse secrets or an old connection. |
 | Success and construction | Reset client state, slots and focus, candidate loader owns scene until publication. | resetSession creates client and NPC state, clears widgets, assigns vars. Pending controller, workers and uploads can outlive a request. Validate owner at completion. |
-| Welcome | Server return root, modal, script listeners, live view. | Same scene under mask. widget manager, input, overlay and outstanding promises belong to this session. Preserve ticks and script order. |
+| Welcome | Server return root, modal, script listeners, live view. | Same scene under mask. Session mounts and input use page-owned manager and overlay objects. Preserve ticks and script order. |
 | Play | Primary view, live actors, transient effects, piles, camera and interface parents. | Meshes, animation poses, NPC bundles, effects, minimap floors and picks depend on scene/settings. Immutable cache bytes can outlive them. |
 | Walking and region change | Changed centre triggers replacement, old dynamics detached at apply. | MapManager target/active sets, revisions, held frame, invalidation and eviction. Reuse only compatible detail, borders, variables and materials. |
 | Plane change | Plane-dependent piles, bridge, render and visibility state. | scene.update resets NPC bundles, interactions and roofs on plane or world-entity change. Recheck camera height and minimap. |
@@ -966,7 +973,7 @@ works and no prior account input can execute.
 | Loss and reconnect | Client.handleConnectionLost (`xf.bg`), state 40 and separate reconnect payload or logout. | closeSession returns to title/form. A new login is a new session. Server rejects 18. |
 | Logout | Client.logOut (`iy.ay`) closes, Client.clearAllCaches (`lv.bf`) clears selected repositories, WorldViewManager.clear (`cr.on`) retains the cleared primary, WorldView.clear (`df.pf`) clears contents. Slots reset before 10. | closeSession clears camera, sound, minimap, widget/loc state, visible actors, contacts and mask, aborts pending work, disposes scene and clears frame. Page resources survive. Verify late script jobs and ownership of retained state. |
 | Subsequent login | No ordinary repeat of the entire archive bootstrap. Cleared products can decode again. | resetSession calls resetWidgetSession again. loadScene on hasLoadedScene calls pool.initCache without cacheFiles. Pool advances epochs, cancels poses and queued jobs. Worker closes sparse coordination and replaces state. Startup GL bundle has already been consumed and deleted with the prior scene. |
-| Shutdown | GameEngine.kill (`uu.ahq`) → Client.shutdown (`client.iv`), task closure and final hook. | Scene disposal removes resize callback, queues, maps, effects, buffers, textures, samplers and program. Pool termination, worker failure, startup disposal and page unload are distinct. Explicit loss/restoration and complete listener cleanup remain unverified. |
+| Shutdown | GameEngine.kill (`uu.ahq`) → Client.shutdown (`client.iv`), task closure and final hook. | Scene disposal removes resize callback, queues, maps, effects, buffers, textures, samplers and program. Pool termination, worker failure, startup disposal and page unload are distinct. Forced context loss persisted in the sampled interval. Page reclamation remains unmeasured. |
 
 The [same-page replay](../evidence/browser-entry.md#same-page-and-account-changes)
 confirmed that the two later scene initializations omitted cacheFiles
@@ -978,29 +985,252 @@ second login does not demonstrate retention of the original cache binding.
 The four-login test creates a new page each time, so it cannot cover this
 transition.
 
+### Native return, transfer and shutdown
+
+Client.logOut (iy.ay) closes the packet writer before clearing products
+and world views. WorldViewManager.clear (cr.on) runs removal callbacks
+and stops ambient sound. It can reinsert the same primary at key 0.
+WorldView.clear (df.pf) clears active IDs, actor and entity tables,
+effects, spawns, ground items, scene and collision. It does not assign
+every field such as base, map regions or heights. Slots, input and audio
+are reset before state 10. The title initializer can reuse already loaded
+art. On a fresh initialization its JS5 mode change uses the existing
+connection where available. Interface parents, transient Varcs, friend
+state and containers also have **later** reset work in
+SecureUrlRequester.resetClientState (uu.ai) on ordinary success.
+Failure returning to a form does not imply this sequence.
+
+Client.clearAllCaches (lv.bf) resets definitions, models, item sprites,
+hit splats and fonts, map and entity icons, params, varps, DB products,
+player compositions, animated data, chat heads, widget products, texture
+provider, scripts and head icons. Conditional file clears include animation
+and skeleton data, title, scripts, config, DB, defaults, fonts, widgets and
+metadata, effects, jingles, maps, tracks, models, patches, sprites, textures,
+samples and overview archives. Clearing decoded files preserves a different
+layer from clearing archive groups, JS5 queues or DAT2. This is no precedent
+for indefinite model residency across accounts.
+
+During play Client.processPendingMapLoads (`client.pv()V`) can promote a
+completed replacement and change state **before** packet dispatch.
+Client.processCompletedMapLoadInternal (`client.ws()V`) can then run
+**after** a logout or hop handler returned false. The
+[packet-loop trace](../evidence/browser-entry.md#native-entry-and-exit-dispatch)
+bounds a possible stale apply. It does not establish a stale frame or a
+requirement to publish one. Keep the initial loader, child processing,
+replacement, logout, network loss, connection transfer and final shutdown
+distinct. Timed logout intent can change loss into logout. Otherwise state
+40 can retain a detached socket and use a separate response-15 slot reset.
+A hop closes the socket and selects the world in 45. Neither is the browser
+return-to-form path.
+
+GameEngine.kill (uu.ahq) is terminal and guarded. Client.shutdown (client.iv)
+writes dirty Varcs, stops mouse recording, closes packet output, releases
+input and PCM, closes JS5, requests disk worker shutdown, closes the URL
+requester and cache files and requests executor shutdown. Queue clearing
+does not guarantee every pending write finishes. Frame exit can precede task
+closure. Connection teardown, loader completion, client kill and plugin
+shutdown have separate owners. In GPU 1.13.10 an invalid frame cannot be
+blitted from the cached scene target. Dropping below loading invalidates it
+without destroying the entire renderer. Removing a child frees its context.
+The root follows replacement or plugin shutdown. Reuse depends on the active
+state, instance templates, neighbours, initialization, dirty zones and roofs.
+
+### Page and cache lifetime
+
+Follow [OsrsClient](../../web/game/OsrsClient.js) from initCacheSystem,
+initWorkerCache and prepareCache through the [pool](../../web/game/worker/RenderDataWorkerPool.js)
+to the [worker](../../web/game/worker/RenderDataWorker.js). There are three
+distinct layers of reuse.
+
+| Layer | Owner and invalidation | Consequence on return |
+|---|---|---|
+| Bytes | Caches.js checks schema 5, revision and cache. The DAT2 cache name includes revision, cache, length and version. Full stored data requires policy and matching length. Sparse uses sector presence, ranges, stored reads and queued writes. Shared memory requires isolation and excludes Safari and iOS. Manifest/group fallback still works without files. | Logout does not evict CacheStorage. The idle prefetch timer checks state, mask and grid before beginning. Once started the page has supplied no session cancellation to the background transfer. A changed version, denied storage and unavailable sharing are separate cases. |
+| Page readers | initCacheSystem closes the previous channel and unsubscribes its chunk callback on replacement. A store-backed fetchGroup closes over store and JS5. Config, definition, model, animation, sprite/font, widget, script/DB, audio, renderer and map repositories can capture readers or cache their own products. getSpriteCache also keys on manifest identity. | The page keeps the same pool, cache, coordinator and subscriber on session close. Shared requests are served through the page range client and broadcast completion or override. A new fetchGroup property alone cannot rebind earlier captures. No supported live generation switch was established. |
+| Worker readers | Initial indices, preloaded groups and transparency are accompanied by a fifth files/sparse argument when available. Full files use a store. Shared sparse uses WorkerJs5Coordinator and page chunk posts. Without a channel the sparse worker builds its own Js5RangeClient and persistence. Without files CacheIndex defaults to HTTP for misses. | The first scene consumes the startup preparation. After hasLoadedScene is set, even a later failure can leave the next scene on the four-argument path. That path closes the worker coordinator and replaces the factory without its store. Page readers stay bound. Neither a valid local hit nor selective HTTP success proves equivalent ownership. |
+
+On replacement, old coordinator waits reject. CacheIndex.read can fall
+back to HTTP even for that old request. A **new** direct fetchGroup miss
+bypasses the read catch and its httpFallback counter. Range validation,
+group coalescing, foreground priority, overrides, persistence and the
+coordinator timeout are independent of scene abort. A post to a closed
+page channel can be dropped. Chunk fan-out errors are ignored.
+addCacheChunk has no generation field. Without a sparse store,
+earlyDat2Chunks collects by index until the next init consumes or discards
+the entries. This permits late data to need validation. No mixed generation
+was observed. See the [same-worker control](../evidence/browser-entry.md#same-worker-replay).
+
+CacheFiles.openCache tries CacheStorage, then IndexedDB, then memory.
+Its fallback database caches an opening promise, resets on rejection and
+lacks the separate blocked/versionchange handling of MapSquareCache.
+Js5Persistence merges pending runs on a timer and serializes range writes.
+A persisted range is different from a full DAT2 entry. Neither page exit
+nor logout guarantees that queued writes finish. Js5RangeClient can
+disable unsupported ranges and reject queued groups. Its fetchRange has
+no scene signal. The separate settled wait does not cancel HTTP.
+
+The worker module retains its square store and SdMapDataLoader.
+initWorker replaces workerState and its loaders, NPC pose job, animation,
+texture and tile owners, clears actors and requests abort of in-flight
+loads without waiting for them. The chunk WeakMap is keyed by state.
+runSceneLoad captures the loaders it clears in finally, with an ordinary
+loc-update exception. Completed hits can bypass that scope. These controls
+do not isolate every later read of mutable module state.
+MapSquareCache uses separate square 14, terrain 67 and completed v1
+namespaces. The completed key includes reference hashes and build inputs,
+not the DAT2 ETag. Exclusions, selector reads, materials, volatile actor
+refresh and completeness still matter. IndexedDB open failure, blocked
+upgrade, versionchange, aborted transaction and eviction differ from
+resetting memory. A blocked square open disables that instance's storage
+and closes a delayed success. A version change closes and resets the
+opening promise. A repeat hit cannot establish safe persistence after a
+changed input or an interrupted write.
+
+### Requests, cancellation and failure
+
+| Path | What settles or survives |
+|---|---|
+| Pool | Constructor failure disposes created members. initCache advances map and pose generations, cancels pose consumers, clears reservations and affinity and rejects waiting jobs. Policy and initialization go directly to all members. A rejected Promise.all does not roll back siblings. Brightness has separate synchronization. |
+| Loads | Square affinity, priorities and actor pins affect queued map, terrain, model, minimap, animation and actor work. Aborting queued work removes it. Dispatched cancellation rejects the consumer and posts cancelLoad. The descriptor remains occupied until the original request settles. Worker controllers are per load ID, checked before transfer and removed in finally. A transferred buffer, a delivered reply, a valid upload and an installed draw are distinct. |
+| Poses and tiles | Pose abort or 3 s timeout settles the consumer. A reservation can last until reply, failure or reset. Reservation identity protects replacements. Worker zero serves the world map. Pool epoch, job abort and image/area checks reject old tile results. setVars lacks that epoch. loadScene resends the captured vars after awaiting init and **before** checking abort. A late update can replace the map icon selector input independently of scene publication. |
+| Failure | A worker error stops that member and rejects pending requests. The descriptor remains in the pool with a sticky failure. Later direct requests reject and scheduled work can still select it. No general deadline for a silent worker or message decoding failure was found. The 30 s sparse coordinator timer is narrower. terminate rejects queued work and stops members. Ordinary logout never calls it. A member error, silent loss, explicit termination and partial GL failure need different recovery controls. |
+
+The worker dispatcher has several callers with distinct release rules.
+
+- render/render/streaming2.js queues square, map and terrain work.
+  instance.js and worldEntity.js share instance-terrain. SparseRetry.js
+  checks abort around one pass and balances scenePasses. The dedicated
+  scenery-animations dispatch is exercised by tests/test_web_scenery_animation.mjs
+  in the repository. Normal combined builds also carry scene tracks.
+- prepareCache queues default-avatar. PlayerRenderer requests worn-player
+  or npc-model under entry controllers. GroundItemMeshes and SpotAnimGpuCache
+  recheck signal and entry after model and material awaits. A live error
+  can set a 3 s retry. HeadingIndicators uses the client's main model
+  loader. An all-worker reset cannot account for those main-thread reads.
+- scene.js requests npc and possibly npc-geometry. npc_pose_cache.js
+  re-exports AsyncNpcPoseCache operations. NpcInstanceFlushController
+  serializes snapshots. clearLocal drops the pending snapshot and retry
+  timer without retracting a dispatched send. Scene disposal marks disposed
+  before releaseNpc, so the normal forget-actor message is skipped.
+  Actor bindings, affinity and the last instance snapshot can survive
+  until worker reinitialization.
+- GameRenderer.clearMinimapSources replaces the **requests** WeakMap.
+  The source WeakMap is still keyed by square. requestMinimapFloor checks
+  manager, attachment, previous floor, request identity, signal and
+  brightness. A one-second retry checks currency. WorkerPaletteSync seeds
+  on startup and debounces changes for 250 ms. It redraws only for the
+  current generation after success. A failed send is swallowed after
+  recording the requested gamma. Check actual worker colours on recovery.
+
 ### What clearing releases
 
-Client.clearAllCaches (`lv.bf`) explicitly resets NPC definitions, lit and
-unlit models, item definitions/models/sprites, hit splats and fonts, world
-map and entity icons, param, varp and DB caches, player compositions,
-animated data, chat head IDs, interface caches, texture provider, scripts
-and head icons. It clears archive **files** for animations and keyframes,
-skeletons, title, scripts, config, DB, defaults, fonts, widgets and metadata,
-effects, jingles, maps, tracks, models, patches, sprites, textures, samples
-and the three overview archives. This does not erase DAT2. Permanent model
-residency across accounts would require a separate justification.
+[closeSession](../../web/game/OsrsClientApp.js) ignores an old socket.
+It resets camera targets, sound, minimap requests, floors and scenery,
+widgets and loc updates, hides the overlay, clears the mask and entry
+flags, aborts pending construction and detaches the renderer. It disposes
+the current scene, clears the frame and follow focal point, position,
+visible player/NPC collections, contacts and app scenery vars. It returns
+to title or form. This is **visibility and ownership change**. The old
+name, client state (including effects), NPC ECS, decoders and types, ground
+items, world views, entity IDs and client-side variable state can still
+be referenced. On login_ok resetSession replaces the session stores,
+clears hints and entity locs and resets modes. The app then assigns the
+new name, state, vars and position. Retention alone establishes neither
+a memory leak nor display to another account.
 
-Client.shutdown (`client.iv`) writes dirty Varcs, stops mouse recording,
-closes packet output, releases input and PCM, closes JS5, waits for disk
-work, closes URL requester and cache files and shuts down token requests.
-By comparison resetWidgetSession stops the widget loop and writes Varcs.
-prepareLoginScreen subscribes to state changes and restarts the loop on
-return to title. A later reset cannot be assumed redundant merely because
-the previous close cleared widgets. Check timers and writes in between.
+- resetWidgetSession stops the widget clock, writes dirty Varcs, clears
+  map images and widget groups, replaces queue and CS2 token, chat,
+  inventories, predictions, stats, viewport and transmit state. A rebuilt
+  VM shares context repositories and gets a new variable manager.
+  The original clientVars field remains referenced.
+  prepareLoginScreen restarts ticking on return to title. On success
+  Welcome, a moved root with parents or a completed submount can start it
+  again. setRenderer separately controls the player timer and NPC owner.
+  Thus the two resets straddle live work.
+- WidgetManager and OsrsClient check request, mount, loop and session
+  identities. WidgetActionRouter can retain a successful pendingRoot
+  compared by identity. WidgetInteractionController has separate held
+  and pendingPress state and pointer release checks. Hiding a canvas is
+  insufficient evidence that every press settled. Already running
+  listeners, lookup awaits and plugin promises
+  need their own guards. A rootless lookup can compare two undefined
+  requests across reset. A pending ground marker clipboard action can
+  write through the current client. See the
+  [delayed controls](../evidence/browser-entry.md#delayed-writes-and-failure-controls)
+  for the normal mounted counterexample and the limits of these probes.
+- WorldMapImageCache clears tile images, textures and icons and cancels
+  jobs. WorldMapController, its state and composite texture cache have a
+  longer lifetime. Group 595 open/close can cancel input. Reset alone
+  does not recreate the controller. Composite loading uses a per-area
+  pending sentinel and a later callback. Failure can leave a null entry.
+  Login and composite ImageBitmaps close in finally. No production object
+  URL creation was found under web. DOM images, decoded products and GL
+  texture references still have owners.
+- WidgetsOverlay.setVisible(false) stops scheduled paint and clears hits
+  and menu state. The widget canvas, GL renderer, sprite/font/item texture
+  cache, 2D models, chat heads, animation callbacks and resize observer
+  persist. The combat overlay belongs to the scene. Page input, idle,
+  keyboard, fullscreen, resize, plugin/config, sidebar, FPS, font and
+  title-motion subscriptions persist. RuneLite.start retains its first
+  client, state and tick bridges. EventBus discovers `on<EventName>` methods
+  through prototypes. GameContainer returns cleanup which
+  the page does not retain. Sound effect clear invalidates playback and
+  stops sources. Title music is gated on state and gesture. The audio
+  contexts survive. VarcPersistence pagehide/beforeunload flush is no
+  general disposer. No complete app teardown or back-forward cache
+  restoration contract was found.
+
+### Scene and context ownership
+
+[showPosition](../../web/game/OsrsClientApp.js) keeps one pending controller.
+A late returned scene is disposed if aborted. Identity protects the pending
+slot. [loadScene](../../web/scene.js) links cancellation, while drawScene
+takes or creates the [startup resources](../../web/render/render/init/cache.js)
+and binds the combat overlay. Normal disposal signals cancellation, wakes
+waiters, clears instance/deck state and local NPC batches, cancels streams
+and pending uploads, drains upload waiters, removes controls, scheduling,
+visibility and resize work, and detaches matching map, interaction and pick
+state. It releases map meshes and VAOs, combat, player, heading, effect,
+pile and NPC products, buffers, samplers, textures, draw backend and
+program. Held frame attachments have their own clearSceneFrame owner.
+The next scene can recreate resources even with a valid context.
+
+Startup disposal can release only products already assigned and still
+held there. Indexed remapping is initialized later on the draw path.
+Once resources are taken, a throw before drawScene returns its disposer
+leaves only partial cleanup. Aborting the signal does not issue all GL
+deletes. Frame scheduling can continue after a draw exception until
+disposed. No production lost/restored handler was found for these canvases.
+PerformancePolicy's disposable probe and profiler observation do not
+restore a playing context. A reload, same-page retry, explicit loss,
+browser destruction and hardware reset carry different guarantees.
+
+### Other callers and server ownership
+
+index.html loads OsrsClientApp.js directly. app.js is a separately served
+import of the same module. The terrain and immersive-roof
+profilers use nonphased initCache and call viewport setup directly.
+scene_hooks matches source text. Shared-scene tests and offline
+export_scene.mjs also use direct paths. The latter passes a **fetch
+function** as argument five to renderDataWorker.initCache, bypassing the
+pool message and sparse setup. The server can serve an exported manifest
+and square JSON through scene_dir while supplying available cache indices.
+The manifest-only and center-square branches are therefore live
+compatibility surfaces. No deletion follows from absence on the default page.
+
+Requested logout passes widget validation and area/combat policy. EOF
+can queue removal independently. A normal relay logout_response, binary
+preview acknowledgement, connection closure, removal and successful save
+are different events. PlayerLoginProcess checks a predecessor and can call
+save_before_relogin before loading its replacement. A failed write is
+not transactional rollback. Shutdown unwinds the browser listener and
+native server, handlers, world and store. Static terrain, scenery and
+collision preparation belongs to the server launch, outside page, account
+and renderer lifetimes. The [ownership evidence](../evidence/browser-entry.md#server-and-alternate-callers)
+also separates TSPS browser techniques from revision behaviour.
 
 ## Discrepancy inventory
 
-This is the inventory established so far. Read each ID with its section
+Read each ID with its section
 above for the execution path, the [E-number and declarations](../evidence/browser-entry.md#control-flow-checks)
 for direct and injected evidence, and the [stage table](../plans/browser-entry.md#implementation-sequence)
 for dependencies, retirement, risk, acceptance and tests. High means a
@@ -1028,7 +1258,7 @@ improvement are preservation decisions.
 | T5 · S5 | Browser-specific requirement · high | E4 nv.av/lr.as → openForm handles local creation and ordinary sign-in | No account portal trip. Local validation differs | Retain local creation and autocomplete. Never redirect local credentials to external accounts. |
 | T6 · S5 | Missing · high | E4/E6 bx.az → LOGIN_ERRORS and show(form) flatten failures | No distinct retry, restriction or help presentation. Repeated attempts possible | Cover emitted codes first. Gate OTP, terms, recovery, migration, DOB and launcher paths on actual services. |
 | W1 · S6 | Missing · high | E5 wf.sv/wo.ac → main native provider only | No title control. In-game 69:0 reaches unsupported list opcode 6500 | Bind only truthful configuration. Verify failure, empty list, keyboard and actual row states. |
-| W3 · S6 | Incorrect · high | E5 pr.bu → registerClientOps MAP_WORLD returns 301 against configured world 1 | Wrong title or current-row styling possible after W1. Twelve packed readers | Verify the configured source and all readers with the interface owner before any change. Display remains blocked by W1. |
+| W3 · S6 | Incorrect · high | E5 pr.bu → registerClientOps MAP_WORLD returns 301 against configured world 1 | Friends header showed 301. W1 blocks the group 69 selector. Twelve packed readers | Social 2A owns the shared source. S6 verifies integration and current-row styling. |
 | W2 · S7 | Missing · high | E5 pp.aa/client.jz → fixed sendLogin, no selectable hop route | No host switch, warning, membership refresh or beta cycle | Require real routing and transfer first. Persistent selection open. |
 | L1 · S5 | Browser-specific requirement · high | E6 client.ie → sendLogin/authenticate/NativeClientR243.connect | Fixed 35-byte read after status accepts a changed length. login_ready can precede admission | Preserve local framing. Verify length handling, retry and late results against the split controls. |
 | L4 · S5 | Partially matching · high under controlled delay | E4/E6 ex.ab skips form Escape in 20. Browser returnToStart closes the socket while handle_browser can still finish binding | A new player was saved after Escape when the write was held across admission | Preserve cancellation and server authority. Verify closure before and after admission, unbind, save and retry. No guarantee of rollback from UI state. |
@@ -1041,7 +1271,8 @@ improvement are preservation decisions.
 | B5 · S8 | Partially matching · high on selection | E8 client.re/lc.ev → refreshGroundItemMeshes passes all visible stacks | Five mesh callbacks including duplicate IDs versus three distinct native display slots | Compare overlap and surface height with scene owner. Preserve menu and pickup targeting. |
 | U1 · S9 | Partially matching · high | E8–9 pb.ao/at → updateWidgetsOverlay uses replacement 378 and a scene mask | Scene draws and animation continued behind Welcome. Matched browser hosts looked alike | Preserve one server eligibility decision, live viewport and return path. No proof that hidden draws can be skipped. |
 | U2 · S9 | Partially matching · high at matched geometry | E9 gh.at/abq.bh → renderWidgetTree clips text to child bounds. Restoration checks 161 and both chat mounts | Child clip removed 202 additional foreground pixels at 378:66. Focus returned before minimap geometry | Separate paragraph overflow from clipping. Preserve mount guards. Check native composition and damage redraw with interface owner. |
-| R1 · S10 | Incorrect · high on binding | E2/E9 vv.rd/cr.on → loadScene repeats pool.initCache without files | Worker lost its previous sparse source on both later entries. HTTP cost and visible delay unquantified | Separate session jobs from valid cache bindings under scene 3A. |
-| R2 · S10 | Unnecessarily duplicated · high on call sequence | E9 client.iv/iy.ay → closeSession then resetSession both reset widgets, GL program and texture storage recreated on next scene | Repeated setup and possible expensive shader work | Audit which resets protect intervening callbacks. Prove compatible reuse and invalidation before deletion. |
-| R3 · S10 | Unverified · open | E9 uu.ahq/client.iv → worker stop retains failure, disposeStartup differs from scene disposal | Potential rejected future work or orphan resources on partial initialization | Trace replacement, page exit, context loss, deferred listeners and second account. No confirmed leak. |
+| R1 · S10 | Incorrect · high | E2/E9 vv.rd/cr.on → loadScene repeats pool.initCache without files | Same worker made direct group requests after both returns. Extra bytes and delay unquantified | Scene 3A owns binding. Check full, sparse, private and no-store cases plus version change and early chunks. |
+| R2 · S10 | Partially matching · high on repetition | E9 client.iv/iy.ay → closeSession and resetSession both reset widgets. Scene GL products are recreated | Live title work intervenes. Reuse could preserve stale state | Keep both until equivalent invalidation, callbacks, compatible contexts and a measured benefit are proved. |
+| R3 · S10 | Incorrect under controlled failure · high | E9 uu.ahq/client.iv → stopped pool member, partial scene construction and unhandled GL loss | Retry failed after worker error. Loss left the session active. Explicit deletion differed on a forced throw | Scene 3E owns recovery. Check silent loss, rollback, context policy, listener teardown and settled memory. No confirmed permanent leak. |
 | R4 · S10 | Intentional improvement · high | E7–8 client scene build → start_server prepares static collision independently | Avoids per-login server world preparation | Preserve server, packed readers, optimized terrain, scenery, workers and collision. Verify unchanged launch and movement. |
+| R5 · S10 | Incorrect under controlled delay · high on dispatch | E8–9 client.pv/ws/iy.ay → loadScene sends old map vars after cancellation. Widget lookup and plugin callbacks can cross reset in synthetic cases | Late work can target a replacement owner. Ordinary disclosure or wrong pixels unproved | Guard each mutation at its owner. Coordinate scene 3E and interface checks. Preserve valid title work and persistent preferences. |
