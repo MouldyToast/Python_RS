@@ -6,6 +6,21 @@ Read those documents in full before editing. Unrelated plans can stay closed.
 Respect the requested scope. Review and documentation work never start a
 checkpoint, change application files or imply implementation acceptance.
 
+## Improve the server within each existing task
+
+When changing a server responsibility, revisit the assumptions behind it.
+For client-visible behaviour, trace which values the revision 243 client
+reads and the order in which it applies them. Check game data against
+packed cache 2796. Distinguish these requirements from server gameplay
+decisions. The client alone cannot establish drop rates or combat formulas.
+
+When a workaround hides a verified defect, fix the cause where the server
+owns that behaviour. Verify affected callers and both clients where
+relevant. Preserve proven behaviour and optimisations. For issues outside
+the task, note the evidence and next check in the existing handover.
+Keep the current roadmap order and scope. No separate audit or plan is
+required.
+
 ## One responsibility at a time
 
 Keep one checkpoint active. A session can complete several related
