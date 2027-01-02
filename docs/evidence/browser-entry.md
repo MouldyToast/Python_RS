@@ -739,6 +739,235 @@ tests/test_web_completed_square.mjs
   was used for these checks.
 
 
+## Startup and authentication controls
+
+Source `ee4255c04f8dc1742561e7fb0242d94e1d844346`, tree
+`38d0b6ac3adff9366d7200823fc33ac50e7e772b`, including social 1B.
+The [input pins](cache-readers.md#inputs-and-reproduction) matched for D2,
+named, both mapping tables, injected and named JARs, packed ZIP and DAT2.
+Compared all 2,499 named files by path and bytes. Matched the [GPU ZIP](webgl-controls.md#fixed-inputs)
+and 69 manifest entries. The cache transport manifest diff was empty and
+the symbol tree matched [provenance](#provenance). Use the injected JAR
+with OpenJDK 21, D2 runtime dependencies and the descriptor checks above.
+
+### Archive flags and title gates
+
+Read Client.runLoadingStages (`an.av(I)V`, direct/an.java 27–34 and
+306–329). Join each `vm` constant by the **second** integer in
+Js5Archive (`vm.<init>(II)V`). Check the four booleans at each
+Archive.createArchive (`br.ad(IZZZZB)Lvv;`) call. The factory appends
+false, the separate constructor supplies all five. Verified 23 call sites.
+The columns give the unpacking policy, invalid group request, special
+archive and range exemption flags in constructor order.
+
+| Wave and archive IDs | Release groups | Shallow files | Request on mismatch | Special | Ignore range |
+|---|---|---|---|---|---|
+| First 4, 8, 10, 14, 15 | No | Yes | Yes | No | No |
+| First 6, 17 | Yes | Yes | Yes | No | No |
+| First 13 | Yes | No | Yes | No | No |
+| Second 0, 1, 3, 7, 9, 11, 12, 18, 19, 20, 21 | No | Yes | Yes | No | No |
+| Second 2 | Yes | No | Yes | No | No |
+| Second 5 | Yes | Yes | Yes | No | No |
+| Second 22 | No | Yes | Yes | Yes | No |
+| Second 23 | No | Yes | Yes | Yes | Yes |
+
+- Factory BCIs 31–178 and 1849–2121 in [creation order](../reference/browser-entry.md#loading-gates).
+  At 2189 Archive (`vv.<init>(Lvn;Lvn;Lvu;IZZZZZ)V`) passes the first
+  two flags to IndexDataBase (`vs.<init>(ZZ)V`) and stores the others
+  in `vv.ag/an/ap`. See direct/br.java 255–266 and direct/vv.java 666–674.
+- Fonts.create (`yv.ao([Lyl;I)Ljava/util/HashMap;`) at 1252 tries
+  494,1447,1442,496,495,1445 in order, retaining prior successes.
+  Both 8 and 13 resolved all six [font names](#packed-selector-and-title-inputs).
+  Metrics were 257 bytes each. The count must reach six.
+- Compare `by.di/dd/dz` at 1430/1491/1566 with Login.getTitleScreenSpriteCount
+  (`uk.ao(Lvs;I)I`) at 1673. In [name order](../reference/browser-entry.md#title-input-and-world-choice),
+  10/0 plus 8/{498,1228,2269,499,500,1649,2133,2137,501,811,697,699,1211,1213,814,815,816,817,818}
+  gives 20 required. All three indexed additions 8/{2243,6786,8928}
+  counted, giving **23**. All had nonempty file 0. Wide backgrounds,
+  8921 and selector side arrows are outside that count.
+- Re-read the [three checksum sequences](#checksum-and-allocation-cross-checks)
+  from the injected instructions. Match each archive read to the next
+  Buffer.writeInt (`ze.cm(II)V`), writeIntLE (`ze.ef(II)V`), writeIntME
+  (`ze.km(Lze;II)V`) or writeIntIME (`ze.fw(IB)V`), including the literal
+  zero writes. All 23 ordinary, seven beta initial and 16 beta deferred
+  entries matched in order. No live beta exchange.
+
+### Startup fault replay
+
+Use [cache_server](../../tools/profile_terrain_draw.py), browser_slot,
+Chromium 149.0.7827.0 with SwiftShader and a fresh 765×503 page per case.
+Use route interception on the indices manifest to omit group entries,
+retaining the name maps. For worker tests, observe Worker construction,
+postMessage and terminate from a page init script. Hold and later forward
+the original messages, or return a matching error id or invoke onerror
+in a microtask, one fault per case. Observe progress, failure class,
+state transitions, visibility and listener registrations. A progress value
+is the last assigned phase, including when the bar has been hidden.
+
+| Stimulus | Observed boundary |
+|---|---|
+| Return null for WebGL2 | No workers. Visible failure path with “No renderers available” and a module error. |
+| Throw on first Worker construction | Module error, progress 0, original status, no title handlers or failure class at the 1.5 s sample. The pre-art CSS still hides progress. |
+| Schema 0, then restore and reload | Both workers terminated before LOADING. Reload reached LOGIN_SCREEN at 95. No in-page recovery implied. |
+| Withhold both initCache posts | At 45 for a further 350 ms, title actions hidden. Release reached 95 and title. |
+| initCache error reply or worker error | Both reached ERROR at 45. Two workers created, two terminations per case. |
+| Remove 10/3 only | Title art failure at 5 despite the two JPG names. |
+| Remove 8/501 or 8/698 | Rune or checkbox failure at 25. The latter removes frame 1 between the required even frames. |
+| Remove 8/811 | Reached title with mute hidden. |
+| Omit 13/494 and 495 together, then separately omit only 496 | First reached title. Second failed at 35. |
+| Return 404 for idx255 | Reached title using groups. With that same fallback, HTTP 500 on 13/494 failed at 35 and on 2/12 failed at 45. |
+| Reject the first worker load (default avatar) | ERROR at 75, two terminations. Page lifecycle handlers already registered. |
+
+The successful delayed run registered one each for Play click, login
+keydown, form submit, pagehide and beforeunload. At the 45 hold the first
+three were present. The initial delay observer used a string expression
+blocked by the page policy. Passing a predicate function completed the
+replay with the policy intact. Page disposal between fault cases also
+produced incomplete HTTP handshake logs. No application change, timing
+claim, device sign-off or guarantee about indefinite worker silence.
+
+### Injected login and fragmented bridge headers
+
+For Client.doCycleLogin (`client.ie(I)V`, direct/client.java 1755 onward)
+use a headless client shell, inert callbacks and a scheduled-write sink.
+Set game state 20, ordinary world, LoginState.readLoginResponseCode
+(`lv.ly = ch.ab`) and fresh packet length zero. Attach a loopback
+BufferedNetSocket (`vk.<init>(Ljava/net/Socket;II)V`, capacities 40000
+and 5000). Use matched fixture streams in PacketWriter and the injected
+packet buffer. Send [the local success reply](../../net/game_login.py)
+and only the first three bytes of framed [rebuild_login](../../net/rebuild.py)
+for slot 1. Wait for the supplied bytes before each cycle. Inspect
+AbstractSocket.available (`vo.al(I)I`), state and bytes consumed.
+
+| Total supplied from status 2 inclusive | Cumulative consumed | State after the call |
+|---|---|---|
+| 0, 1, 2 | 0, 1, 2 respectively | `ch.ab` → `ch.an` → `ch.av` |
+| 35, 36, 37, 38 | 2 throughout | `ch.av`, still waiting even when only one header byte is missing |
+| 39, then no additional bytes | 39 both times | `ch.ar`, payload length 4,614. The timeout counter stayed at 7 on both calls in this schedule. |
+
+Check success length against `ju.ac` (constructor arguments 21,37).
+BCIs 5936/5986 read and dispatch a mismatched length. 6029 checks the
+whole advertised count. The account fields finish before 6449. Read
+one opcode byte at 6521, test PacketBuffer.isNextOpcodeLarge
+(`zd.ie(Lzd;I)Z`) at 6536, conditionally read another at 6552, then
+read the two-byte size at 6705. The replay used the local one-byte
+opcode only. Do not generalize this result to a fragmented large opcode.
+
+- In state 20 with index 2, enqueue Escape via `fn.ax(II)Z`, advance
+  KeyboardState.beginCycle (`fn.al(I)V`) and call Login.loginScreen
+  (`ex.ab`, guard 1428992177). State and index stayed 20/2 and the
+  key remained available. The [form cancellation](#focus-and-cancellation)
+  result cannot be applied here.
+- For response 64 followed by length 2 and two bytes, states after
+  each byte were `ch.af, au, au, ab`. The first body byte alone stayed
+  buffered. A following 23 selected init with retry 1 on the same port.
+  With the retry already used, 23 reached 10/9. So did 2 followed by
+  length 36, and 15 outside state 40.
+- With 21 then zero, the first countdown sample was 179 and another
+  179 calls returned to init. The general counter was zero. Starting
+  separately at 1,999 in the response wait, 2,000 stayed there, 2,001
+  selected init and switched 43594 to 443. EOF with a fresh retry
+  allowance switched back. With the allowance exhausted, timeout and
+  I/O each reached 10/9. Compare 7413, 7526/7537 and 7640/7651.
+- With 61 then one byte equal to 1, both bytes were consumed and the
+  flag was true. Adding a second trailing byte left both trailing bytes
+  unread and the flag false. Both selected `ch.ac` but ended at 10/7.
+  A 29 with length 3 and three empty strings consumed all six bytes
+  and returned to 10. These are isolated input states.
+- To exercise the injected return to 10, bind the client thread,
+  initialized title flag, 6,274 zero varps and a config archive holding
+  the actual file ids and bytes for 2/14. Supply an empty overlay index
+  (terminating −1) for the stripped runtime. An empty shell lacked these
+  dependencies. Client.postGameStateChanged (`client.jj(I)V`) at 167
+  called Client.initVarbitCache (`client.yh()V`). The resulting sorted
+  array had 19,926 entries and the id-indexed array had 20,411 slots.
+  This tests the hook without loading any third-party overlays.
+
+For [NativeClientR243.connect](../../net/native_client_r243.py) use an
+asyncio StreamReader, recording writer and synthetic handshake. At each
+prefix length 0–35 of the 36-byte success reply yield with the reader
+pending, then separately finish, feed EOF or cancel. All 36 completions
+returned slot 1 and staff level 2 before the rebuild. Each initial_position
+then waited for its own frame and recovered 3200,3200,0. All 36 EOF and
+36 cancellation cases closed the writer and propagated IncompleteReadError
+or CancelledError. A stalled exchange with a 30 ms fixture deadline closed
+on TimeoutError. **Length 36 in place of 37 was accepted** with unchanged
+body. Slots 0 and 2048 failed. Codes 3,5,6,7,23 each raised LoginRejected
+and closed. No automatic repeat. The [first packet controls](#isolated-wire-and-lifecycle-replay)
+cover the next read separately.
+
+### Setup, cancellation and admission
+
+Use the [Welcome fixture](../../tests/test_web_welcome_login.py) with
+temporary saves, prices and key, real loopback listeners, packed cache,
+four CPUs and browser_slot. Generate disposable inputs in memory. Observe
+only message types, flags, ordering, registration and save outcomes.
+Bracket the real `_prepare` return with an asyncio event, optionally defer
+process until released, and record attempts separately from successful
+returns of [send](../../net/browser_server.py). For the last race only,
+hold the bridge just before the actual login_ok write. Keep the engine
+loop running. Remove all holds on retry.
+
+| Boundary exercised | Observed result |
+|---|---|
+| Native socket closed after initial_position, before queue admission | No login_ready. Writer closing with at_eof false. Skipped admission, login_closed, no save. Waiting on EOF alone had timed out in the first fixture. |
+| Native retained | fully_ready, duplicate refused with 5, normal disconnect saved. |
+| Raise CancelledError after `_prepare` work | login_setup_failed, login_ready set, logged_in false, browser login_error, no admission or save. |
+| Hold setup through the real 10 s event wait | Browser login_error for timeout while login_ready still clear. Release after upstream close led to login_closed and no save. |
+| Pause engine admission only | Browser received login_ok with login_ready set, bound and fully_ready false. Close before release gave EOF, login_closed and no save. Retain through release gave engine admission and a save on disconnect. |
+| Drop WebSocket while setup held | After release, attempted login_ok without a completed send. No admission or save with upstream closure observed before process. |
+| Chromium Escape while setup held, twice on the same page | Title returned before login_ready. Both releases attempted login_ok, both reached login_closed without admission or save. Second attempt still classified as new. |
+| Chromium Escape while login_ok write held after binding | Title returned. With the upstream still open the engine admitted the player before the attempted send could complete. Releasing the write closed upstream, unbound the session and saved it. Same-page retry used a second socket and found a returning player. |
+
+After each completed cleanup the player table and registry no longer
+held the slot. The delayed send establishes a possible ordering under a
+controlled pause. It does not measure its frequency in ordinary play.
+The [I2 cancellation](#browser-title-and-cancellation-replay) and rejection
+controls cover the earlier UI boundaries. All login connections used loopback.
+
+### Packed login scripts and preferences
+
+Split 2/19 and decode using [VarcIntType](../../web/rs/config/vartype/VarcIntType.js).
+Of 1,595 definitions, 654 were persistent and 60 of those carried array
+types. Use [parseScriptFromBytes](../../web/rs/cs2/Script.js) on the same
+10,330 scripts as the [list scan](#packed-list-consumers). Traverse
+opcode 40 with a visited set per root. Count distinct operands of
+1/25/42/49 (varp, varbit, Varc int and string reads) separately. Do not
+infer execution from that graph.
+
+- 626 passes 128,896,128,896 to 605 at PC 4. It writes 1338–1341.
+  876 writes −1 to 171 at PCs 6–7 and reads varbits 12372,12983,12384
+  at 24,28,36. The 180 scripts reachable including 876 had 146,259,21,3
+  distinct read ids respectively. 901 reads 171 at 98 and 284, writes
+  it at 111 and reads 1225 at 286. See [revision symbols](../../data/osrs-dumps/symbols/varc.sym).
+- On the returning retry above, observe runClientScript entry and return
+  and handleWidgetPayload return. Wrap the current VarManager getters
+  for each call and restore them afterwards. Record ids only. Observed
+  the selected roots 2498,828,5141,626,876,385,4717,4722,4716,4721,5224,
+  4517,4518,5937,5929,3932,876 in order. All returned true. This list
+  excludes other callbacks. The first wait expression was blocked by
+  CSP. The repeated run used a function predicate without changing CSP.
+- Both 876 intervals touched 40 varp, 47 varbit and 17 integer Varc ids.
+  Persistent integer reads included 1292,41,383,199,175,439,440,946,202,68.
+  Persistent string reads were 564 on the first and 564 plus 944 on
+  the second. Both ended with panel −1 inside the wrapper and 3 after
+  dispatch on root 161. Counts include nested getter calls. This does
+  not prove that every branch, listener or native script ran.
+- In Node bind [VarcPersistence](../../web/game/vars/VarcPersistence.js)
+  twice to a recording event target and use [VarManager](../../web/rs/config/vartype/VarManager.js)
+  with the packed flags. One pagehide and one beforeunload handler.
+  Both events in succession wrote once. A fresh manager restored integer
+  41 and synthetic string 564, excluding 171. Denying writes and reads
+  cleared dirty state and left a replacement manager at defaults.
+  Re-enabling storage restored the earlier saved value. An unversioned
+  object was ignored. Compare [native preference serialization](#mode-and-response-replay).
+
+Focused controls on this source used `python -m tools.verify` with
+`tests.test_game_login tests.test_cycle_login tests.test_protocol_rebuild tests.test_protocol_session tests.test_web_cache_startup tests.test_web_asset_workers tests.test_web_cs2_welcome tests.test_welcome_screen tests.test_protocol_social tests/test_web_sparse_dat2.mjs`.
+All 49 Python and two Node checks passed with no skips. The live controls
+here concern startup and admission. The earlier [full four-login result](#runner-diagnosis-and-entry-control)
+remains tied to its recorded source.
+
 ## Declaration index
 
 ### Engine

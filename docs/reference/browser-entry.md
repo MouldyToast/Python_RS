@@ -138,8 +138,8 @@ not establish when a worker, minimap or GPU texture observes the change.
    prepare static server data before listening (automatic worker cap four,
    separate scene service with two workers by default). validate_cache checks
    selected manifest references. This cannot establish per-group client readiness.
-2. [index.html](../../web/index.html) → [app.js](../../web/app.js) →
-   [OsrsClientApp](../../web/game/OsrsClientApp.js). Renderer selection needs
+2. [index.html](../../web/index.html) imports [OsrsClientApp](../../web/game/OsrsClientApp.js) directly.
+   [app.js](../../web/app.js) is an alternate import of that module. Renderer selection needs
    WebGL2. [OsrsClient](../../web/game/OsrsClient.js) binds preferences,
    brightness and worker palette synchronization, resets session state,
    creates ECS, child WorldViewManager and renderer. Side panel, plugins,
@@ -176,6 +176,101 @@ not establish when a worker, minimap or GPU texture observes the change.
    boundary. Sparse prefetch checks LOGGED_IN, an unmasked world and scene
    readiness, retrying after 100 ms. This delays optional model/animation
    requests even while Welcome is visible.
+
+### Startup dependencies and failure ownership
+
+The [archive flag matrix](../evidence/browser-entry.md#archive-flags-and-title-gates)
+distinguishes the two special archives. Only metadata 23 bypasses the
+range check. Neither special flag implies that a missing ordinary model
+is ready. On ordinary login screen entry the injected
+Client.postGameStateChanged (`client.jj(I)V`) also calls
+Client.initVarbitCache (`client.yh()V`). When the sorted table is absent,
+Client.getVarbit (`client.getVarbit(I)Lnet/runelite/api/VarbitComposition;`)
+resolves every 2/14 file on the client thread. One table sorts parent
+varp and id pairs, the other packs parent and bit endpoints by id.
+[Dat2CacheLoaderFactory](../../web/rs/cache/loader/Dat2CacheLoaderFactory.js)
+loads 2/14 and 2/19 at phase 65. [ArchiveTypeLoader](../../web/rs/config/TypeLoader.js) decodes and retains
+individual types when requested. Preserve that distinction between group
+availability and definition work.
+
+**Graphics boundary.** GPU 1.13.10 GpuPlugin.startUp (lines 362–405)
+initializes buffers, VAO, program and interface texture, installs callbacks
+and flags, sets expansion and resizes. Only an already logged-in client
+takes startupWorldLoad. A startup exception schedules plugin disable and
+stop. Python_RS requires WebGL2 for this page. Its renderer support check,
+phase 90 resource allocation and subsequent consumption are distinct.
+[disposeStartup](../../web/render/render/init/cache.js) can release an
+assigned bundle. An exception during its construction precedes assignment.
+
+| Launch boundary | Actual dependency and failure owner |
+|---|---|
+| Module evaluation | No supported renderer explicitly shows failure. GameContainer and worker creation precede prepareClient. The [pool](../../web/game/worker/RenderDataWorkerPool.js) disposes earlier members if construction throws. That throw bypasses the page error handler. |
+| Before initCache | Manifest HTTP, parse and identity failures reach prepareClient, which terminates the pool and shows failure without an ERROR transition. initCacheSystem is also outside the inner try, after transition to LOADING. |
+| Sparse or group delivery | Missing index, unsuitable length or absent ETag can decline sparse startup. Sparse exceptions fall back to manifest-only groups unless the supplied signal aborted. A matching stored full file can bypass sparse setup. After binding, [CacheIndex.read](../../web/rs/cache/CacheIndex.js) tries the store, requests missing sectors, retries and decompresses. Failure falls back to HTTP for that group. A missing manifest file list returns no archive before fetch. Split and consumer errors are later. |
+| Worker delivery | Shared delivery can use [WorkerJs5Coordinator](../../web/rs/cache/js5/Js5Coordinator.js), coalescing by index and group. Failure, replacement or a 30 s timeout with data absent rejects the request. Chunk arrival can satisfy it. A worker without the channel can use its own range client. No store selects group HTTP. |
+| 5–35 | Require sprite and font indices and sprite names. Background uses the **first indexed** name. Missing file or failed decode there does not try the next image. Map scenes use defaults or 317. Titlebox, button, radio frames and runes are required. Numbered lookup stops at the first gap. Absent mute frames hide the control. 496 requires 256 glyphs and 257 metrics bytes. Absent 494/495 can be omitted, but a rejected fetch rejects the join. |
+| 45–75 | Worker initialization starts before art. Its early catch observes rejection without replacing the original promise. Phase 45 joins that promise, including palette, configuration, policy and all init replies. WorldMapState.load awaits details and composite together, tolerates absent index and catches per-area decode errors. Group rejection or map element initialization failure can still block the form. Default avatar is awaited on the cache path. |
+| 90–95 and inner failures | Start the widget loop, initialize GL, join CS2 type and DB work, create widgets and await overlays. The inner catch closes coordination, unsubscribes chunks, terminates workers, disposes startup resources, stops the loop and enters ERROR. Rethrow reaches prepareClient. Its second terminate is guarded. No general in-page restart was found. |
+
+A [worker operation](../../web/game/worker/RenderDataWorker.js) can return
+an error for one id. A worker error instead stops the member, rejects all
+pending ids and retains failure for subsequent requests. A caller abort
+can reject before worker acknowledgement. The pool has no general reply
+deadline equivalent to the coordinator timeout. The [fault controls](../evidence/browser-entry.md#startup-fault-replay)
+separate construction failure, request rejection, worker stop and delay.
+
+**Technique comparison.** Refreshed [TSPS main](https://github.com/RSPSApp/tsps/tree/1b490377760f5a2170eff8d76cac349240cbe976/client/game).
+Caches.ts loadCacheFilesAuto falls back to loadCacheFiles.
+OsrsClient.ts runPhasedLoading warns on several title failures and
+RenderDataWorkerPool.ts initCache uses per-worker initialization.
+VarcPersistence.ts offers unbind and dispose. Python_RS uses its own
+group fallback, mandatory art, explicit promise join and page-bound
+persistence. TSPS does not establish native prerequisites.
+
+### Preferences and listeners
+
+Client.setUp (`client.ip`, BCI 475) reads Preferences.readPreferences
+(`ii.ao(I)Lci;`) before applying window mode. Failed reads can retain
+defaults. Version 13 includes title mute, window mode, parameters,
+remembered name, Hide, brightness, volumes, terms version, FPS and draw
+distance. A parameter can be used in the login request. On successful
+account header read, flag 1 consumes four stream values for
+Preferences.putParameter (`ci.bg(Ljava/lang/String;IB)V`). The other path
+skips the four plain bytes without consuming those stream values.
+Preferences.updateRememberedUsername (`ci.wh(Lci;Ljava/lang/String;I)V`)
+and the asynchronous write request (`id.al(B)V`) precede the rebuild.
+The bridge receives flag zero from Python_RS. Browser LoginState instead
+changes saved identity on login_ok. Device FPS, fullscreen, idle and
+brightness settings are read during client construction.
+
+Varcs (`dx.<init>()V` at `an.av` 3270) reads 2/19 flags and types, then
+loads preference file “2” (`dx.ak(I)V`). Versions 0–1 restore eligible
+integers and discard legacy strings. Versions 2–3 use typed entries.
+Varcs.write (`dx.au(I)V`) emits version 3. Reset (`uu.ai`) clears
+transient entries (`dx.af(I)V`). During play tryWrite (`dx.ag(I)V`)
+checks elapsed time strictly over 10 s, advances the check time and
+writes if dirty. Shutdown also tests dirty state.
+
+The browser restores persistent integer and string pairs under
+`osrs.varcs.oldschool.v1`, shared by accounts at that origin. This
+snapshot has no typed-array or long collection. resetWidgetSession
+attempts a dirty write and replaces the VM and manager when present.
+The loop checks for 60 s since the last write. Pagehide and beforeunload
+also flush. Denied storage can lose the attempted change. See the
+[packed and live reads](../evidence/browser-entry.md#packed-login-scripts-and-preferences).
+
+The page installs form, connecting Escape, mute, audio unlock, resize,
+motion, visibility and bitmap label observers outside individual login
+attempts. prepareLoginScreen subscribes once. Re-entering title schedules
+music and starts the guarded loop. [GameContainer](../../web/game/GameContainer.js)
+returns disposal for FPS, responsiveness and sidebar subscriptions, but
+the page does not retain the function. Fullscreen restoration uses a
+one-shot pointer listener when enabled. Socket callbacks belong to each
+sendLogin call. closeSession tests socket identity. Widget work checks
+the session token, root request, mount and listener identity where
+applicable. Prepared scripts can run immediately. A deferred load
+rechecks ownership, and listener errors can be reported once and return
+false. Page teardown and late completions remain separate lifetime checks.
 
 ## Title, input and world choice
 
@@ -427,18 +522,13 @@ future has data. Several transitions can run in a single call.
    platform and archive information. Ordinary login carries checksums.
    Beta splits them between initial and deferred writes. See the
    [exact writer sequence](../evidence/browser-entry.md#checksum-and-allocation-cross-checks). Apply the session packet streams.
-3. Response 21 in 20 reads transfer delay and counts down before retry.
-   15 in 40 takes the reconnect payload path. 64 consumes an additional
-   length-prefixed payload. 23 allows one retry. 29 reads a length and
-   three strings. 69 waits on a challenge/result exchange. 61 checks the
-   DOB flag and also reaches response dispatch. Do not infer a successful
-   resubmission from a state assignment alone. The >2,000-cycle limit and
-   I/O exceptions permit a port retry then −3/−2. These are cycle checks.
-4. Response 2 normally requires the success length 37. The explicit fields
-   consume **34** bytes after length. Read preference flag and four bytes,
-   persist remembered-name choice, staff and player mod, slot, membership
-   and three longs. The following smart ISAAC opcode and unsigned length
-   are separate reads. Adding three padding bytes would displace that header.
+3. The [response branches](#response-and-retry-boundaries) distinguish
+   status handling, transfer, challenge and the shared retry allowance.
+4. On ordinary success read preference flag and four bytes, persist the
+   remembered-name choice, read staff and player mod, slot, membership
+   and three longs. The 34 bytes plus the local three-byte first packet
+   header satisfy the 37-byte wait. There is no padding.
+
 5. Once the first payload is complete, reset state (`uu.ai`), initialize
    player slots (`db.fc`), choose camera focus (`aa.by`), read normal
    rebuild (`ia.dk`). Reconnect uses the other slots call. Login success
@@ -454,6 +544,36 @@ Client.markGameUpdateReloadAttempted (`client.ax(I)V`) sets the flag on
 entry. Even the first 68 shows the restart response in the
 [dispatcher replay](../evidence/browser-entry.md#title-dispatch-checks).
 A dispatch result alone does not establish local server support.
+
+### Response and retry boundaries
+
+Read [the injected and bridge splits](../evidence/browser-entry.md#injected-login-and-fragmented-bridge-headers)
+with Client.doCycleLogin (`client.ie(I)V`). Login.setLoginState
+(`mo.hd(Lch;I)V`) sets `lv.ly` independently of the game state.
+On entry to 20, 40, 45 or 50, `jw.au` selects init and resets both
+counters. The injected first-init check can interpose a launcher update.
+Connect and handshake then advance through `ch.al/at/ax/aj/ac/ab`.
+Seed reads accumulate across cycles. A nonzero handshake result dispatches
+immediately. Cycles that reach the timeout check increment the counter
+and trigger timeout handling when it exceeds 2,000. The following
+branches are after the login request.
+
+| Input | Next read or action |
+|---|---|
+| 2 ordinary | `ch.an` validates 37. `ch.av` waits for **all 37** before reading the 34 account bytes. `ch.ae` parses the variable opcode and explicit size. `ch.ar` waits for the payload, returning early on a short read. That return bypasses the ordinary timeout increment. |
+| 2 beta | `ch.ay` resumes secondary loading via state 0. At completion `ch.ah` sends the remaining checksums before `ch.an`. |
+| 15 in 40 | `ch.ai` starts with unknown length, waits for two length bytes, reads the reconnect payload and checks the final slot offset. Other states reach response dispatch. |
+| 21 in 20 | `ch.ak/as` reads a byte, sets (byte+3)×60 and counts down immediately. The display divides by 60. The unit is a login cycle. |
+| 23 | First retry shares the counter with timeout and I/O, without changing port. Exhaustion dispatches 23. Timeout and I/O switch ports on the first retry and dispatch −3 and −2 respectively on exhaustion. |
+| 29, 64 | `ch.ad/aw` reads a two-byte length and three strings before returning to 10. `ch.af/au` reads a one-byte length and consumes the complete extra body before another status. |
+| 61 | Only exactly one available trailing byte is tested for 1. Setting `ch.ac` does not prevent fall-through to dispatch and DOB presentation. |
+| 69 | `ch.aq/ag/ap` reads a two-byte length, waits for the challenge and then the asynchronous result. Failure paths dispatch 22. A completed reply returns to the response wait. External service behaviour is untested. |
+
+The bridge reads a fixed 35 bytes after status 2. It ignores the length
+value, validates the slot and can return before any rebuild bytes arrive.
+Its initial_position read is a separate gate. A new browser attempt opens
+a new socket. The injected state 20 input handler skips the 10/11 form
+branch, so the browser’s connecting Escape is a local cancellation action.
 
 ### Python_RS transport and presentation boundary
 
@@ -496,15 +616,60 @@ A dispatch result alone does not establish local server support.
    includes 10 → 20 → 25 → 30. Enum entries 40/45/50 do not establish
    live reconnect, hop or DOB implementation.
 
+### When a player is admitted
+
+[The live interruption checks](../evidence/browser-entry.md#setup-cancellation-and-admission)
+distinguish five events. Only the engine publishes a player to the world.
+
+1. [handle_game_login](../../net/game_login.py) checks duplicates before
+   and after asynchronous password work, rechecks new registration,
+   allocates a slot, writes the native success reply and enters add_player
+   without yielding between the reservation checks and insertion.
+2. [PlayerLoginProcess](../../engine/process/player_login_process.py)
+   inserts the session before awaiting preparation. Exception or cancellation
+   queues login_setup_failed. Success enqueues the session. The login
+   handler sets login_ready in finally for WEB and MOBILE, including
+   failure. Native and PREVIEW do not have this event.
+3. The [interactive bridge](../../net/browser_server.py) checks slot and
+   exact name after the rebuild, waits for the event, checks logged_in,
+   binds browser state and attempts login_ok. It neither waits for
+   fully_ready nor re-reads the player table after the wait. Input relay
+   starts after the send. During setup there is no concurrent receive
+   loop that withdraws the pending native login. Preview without game
+   skips binding. The separate [binary gateway](../../net/browser_gateway.py)
+   uses PREVIEW and a handshake after its login reply.
+4. Each process pass examines up to 100 queued sessions after logout.
+   It skips logged-out entries, checks slot identity, closing writer
+   and EOF, then registers, sets fully_ready, occupies the tile and
+   publishes session_engine_login. An exception resets readiness and
+   queues logout. A still-live session starts the packet reader.
+5. [Logout](../../engine/process/player_logout_process.py) marks the
+   player offline and reserves removal before cleanup. The drain saves
+   eligible fully_ready players and protects replacement slots by
+   identity. The bridge finally cancels and gathers relays, clears browser
+   bindings and closes upstream. Returning to title alone cannot tell
+   whether a new account was saved. A close observed before admission
+   and a close observed after admission have different outcomes.
+
 ### Order within send_login_packets
 
-After IF_OPENTOP, chat filters precede session_login subscribers, operation
+On a loaded save, apply_entity and restore_private_filter precede
+send_login_packets. After IF_OPENTOP, chat filters precede session_login
+subscribers (including social initialization), operation
 visibility, interaction modes, varp reset, forced clientcode values, quest
 values, overlays, grants and player_login subscribers. Flush changes before
 2498, camera reset, 828, 5141, 626 and 876. Stats and the later run and
 saved-setting synchronization must survive callback writes in order. The
-second 876 follows restored values. Removing one on the basis of matching
-script IDs would discard a distinct initialization boundary. Compare
+second 876 follows restored values on loaded saves. Private mode is
+reapplied after reset, its parent excluded from the template baseline
+and its validated bits protected when the saved parent is restored.
+Friend presence is an engine admission callback.
+
+[The packed and returning controls](../evidence/browser-entry.md#packed-login-scripts-and-preferences)
+show different string reads across the two 876 calls. On root 161,
+handleWidgetPayload snapshots panel 171 before each call. If the script
+leaves −1, its finally block restores the prior panel or inventory 3.
+Keep both passes. Compare
 [interface restoration](webgl-interfaces.md#login-and-restoration) and
 [social delivery](browser-social.md) for their independent owners.
 
@@ -741,7 +906,8 @@ improvement are preservation decisions.
 | A6 · S3 | Partially matching · high | E3 cr.ao/df/eu → resetSession reserves state, drawScene creates root-dependent stores later | Extra post-login allocation possible, copying empty Java arrays would cost memory | Reuse only demonstrably independent state. Check camera and minimap first-use placement. |
 | A7 · S3 | Partially matching · high | E3 an.av/fk.at/ef.ao → loadFonts, initCacheDependent, initTextures and HeadingIndicators | Different font set, palette timing, heading models on demand and deferred material uploads can move work into play | Test brightness, glyphs, sprite availability and first heading. Do not prebuild every pose. |
 | A9 · S3 | Matching · high, bounded | E3 Rasterizer3D.buildPalette → ColorUtil.buildPalette matched all entries at three gamma settings | No CPU colour difference in these controls. Rebuilding unchanged palettes adds work | Keep current algorithm. Verify live brightness propagation separately. |
-| A8 · S2 | Unnecessarily duplicated · high | E1–2 client.id/uu.ahq → initCache and prepareClient both terminate on inner failure, earlier failures differ | Termination is guarded. Recovery and state presentation vary by failure site | Consolidate only overlapping finalization. Check manifest, setup and worker errors separately. |
+| A8 · S2 | Unnecessarily duplicated · high | E1–2 client.id/uu.ahq → initCache and prepareClient both terminate on inner failure, earlier failures differ | Termination is guarded. A constructor throw bypassed failure presentation while init errors reached ERROR | Consolidate only overlapping finalization. Replay construction, delayed replies, manifest failure and reload. |
+| A10 · S3 | Partially matching · high | E3 dx.ak/ag/af → VarcPersistence and VarManager restore a narrower set, flush at different times and share a browser key | Denial can restore older values. Recreating the manager discards transient data | Preserve the 876 passes and packed persistence flags. Verify actual typed consumers before extending the format. |
 | T1 · S1 | Incorrect · high | E4 qx.ar/ex.ab → createLoginRenderer keyboard dispatch | Enter at title and Escape in form failed observed routes. No meaningful performance cost | Implement local routes without double submit or trapping assisted input. |
 | T2 · S4 | Missing · high | E4 gu.al/qx.ar → SHOW_CLIENT_LOGO false, loadTitleLogo default only | Absent identity and variant cue, unnecessary phase | Derive supported variant from configuration. Verify fallback assets. |
 | T3 · S4 | Partially matching · high | E4 qx.ar → assets, titleScene and style.css | Wide mirror exists. Box, button and mute geometry, cursor, text and clipping differ. Resize can repaint | Compare logical baselines, hit edges, motion and mute. Retire impossible selector after coverage. |
@@ -751,7 +917,8 @@ improvement are preservation decisions.
 | W1 · S6 | Missing · high | E5 wf.sv/wo.ac → main native provider only | No title control. In-game 69:0 reaches unsupported list opcode 6500 | Bind only truthful configuration. Verify failure, empty list, keyboard and actual row states. |
 | W3 · S6 | Incorrect · high | E5 pr.bu → registerClientOps MAP_WORLD returns 301 against configured world 1 | Wrong title or current-row styling possible after W1. Twelve packed readers | Verify the configured source and all readers with the interface owner before any change. Display remains blocked by W1. |
 | W2 · S7 | Missing · high | E5 pp.aa/client.jz → fixed sendLogin, no selectable hop route | No host switch, warning, membership refresh or beta cycle | Require real routing and transfer first. Persistent selection open. |
-| L1 · S5 | Browser-specific requirement · high | E6 client.ie → sendLogin/authenticate/NativeClientR243.connect | Extra bridge and login_ready barrier, different checksum and timeout boundaries | Preserve packet and account compatibility. Verify slow, partial and stale socket paths. |
+| L1 · S5 | Browser-specific requirement · high | E6 client.ie → sendLogin/authenticate/NativeClientR243.connect | Fixed 35-byte read after status accepts a changed length. login_ready can precede admission | Preserve local framing. Verify length handling, retry and late results against the split controls. |
+| L4 · S5 | Partially matching · high under controlled delay | E4/E6 ex.ab skips form Escape in 20. Browser returnToStart closes the socket while handle_browser can still finish binding | A new player was saved after Escape when the write was held across admission | Preserve cancellation and server authority. Verify closure before and after admission, unbind, save and retry. No guarantee of rollback from UI state. |
 | L2 · S7 | Missing · high | E6/E9 client.ie/xf.bg → closeSession and handle_game_login reject continuation | Disconnect requires a fresh build | Keep clean return. Require independently supported reconnect before exposing retry-as-resume. |
 | L3 · S8 | Matching · high, bounded | E6 db.fc/ia.dk → rebuild_r243 and decode_login | Injected readers recover the generated ordinary local coordinate and footer | Preserve this case. Other planes, active neighbours and partial packets require separate coverage. |
 | B1 · S8 | Unverified · medium | E7 rl4.zt → SdMapDataLoader and buildCompletedSquare can return an incomplete candidate | Possible transient missing scenery or later rebuild | Trace required versus optional misses to installation and pixels. Check non-cacheable output too. |
