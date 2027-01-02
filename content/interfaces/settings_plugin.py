@@ -14,6 +14,7 @@ from api.player_output.ui_api import (
 from content.interfaces.gameframe import GAMEFRAME_BY_MODE, move_gameframe
 from engine.events.event_bus import PluginScript
 from engine.game.movement import toggle_run
+from engine.world import current_world
 from api.script.script_dsl import (
     on_if_open, on_if_script_trigger, on_modal_button, on_overlay_button, on_player_login,
 )
@@ -35,32 +36,14 @@ P_LABEL = "param_1086"
 WIDGET_TOGGLE = 0
 WIDGET_DROPDOWN = 2
 
-# {category_index: [(key, widget_type, label), ...]} -- index is the sub
-CATEGORY_ROWS = {}
-# [(category_index, local_sub), ...] -- index is the search-mode sub
-GLOBAL_ROWS = []
-# {setting_key: ("varp"|"varbit", id)} -- toggles, from settings_clicked_toggle
-KEY_VARS = {}
-# {setting_key: ("varp"|"varbit", id)} -- dropdowns, from settings_set_dropdown
-DROPDOWN_VARS = {}
-# {setting_key: {dropdown_index: actual_value}} -- reverse-enum transforms
-# for dropdowns where the dropdown index ≠ the varbit value to write.
-DROPDOWN_TRANSFORMS = {}
-
 _RE_CASE = re.compile(r"case (\d+) :\s*\n((?:(?! *case )(?!\}).*\n)*)")
 _RE_CALL = re.compile(r"~(\w+)")
 _RE_FLIP = re.compile(r"%(\w+) = calc\(1 - %\1\)")
 _RE_ASSIGN = re.compile(r"%(\w+) = [^;]*\$int")
 
 
-def _struct_id(ref):
-    """'struct_3620' -> 3620."""
-    if isinstance(ref, str) and ref.startswith("struct_"):
-        try:
-            return int(ref[7:])
-        except ValueError:
-            pass
-    return None
+def _struct_id(dumps, ref):
+    return ref if isinstance(ref, int) else dumps.struct_names.get(ref)
 
 
 def _enum_ordered(dumps, enum_id):
@@ -72,39 +55,39 @@ def _enum_ordered(dumps, enum_id):
 
 
 def index_catalog(dumps, enum_overrides=None):
+    names = dumps.param_names
+    category_settings = names[P_CATEGORY_SETTINGS]
+    setting_key, widget, label = names[P_SETTING_KEY], names[P_WIDGET_TYPE], names[P_LABEL]
     categories = {}
     all_rows = []
     for category, cat_ref in enumerate(_enum_ordered(dumps, CATEGORY_ENUM)):
-        definition = dumps.structs.get(_struct_id(cat_ref)) or {}
-        enum_id = dumps.resolve_enum(definition.get(P_CATEGORY_SETTINGS, ""))
+        definition = dumps.structs.get(_struct_id(dumps, cat_ref)) or {}
+        enum_id = definition.get(category_settings)
         if enum_id is None:
             continue
         rows = []
-        refs = (enum_overrides or {}).get(enum_id, _enum_ordered(dumps, enum_id))
+        refs = (enum_overrides or {}).get(enum_id)
+        if refs is None:
+            refs = _enum_ordered(dumps, enum_id)
         for ref in refs:
-            struct = dumps.structs.get(_struct_id(ref)) or {}
-            try:
-                setting_id = int(struct.get(P_SETTING_KEY, -1))
-            except ValueError:
-                setting_id = -1
-            try:
-                widget_type = int(struct.get(P_WIDGET_TYPE, 0))
-            except ValueError:
-                widget_type = 0
-            rows.append((setting_id, widget_type, struct.get(P_LABEL) or ""))
+            struct = dumps.structs.get(_struct_id(dumps, ref)) or {}
+            # Missing keys disable dispatch. Keep the slot even for an empty struct.
+            rows.append((struct.get(setting_key, -1), struct.get(widget, 0), struct.get(label) or ""))
         categories[category] = rows
         all_rows.extend((category, slot) for slot in range(len(rows)))
     return categories, all_rows
 
 
 def settings_enum_entries(dumps):
-    entries = [(key, _struct_id(ref))
+    entries = [(key, _struct_id(dumps, ref))
                for key, ref in sorted(dumps.enums[CHAT_SETTINGS_ENUM]["values"].items())]
+    setting_key = dumps.param_names[P_SETTING_KEY]
+    widget = dumps.param_names[P_WIDGET_TYPE]
     definition = dumps.structs[DIALOGUE_DISPLAY_STRUCT]
-    if int(definition[P_SETTING_KEY]) != DIALOGUE_DISPLAY_SETTING or int(definition[P_WIDGET_TYPE]) != WIDGET_TOGGLE:
+    if definition[setting_key] != DIALOGUE_DISPLAY_SETTING or definition[widget] != WIDGET_TOGGLE:
         raise ValueError("Unexpected revision-243 dialogue display struct")
     matches = [struct for _, struct in entries
-               if (dumps.structs.get(struct) or {}).get(P_SETTING_KEY) == str(DIALOGUE_DISPLAY_SETTING)]
+               if (dumps.structs.get(struct) or {}).get(setting_key) == DIALOGUE_DISPLAY_SETTING]
     if matches and matches != [DIALOGUE_DISPLAY_STRUCT]:
         raise ValueError("Ambiguous dialogue display setting")
     if not matches:
@@ -112,35 +95,34 @@ def settings_enum_entries(dumps):
     return entries
 
 
-browser_catalog = None
-BROWSER_CATEGORY_ROWS = {}
-BROWSER_GLOBAL_ROWS = []
+@dataclass(frozen=True, slots=True)
+class SettingsCatalog:
+    native: tuple[dict, list]
+    browser: tuple[dict, list]
+    payload: dict
 
 
 def send_settings_catalog():
-    # Browser bridge serializes the same content-data payload as TSPS.
-    return browser_catalog
+    settings = current_world().settings_catalog
+    return settings.payload if settings else None
 
 
 def build_index(dumps):
-    global browser_catalog, BROWSER_CATEGORY_ROWS, BROWSER_GLOBAL_ROWS
-    categories, all_rows = index_catalog(dumps)
-    CATEGORY_ROWS.clear()
-    CATEGORY_ROWS.update(categories)
-    GLOBAL_ROWS[:] = all_rows
+    native = index_catalog(dumps)
     entries = settings_enum_entries(dumps)
-    BROWSER_CATEGORY_ROWS, BROWSER_GLOBAL_ROWS = index_catalog(
-        dumps, {CHAT_SETTINGS_ENUM: [f"struct_{struct}" for _, struct in entries]})
-    browser_catalog = {"type": "content_data", "payload": {"gamemodeId": SETTINGS_CATALOG_SOURCE,
+    browser = index_catalog(dumps, {CHAT_SETTINGS_ENUM: [struct for _, struct in entries]})
+    payload = {"type": "content_data", "payload": {"gamemodeId": SETTINGS_CATALOG_SOURCE,
         "datasets": [{"key": "enumOverrides", "rows": [{"enumId": CHAT_SETTINGS_ENUM,
             "valueType": "J", "defaultValue": -1, "entries": entries}]}]}}
-    return len(GLOBAL_ROWS)
+    current_world().settings_catalog = SettingsCatalog(native, browser, payload)
+    return len(native[1])
 
 
 def catalog(session):
-    if getattr(session, "browser_client", False):
-        return BROWSER_CATEGORY_ROWS, BROWSER_GLOBAL_ROWS
-    return CATEGORY_ROWS, GLOBAL_ROWS
+    settings = current_world().settings_catalog
+    if settings is None:
+        return {}, []
+    return settings.browser if getattr(session, "browser_client", False) else settings.native
 
 
 def build_key_vars(dumps):
@@ -150,11 +132,11 @@ def build_key_vars(dumps):
     `%X = calc(1 - %X)` are taken. Multi-write and custom procs are
     left out deliberately; a wrong varbit write is worse than none.
     """
-    KEY_VARS.clear()
+    keys = {}
     proc = dumps.get_proc("settings_clicked_toggle")
     if proc is None:
         logger.warning("settings_all: settings_clicked_toggle not in dumps")
-        return 0
+        return {}
 
     skipped = 0
     for key_str, body in _RE_CASE.findall(proc.raw_text):
@@ -174,11 +156,11 @@ def build_key_vars(dumps):
         if kind not in ("varp", "varbit"):
             skipped += 1
             continue
-        KEY_VARS[int(key_str)] = (kind, var_id)
+        keys[int(key_str)] = (kind, var_id)
 
-    logger.info(f"settings_all: {len(KEY_VARS)} setting keys mapped to a "
+    logger.info(f"settings_all: {len(keys)} setting keys mapped to a "
                 f"var, {skipped} left unmapped")
-    return len(KEY_VARS)
+    return keys
 
 
 def build_dropdown_vars(dumps):
@@ -195,11 +177,11 @@ def build_dropdown_vars(dumps):
     offers in-range options, so the clamp cannot fire from a legitimate
     click. An out-of-range value would mean a malformed packet.
     """
-    DROPDOWN_VARS.clear()
+    drops = {}
     proc = dumps.get_proc("settings_set_dropdown")
     if proc is None:
         logger.warning("settings_all: settings_set_dropdown not in dumps")
-        return 0
+        return {}
 
     for key_str, body in _RE_CASE.findall(proc.raw_text):
         names = set(_RE_ASSIGN.findall(body))
@@ -216,10 +198,10 @@ def build_dropdown_vars(dumps):
             if kind in ("varp", "varbit"):
                 found[n] = (kind, var_id)
         if len(found) == 1:
-            DROPDOWN_VARS[int(key_str)] = next(iter(found.values()))
+            drops[int(key_str)] = next(iter(found.values()))
 
-    logger.info(f"settings_all: {len(DROPDOWN_VARS)} dropdown keys mapped")
-    return len(DROPDOWN_VARS)
+    logger.info(f"settings_all: {len(drops)} dropdown keys mapped")
+    return drops
 
 
 def resolve(session, sub):
@@ -401,8 +383,8 @@ class SettingsPlugin(PluginScript):
         keys = build_key_vars(dumps)
         drops = build_dropdown_vars(dumps)
         logger.info(f"settings_all: {rows} rows across "
-                    f"{len(CATEGORY_ROWS)} categories, {keys} toggles + "
-                    f"{drops} dropdowns mapped")
+                    f"{len(current_world().settings_catalog.native[0])} categories, {len(keys)} toggles + "
+                    f"{len(drops)} dropdowns mapped")
 
         # Client-side dropdowns absent from settings_set_dropdown.
         manual_dropdowns = {
@@ -420,21 +402,19 @@ class SettingsPlugin(PluginScript):
             238: ("varbit", varbits.antidrag_disablekey),
         }
         for key, target in manual_dropdowns.items():
-            DROPDOWN_VARS.setdefault(key, target)
+            drops.setdefault(key, target)
         # enum_4302 reverse: dropdown idx → varbit value
-        _ANTIDRAG_REVERSE = {0: 0, 1: 81, 2: 82}
-        DROPDOWN_TRANSFORMS[237] = _ANTIDRAG_REVERSE
-        DROPDOWN_TRANSFORMS[238] = _ANTIDRAG_REVERSE
-        DROPDOWN_TRANSFORMS[340] = {0: 81, 1: 82}
+        antidrag = {0: 0, 1: 81, 2: 82}
+        transforms = {237: antidrag, 238: antidrag, 340: {0: 81, 1: 82}}
         logger.info(f"settings_all: {len(manual_dropdowns)} manual "
                     f"dropdown entries added "
-                    f"({len(DROPDOWN_TRANSFORMS)} with transforms)")
+                    f"({len(transforms)} with transforms)")
 
         on_if_script_trigger(bus, components.settings_settings_clickzone, 3416078959,
                              _settings_volume, arguments=2, modal=True)
 
         def show_category(session, op, sub=-1, **_):
-            if sub not in CATEGORY_ROWS:
+            if sub not in catalog(session)[0]:
                 return
             session.settings_category = sub
             session.varps.set_varbit(varbits.settings_category, sub)
@@ -475,7 +455,7 @@ class SettingsPlugin(PluginScript):
                              f"(key {key}) is widget type {wtype} — not a "
                              f"toggle, ignored")
                 return
-            var = KEY_VARS.get(key)
+            var = keys.get(key)
             if var is None:
                 logger.debug(f"[{session.username}] settings {label!r} "
                              f"(key {key}) has no mapped var — ignored")
@@ -503,10 +483,10 @@ class SettingsPlugin(PluginScript):
             value = (sub - 2) // 3
             if key in PRIORITIES and value >= PRIORITIES[key][2]:
                 return
-            xform = DROPDOWN_TRANSFORMS.get(key)
+            xform = transforms.get(key)
             if xform is not None:
                 value = xform.get(value, value)
-            var = DROPDOWN_VARS.get(key)
+            var = drops.get(key)
             if var is None:
                 logger.debug(f"[{session.username}] dropdown key {key} has "
                              f"no mapped var (device option?) — ignored")

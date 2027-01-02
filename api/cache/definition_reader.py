@@ -7,6 +7,8 @@ from api.cache.text import read_string, skip_string
 
 I16 = struct.Struct(">h")
 I64 = struct.Struct(">q")
+# Long-backed entries in the injected aaj.aj dispatch table.
+LONG_TYPES = frozenset({49, 56, 71, 110, 115, 116, 213})
 
 
 class DefinitionBuffer:
@@ -26,6 +28,12 @@ class DefinitionBuffer:
         except ValueError as error:
             raise self.error("unterminated string") from error
         return value
+
+    def params(self, values, definitions=None):
+        try:
+            self.offset = read_params(self.data, self.offset, values, definitions)
+        except (IndexError, struct.error, ValueError) as error:
+            raise self.error(f"invalid parameters: {error}") from error
 
     def integer(self, field: struct.Struct | None = None) -> int:
         pos = self.offset
@@ -67,7 +75,7 @@ def read_nullable_loc(data, pos):
     return None if value == -1 else value, pos + 3
 
 
-def read_params(data, pos, params):
+def read_params(data, pos, params, definitions=None):
     """Consume a 249 list (lv.ao). Scenery discards the values."""
     if pos < 0:
         raise IndexError("negative parameter offset")
@@ -82,12 +90,20 @@ def read_params(data, pos, params):
             if params is None:
                 pos = skip_string(data, pos)
             else:
-                params[key], pos = read_string(data, pos)
+                value, pos = read_string(data, pos)
         else:
             field = I64 if kind == 2 else I32
             if params is not None:
-                params[key], = field.unpack_from(data, pos)
+                value, = field.unpack_from(data, pos)
             pos += field.size
+        # zc.al appends. zc.lq finds the earliest node across all 249 blocks.
+        if params is not None and key not in params:
+            if definitions is not None:
+                if key not in definitions:
+                    raise ValueError(f"unknown parameter {key}")
+                if not definitions[key].accepts(kind):
+                    raise ValueError(f"wrong kind {kind} for parameter {key}")
+            params[key] = value
     if pos > len(data):
         raise IndexError("truncated parameter list")
     return pos

@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from api.cache.enum_type import load_enums
+from api.cache.struct_type import load_structs
 from api.parsers.enum_views import EnumViews
 from api.parsers.sym_resolve import read_symbol_maps, symbol_rows
 
@@ -133,8 +134,10 @@ class DumpsLoader:
                                     # exist as BOTH proc and clientscript
         self.script_by_id = {}      # {script_id: CS2Script}
 
-        # Packed enum views are world-local, including on warm starts.
-        self.structs = {}           # {struct_id: {"param_1077": "56", ...}}
+        # Packed definitions are world-local, including on warm starts.
+        self.params, self.structs = {}, {}
+        self.param_names, self.param_ids = {}, {}
+        self.struct_names, self.struct_ids = {}, {}
         self.enums = {}
         self.enum_names, self.enum_ids = {}, {}
 
@@ -145,6 +148,7 @@ class DumpsLoader:
         self._load_inventory_names(inv_capacities)
         self._load_interface_names()
         if cache is not None:
+            self._load_structs(cache)
             self._load_enums(cache)
         cache_path = self.path / ".dumps_cache.pkl"
         if self._try_load_cache(cache_path):
@@ -153,7 +157,6 @@ class DumpsLoader:
         self._load_symbols()
         self._load_interfaces()
         self._load_scripts()
-        self._load_structs()
         logger.info(
             f"DumpsLoader: {len(self.components)} components, "
             f"{len(self.scripts)} scripts, {len(self.varbit_defs)} varbits"
@@ -168,24 +171,24 @@ class DumpsLoader:
         "varc_names", "varc_ids", "script_names", "script_ids",
         "client_script_names",
         "interfaces", "components", "scripts", "script_by_id",
-        "structs",
     )
 
     def _dumps_fingerprint(self):
         """Newest source mtime for the remaining cached projections."""
         newest = 0.0
-        for sub in ("symbols", "config/dump.struct", "interface", "script"):
+        for sub in ("symbols", "interface", "script"):
             d = self.path / sub
             if d.is_dir():
                 for f in d.iterdir():
-                    if sub == "symbols" and f.name in ("varp.sym", "varbit.sym", "inv.sym", "enum.sym"):
+                    if sub == "symbols" and f.name in (
+                            "varp.sym", "varbit.sym", "inv.sym", "enum.sym", "struct.sym", "param.sym"):
                         continue
                     t = f.stat().st_mtime
                     if t > newest:
                         newest = t
             elif d.is_file():
                 newest = max(newest, d.stat().st_mtime)
-        return f"content-v3:{newest}"
+        return f"content-v4:{newest}"
 
     def _try_load_cache(self, cache_path):
         if not cache_path.exists():
@@ -425,28 +428,17 @@ class DumpsLoader:
     # ------------------------------------------------------------------
     # Name resolution helpers
     # ------------------------------------------------------------------
-    def _load_structs(self):
-        """Parse dump.struct → {struct_id: {param_name: value_str}}."""
-        path = self.path / "config" / "dump.struct"
-        if not path.exists():
-            return
-        current_id = None
-        with open(path, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if line.startswith("// "):
-                    try:
-                        current_id = int(line[3:])
-                        self.structs.setdefault(current_id, {})
-                    except ValueError:
-                        current_id = None
-                elif line.startswith("param=") and current_id is not None:
-                    # param=param_1077,56
-                    rest = line[6:]
-                    comma = rest.find(",")
-                    if comma > 0:
-                        self.structs[current_id][rest[:comma]] = rest[comma+1:]
-        logger.info(f"DumpsLoader: {len(self.structs)} structs loaded")
+    def _load_structs(self, cache):
+        params, structs = load_structs(cache)
+        param_names, param_ids = read_symbol_maps(self.path, "param.sym", required=True)
+        struct_names, struct_ids = read_symbol_maps(self.path, "struct.sym", required=True)
+        if param_ids.keys() != params.keys():
+            raise ValueError("param.sym IDs differ from cache 2/11")
+        if struct_ids.keys() != structs.keys():
+            raise ValueError("struct.sym IDs differ from cache 2/34")
+        self.param_names, self.param_ids = param_names, param_ids
+        self.struct_names, self.struct_ids = struct_names, struct_ids
+        self.params, self.structs = params, structs
 
     def _load_enums(self, cache):
         definitions = load_enums(cache)

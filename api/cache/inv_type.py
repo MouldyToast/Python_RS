@@ -1,7 +1,7 @@
 """Inventory capacities from packed config archive 2, group 5."""
 
 from api.cache.cache_store import ArchiveIndex, U16, read_group_files
-from api.cache.definition_reader import DefinitionBuffer, read_params
+from api.cache.definition_reader import DefinitionBuffer
 
 
 def decode_inv_capacity(data):
@@ -9,6 +9,12 @@ def decode_inv_capacity(data):
     # replace a size and interleave it with parameter blocks.
     if len(data) == 4 and data[0] == 2 and data[3] == 0:
         return U16.unpack_from(data, 1)[0]
+    return decode_inv(data)[0]
+
+
+def decode_inv(data):
+    """Full InvDefinition for variable records with interleaved parameters."""
+    params = {}
     reader = DefinitionBuffer(data, "InvType")
     size = 0
     while True:
@@ -16,14 +22,11 @@ def decode_inv_capacity(data):
         if code == 0:
             if reader.offset != len(data):
                 raise reader.error("trailing bytes")
-            return size
+            return size, params
         if code == 2:
             size = reader.integer(U16)
         elif code == 249:
-            try:
-                reader.offset = read_params(data, reader.offset, None)
-            except (IndexError, ValueError) as error:
-                raise reader.error("truncated parameters") from error
+            reader.params(params)
         else:
             raise reader.error(f"unknown opcode {code}", reader.offset - 1)
 

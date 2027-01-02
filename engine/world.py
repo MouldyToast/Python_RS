@@ -16,6 +16,7 @@ def same_area(first, second):
 class WorldState:
     def __init__(self):
         self._players = {}
+        self.settings_catalog = None
         self.instance_regions = None
         self.instance_manager = None
         self.ground_objs = None

@@ -91,8 +91,7 @@ def load_sym_names(dumps_path, filename):
     return _symbol_maps(Path(dumps_path).absolute(), filename)[0]
 
 
-@cache
-def _spot_names(path):
+def read_spot_names(path):
     by_name, by_id = {}, {}
     text = path.read_text(encoding="utf-8", errors="replace")
     for match in re.finditer(r"^//[ \t]+(\d+)[ \t]*\n\[([^\]\n]+)\][ \t]*$", text, re.MULTILINE):
@@ -100,6 +99,9 @@ def _spot_names(path):
         by_name[name] = spot_id
         by_id[spot_id] = name
     return by_name, by_id
+
+
+_spot_names = cache(read_spot_names)
 
 
 def _sym(server, filename):

@@ -139,6 +139,19 @@ components and the spot label exception. Exercise both tournament lists,
 spellbooks, staff affinities, recipes, slot maps, emotes and settings.
 The world supplies packed data even on a warm interface/script load.
 
+For [parameters and structs](../evidence/cache-readers.md#packed-structs-and-parameters),
+compare param.sym and struct.sym in both directions, including aliases
+and parameter annotations. Use ParamDefinition (`ps.<init>(Lze;I)V`) on
+2/11 for types, defaults and membership. Recheck the type dispatch
+length and long IDs separately from DB string handling. Replay
+StructComposition (`pd.<init>(Lze;I)V`) on 2/34 and InvDefinition
+(`ok.<init>(Lze;)V`) on 2/5. Check the first occurrence across repeated
+249 blocks, signed long and string values, and item, NPC and scenery
+alignment. Verify all settings rows in order, their symbolic parameter
+keys, server missing values and the browser-only dialogue override.
+[World-local settings](../evidence/cache-readers.md#settings-catalogue-ownership)
+must use the current packed groups even on a warm start.
+
 ## Compare pinned protocol revisions
 
 Run `tools.protocol_diff` from Python_RS with a local rsprox checkout. Both revisions can come from the same rsprox commit when it contains both trees. Use a full Python_RS history for the pinned historical test.

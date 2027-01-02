@@ -1,6 +1,6 @@
 # Revision 243 Cache and Definition Reader Migration
 
-**rev243_pure_python · Stage 5 in progress · enums verified**
+**rev243_pure_python · Stage 5 verified · Stage 5A next**
 
 **Goal · Packed definitions with revision-matched symbols.** Keep the full
 [`data/osrs-dumps`](../../data/osrs-dumps) snapshot in Git on every revision
@@ -16,27 +16,27 @@ benchmark tools, protocol redesign and revision upgrades outside this plan.
 
 ## Current checkpoint
 
-**Next · Stage 5 structs and parameters.** Start at
-[read_params](../../api/cache/definition_reader.py) and compare
-IterableHashTable insertion and lookup with entity and inventory consumers.
-Check ParamDefinition defaults independently, then use the typed results
-to replace the struct text path in settings. Reuse the
-[verified enums](../evidence/cache-readers.md#stage-5-verification).
-Repeat the [combined checks](../evidence/cache-readers.md#combined-regression-checks)
-and [matched trials](../evidence/cache-readers.md#stage-4-cost-controls).
+**Next · Stage 5A, DB rows and schemas.** Start at
+[_DbBuffer.column_type](../../api/cache/db_repository.py). Trace
+load_db_table, load_db_row and DbRepository through catalogues and sailing.
+Compare type dispatch, declared bounds, duplicate columns, defaults and
+termination against the [client controls](../evidence/cache-readers.md#database-world-entities-and-music).
+Then review world entities and the music table 44 projection separately.
+Repeat the [combined checks](../evidence/cache-readers.md#stage-5-combined-checks)
+and [matched trials](../evidence/cache-readers.md#stage-5-matched-costs).
 Keep the [symbol exception](#runtime-boundary) in every handover.
 
-### Stage 5 continuation prompt
+### Stage 5A continuation prompt
 
 ```text
-Continue Stage 5 of the Revision 243 Cache and Definition Reader Migration
+Begin Stage 5A of the Revision 243 Cache and Definition Reader Migration
 on rev243_pure_python. Follow AGENTS.md, including incremental server
 improvements. Read docs/README.md, docs/plans/cache-readers.md,
 docs/evidence/cache-readers.md and docs/reference/revision-upgrade.md
-in full. Verify the remote branch, locate the verified Stage 4 commits
+in full. Verify the remote branch, locate both verified Stage 5 commits
 and preserve subsequent work. Authenticate the latest complete r243.zip,
 named.zip, cache 2796 and matching osrs-dumps tree against the evidence.
-Confirm Stages 1, 2A–2E, 3 and both parts of Stage 4 remain intact.
+Confirm Stages 1, 2A–2E, 3, 4 and 5 remain intact.
 Preserve the exception established at 7ef6e808ef87b9325f3108102916427704009fe8.
 
 Keep osrs-dumps in Git for every revision. Its symbolic names, ID
@@ -49,24 +49,34 @@ Use packed definitions for properties. Retire only proven duplicates.
 Independently verify any necessary non-symbol data absent from the
 cache before retiring its existing source. Report unresolved cases.
 
-Start at api/cache/definition_reader.py read_params. Trace the settings
-catalogue, DumpsLoader and all registered, indirect and offline callers.
-Use named sources, mappings, direct code and injected bytecode. Execute
-originals independently where possible. Compare the pinned OpenRune
-gameplay callers. Preserve the verified ordered enum and server map
-semantics, both symbolic views and the tournament walk.
+Start at api/cache/db_repository.py _DbBuffer.column_type. Trace
+load_db_table, load_db_row and DbRepository, all ordered and derived
+indexes, registrations, indirect callers, lifetimes and offline tools.
+Use named sources, then check mapping confidence, owners, descriptors,
+direct calls, null exclusions and injected bytecode. Execute originals
+independently where possible. Compare actual pinned OpenRune gameplay
+scripts and processors. Preserve the existing variable, inventory,
+ordered enum, parameter, struct and settings semantics.
 
-Reconcile all 4,051 structs in 2/34 and 2,784 parameter definitions
-in 2/11. Verify typed values, references, null and numeric defaults,
-membership, duplicate keys and 249 consumers including InvDefinition.
-Build on Stage 2C widths and Stage 4 capacity handling. Use independent
-fixtures for unobserved forms. Keep historical comparisons usable.
-Avoid repeated full splits and cross-world or stale pickle state.
+Reconcile all 17,249 rows in 2/38 and 274 schemas in 2/39 including
+269 populated indexes. Check dispatch, signed widths, type 42, long
+types, unknown types, sparse and empty tables, declared counts,
+duplicates, defaults, termination, tuple order, error offsets and
+immutability. Check catalogues 39–41 and every sailing join and
+derived index before releasing the temporary repository.
+
+Separately verify all 14 world entities in 2/72, optional fields,
+actions, flag 28, ship and deck consumers. Then replay all 893 music
+rows in table 44. Compare display and sort names, missing values,
+repeated areas, duration, MIDI, variables, hidden and presence fields.
+Preserve row and MIDI symbols, server regions, order, filters, reverse
+indexes, unlocks and playback. Retire the duplicate runtime text scan
+and only proven equivalent indexes in the verified consumer change.
 
 Reproduce discrepancies and measure matched performance and memory
 before edits. Add independent fixtures. Consolidate equivalent readers,
 compare every affected mapping and repeat combined populations, prior
-regressions and measurements. Account for Stage 2E, 3 and 4 timing
+regressions and measurements. Account for Stage 2E, 3, 4 and 5 timing
 and four-worker variation. Preserve optimised terrain, scenery, collision,
 bulk reads, scoped config reuse, packed Huffman and world preparation.
 
@@ -85,7 +95,7 @@ evidence, corrections, consolidation, retained symbols and exceptions,
 population differences, matched costs, checks, failures, skips, per-file
 changes and separate production, test, documentation and data totals.
 Give the exact next action and a copyable prompt retaining the symbol
-exception. Stop before Stage 5A.
+exception. Stop before Stage 6.
 ```
 
 ## Runtime boundary
@@ -133,8 +143,8 @@ satisfy a row without a rewrite. Keep one responsibility active at a time.
 | 2D | [Text and signed hashes verified](../evidence/cache-readers.md#stage-2d-verification). Only hidden NPC and item ground slots changed in the packed replay. | `api.cache.text` and `definition_reader` replace duplicate scans, conversions and base action handling. Preserve counted chat, world and inventory rules, credential bytes and packet failures. |
 | 2E | [Binary inventory verified](../evidence/cache-readers.md#stage-2e-verification). Direct object selection rejects bad widths. World membership reads signed types and both optional blocks. | Packet framing and callers share widths and transforms. Keep stream and error contracts, optimised maps, bulk and offline formats. Injected replay, combined populations and both clients passed. |
 | 3 | [JS5 files](../evidence/cache-readers.md#stage-3-verification) and [packed chat](../evidence/cache-readers.md#packed-chat-ownership) verified. All ordered files matched the injected client. Each world uses 10/1/0 without the binary dump. | CacheStore shares one config decode during startup with private projections. Shared inflation and checked splits retire duplicate codecs and unused sizing. PlayerRegistry replaces global chat state. Keep raw delivery, optional CRCs and map profiling. |
-| 4 | [Variables](../evidence/cache-readers.md#stage-4-verification) and [inventories](../evidence/cache-readers.md#packed-inventory-capacities) verified. All 19,926 tuples, 1,037 capacities, 27,237 names and 118 long markers matched. | Share packed tuples and fresh symbol maps. Check player sizes before registration, reuse 2/5 for the shipyard and share save bounds. Only offline comparisons read dump.varbit and dump.inv. General parameter values remain in Stage 5. |
-| 5 | [Enums verified](../evidence/cache-readers.md#stage-5-verification). All 47,682 ordered pairs, first matches and explicit server maps agree. Structs and parameters remain open. | One world split replaces dump.enum and the tournament reread. Keep both symbolic views. Verify typed defaults and references, shared 249 reads, duplicate keys, inventory parameters and settings before retiring dump.struct. |
+| 4 | [Variables](../evidence/cache-readers.md#stage-4-verification) and [inventories](../evidence/cache-readers.md#packed-inventory-capacities) verified. All 19,926 tuples, 1,037 capacities, 27,237 names and 118 long markers matched. | Share packed tuples and fresh symbol maps. Check player sizes before registration, reuse 2/5 for the shipyard and share save bounds. Only offline comparisons read dump.varbit and dump.inv. |
+| 5 | [Enums](../evidence/cache-readers.md#stage-5-verification), [structs and parameters](../evidence/cache-readers.md#packed-structs-and-parameters) verified. All 47,682 ordered pairs, 20,921 struct values and 2,784 definitions matched. | One split per group replaces dump value reads and the tournament reread. Preserve symbolic views, first client matches, explicit server maps and the shared 249 reader. Both world-local settings lists matched. |
 | 5A | DB and world entities. Check schema defaults, unknown types, optional fields, sailing joins, music table 44 and all derived indexes. | Reuse verified projections before releasing DB state. Remove the runtime music text scan and duplicate indexes where equivalent. |
 | 6 | Items, NPCs and scenery. Compare each family separately, including transforms, actions, examines, collision and server-owned overrides. | Migrate callers off parallel text definitions and fallback scans. Avoid duplicate entity graphs. Preserve terrain, scenery, collision and worker optimisations. |
 | 7 | Animation and model data. Verify sequence delays and combat death timing, then frame, model and spot references. Leave client-only formats with their owners. | Replace runtime sequence text scans. Share derived delays and avoid loading full models for ID-only callers. |

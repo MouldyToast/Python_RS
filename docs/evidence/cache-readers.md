@@ -10,7 +10,7 @@ supersedes the short smart, packed integer and chat prefix findings.
 [Stage 2E](#stage-2e-verification) covers the complete binary inventory and combined replay.
 [Stage 3](#stage-3-verification) supersedes the JS5 file and chat source findings.
 [Stage 4](#stage-4-verification) supersedes the variable and inventory reader findings.
-[Stage 5](#stage-5-verification) supersedes the enum reader findings.
+[Stage 5](#stage-5-verification) supersedes the enum, struct and parameter findings.
 Other definition comparisons come from the Stage 0 audit of
 `ed7c04add5d256ae9dda3ef2cab7a28c0485560f`.
 Migration of non-symbol dump reads remains open. The [runtime boundary](../plans/cache-readers.md#runtime-boundary)
@@ -968,7 +968,7 @@ argument. Do not substitute cleaned methods or run a UI to infer fields.
 | NPC 118 then 106 | Replacing the transform clears fallback 4. Injected targets [3, −1] include the final default. Keep count + 1 choices, signed lighting, model −1, sparse icon gaps and replacement colour arrays. |
 | Parameter 249 | `lv.ao` uses u3 keys, kind 1 string, 2 signed long, otherwise signed int. `f90102000001000000000000000200` now yields 2 at key 1 and consumes the record. Loc skips the same layout. |
 | Conditional operations | `pl.aa(Lze;IIIIIIB)Z` consumes 2, 13 or 15 fixed bytes then a NUL string. Loc 102 previously skipped 14. Use client item 200–202 over conflicting extension skips, NPC 251–253 and loc 100–102. Preserve NPC conditions and signed bounds. |
-| DB and enum | `jp.ax` → `if.al(IB)Laae;` → `aaj.aj` → `aae.fc` → `zq.al`. Signed long minimum verified for 49, 56, 71, 110, 115, 116 and 213. Keep the type allowlist. Enum 7 uses i4 keys and i8 values, 8 discards an i8 default. Keep last-write maps until Stage 5. |
+| DB and enum | `jp.ax` → `if.al(IB)Laae;` → `aaj.aj` → `aae.fc` → `zq.al`. Signed long minimum verified for 49, 56, 71, 110, 115, 116 and 213. Keep the type allowlist. Enum 7 uses i4 keys and i8 values, 8 discards an i8 default. See [Stage 5](#stage-5-verification) for both lookup policies. |
 | World entity | `oc` passes width, height, x, y to `xj`. Signed 4–7, unsigned 8/9, 20, 25 and 27, byte 2/23/24, nullable sprite 26 and flag 28 with no payload. Preserve server geometry and action policy. |
 
 [Fixed-width fixtures](../../tests/test_fixed_width.py) exercise every
@@ -2002,8 +2002,8 @@ after matching every file and its order.
   dimensions, models and targets, ordered enums, NPC names, sizes, both
   model lists, icons and transformations, item names, costs, signed
   weights and slots and worn models, varbit triples, DB types, values
-  and defaults, world bounds and sprites. No new differences. Parameter
-  and struct semantics remain for Stage 5. Recheck 4,891 multilocs,
+  and defaults, world bounds and sprites. No new differences. See [Stage 5](#packed-structs-and-parameters)
+  for parameter and struct semantics. Recheck 4,891 multilocs,
   2,333 varbit and 20 varp selectors, 99,425 DB tuples with 129,949
   values, 269 row indexes and catalogue tables 39–41. Normalise ordered
   mappings and dataclass fields recursively, sorting only sets. The
@@ -2339,7 +2339,7 @@ missing, extra or changed entries. All sizes were positive.
   and 02001cf901000000010000000700 yields 28 with integer parameter
   1 equal to seven. The former Python reader rejected both longer
   records. Use DefinitionBuffer and read_params to consume verified
-  widths for the capacity projection. General values remain for Stage 5.
+  widths for the capacity projection. See [Stage 5](#packed-structs-and-parameters) for values.
   A short field failed in the JVM. Unknown 0300 yielded zero there.
   The server rejects unknown tags, truncation and suffixes. Keep zero
   as the decoder default and reject it when loading usable capacities.
@@ -2591,6 +2591,97 @@ ID or unreadable group retains its empty result.
   Python recipe checks and sublists. No equivalent tournament script
   was found at that pin.
 
+### Packed structs and parameters
+
+Use [the group and constructor map](#inputs-and-reproduction) and
+[the independent headless replay](#fixed-widths-and-provider-selection).
+Compare the two populations separately before joining by numeric key.
+The [packed reader](../../api/cache/struct_type.py) reads 2/11 first.
+The only live struct projection is the settings catalogue. Publish both
+groups together after validating symbols and the stored kinds.
+
+- ParamDefinition (mq.ao → `ps.<init>(Lze;I)V`) starts with type and both
+  numbers zero, null string and isMembersOnly true. Apply 1 and 8 in
+  stream order. The former rejects zero and selects type 36 for 's',
+  otherwise 0. The latter uses the unsigned byte. Read signed defaults
+  2 and 7 independently, 5 as a terminated string, 4 clears membership.
+  Compare ps.ag × −1904100337 modulo 2³², rd(), ma(), au, ak and
+  getDefaultValue (`ps.ax(B)Ljava/lang/Object;`). For each of 256 final
+  bytes, test string and long selection through `if.al(IB)Laae;` and
+  aaj.aj. The array has 220 entries. Only 36 selects a string. Share
+  49, 56, 71, 110, 115, 116 and 213 with the DB reader. Leave its separate
+  36/42 string rule and allowlist unchanged. Out-of-range final types
+  fail at client lookup and are rejected during server load.
+- All 2,784 definitions matched the JVM including 1,612 empty records,
+  862 integer and 310 string defaults and 64 cleared flags. Check all
+  param.sym annotations against the types in dump.param. The names and
+  IDs come from symbols, the defaults and types from 2/11. Retain the
+  distinction between a missing string and an empty string. No live
+  parameter text reader was needed. No change to membership policy.
+- StructComposition (dj.al → `pd.<init>(Lze;I)V`) and InvDefinition
+  (jb.al → `ok.<init>(Lze;)V`) share `lv.ao(Lze;Lzc;B)Lzc;`. Retain
+  [249 widths](#enums-structs-and-parameters). IterableHashTable
+  appends (`zc.al(Lwa;J)V`) and getByHash (`zc.lq(Lzc;J)Lwa;`) walks
+  oldest first. The old Python reader overwrote an existing key.
+  The JVM returns 7 for key 1 in
+  `f9020000000100000007000000010000000800`. Consume later duplicates
+  fully while keeping the first, including across separate 249 blocks.
+  Check getIntParam (`pd.ax(IIB)I`), getStringParam
+  (`pd.ac(ILjava/lang/String;I)Ljava/lang/String;`) and getLongParam
+  (`pd.aj(IJ)J`). Absent keys use the supplied fallback. The long
+  getter also accepts an int. Other mismatches throw. Reject a missing
+  definition or incompatible first value in a struct at load time.
+- Compare the iterator keys and typed getters for all 4,051 structs
+  including 752 empty records. The 14,774 integers and 6,147 strings
+  matched by key and value. No missing, extra or changed IDs for either
+  group. Across enums, structs and parameters, compare the headers
+  with the three symbol files in both directions. Group each dump
+  token by the declared type, substitute the independent symbol or
+  constant and compare each occurrence including keys and defaults.
+  All 120,081 comparisons across 27 types passed, including 2,928
+  tokens starting with a quote. Literal string content stays intact.
+- Replay the three [ordered enum fixtures](../../tests/test_packed_enums.py)
+  and [struct fixtures](../../tests/test_packed_structs.py) on the JVM.
+  The signed long minimum and fallback −1, empty string and CP1252
+  fallback, and signed integer fallback matched. Interleave size 2,
+  both test blocks and size 4 in an inventory. The JVM returns size
+  4 and string €? for key 2. Use the same blocks for items and NPCs
+  and check the subsequent scenery width with values skipped.
+  Keep the four-byte inventory path for every real capacity.
+  Reject truncated or unknown records and bytes past the terminator.
+
+### Settings catalogue ownership
+
+[SettingsPlugin](../../content/interfaces/settings_plugin.py) resolves
+category 422 in key order, follows struct.sym and the enum ID at
+param_745, then resolves param_1077, param_1078 and param_1086 by
+param.sym. Retain absent setting −1, widget 0 and label empty for
+dispatch even though the definition defaults include 0 and “Missing
+name”. Keep slots stable. The OpenRune Settings.getCategories TreeMap,
+SettingCategory.populateSettings and Setting getters use ordered
+categories and explicit fallbacks. AllSettingsScript dispatches by
+setting type. Python retains its own event grants, search order,
+dropdown transforms and browser-only dialogue override.
+
+Compare every row and sub-index. Native has 541, browser 542.
+The extra chat row is (62, 4452) in enum 1561, setting 303. Both
+[bridge](../../net/browser_server.py) sends use the existing world
+scope on the initial tick and before opening interface 134. Build the
+two lists and payload before replacing the world's catalogue. Bind
+script-derived toggle and dropdown maps to each registration. Test
+nested worlds, invalid rebuild, category selection, search, controls
+and close. No change to click timing, login rules or the client payload.
+
+The [loader](../../api/parsers/dumps_loader.py) reads fresh enum,
+parameter and struct symbols before pickle admission. An alias retains
+its forward entry and the last reverse label. Reject conflicting names
+and mismatched ID sets. Keep struct and spot reverse labels local to
+the world views. Cache-free comparisons use [offline fixtures](../../tests/fixtures.py).
+Repeat the source and AST search for paths, attributes, imports and
+aliases. Remaining enum text references in content and magic are
+provenance comments. Entity text and settings script reads belong to
+Stages 6 and 8. The unrelated pickle remains for later migration.
+
 ### Stage 5 combined checks
 
 Repeat the [Stage 4 controls](#combined-regression-checks). Run the
@@ -2629,6 +2720,29 @@ and KeyboardInterrupt at 2/8 during construction. In every case the
 startup index was discarded, data and index files closed and the prior
 symbol resolver remained installed.
 
+The combined change passed 27 focused tests and six offline checks.
+Repeat the four fault injections at 2/8, 2/11 and 2/34. All twelve
+cleaned up. Start two loaders from a warm pickle with stale packed
+fields and poison enum, struct and parameter dumps. Reject opens of
+those dumps, add aliases to all three symbol files between loads and
+verify both catalogue lists and the exact browser payload stay equal.
+Check the original loader still has its own names.
+
+On the final build full discovery passed 2,826 Python tests and 648 Node
+tests. The separate four-login sequence passed with no skips. Two benchmark preflight
+checks required more free space on the repository volume. Use the same
+staged sources on a volume with at least 512 MiB free. One run there
+logged two rendering errors, stopped during browser discovery and
+recorded a first-login renderer crash after login_ok. No confirmed
+cause. Release temporary analysis files before browser checks. The
+isolated first login, pyramid doors, scene depth and world menu tests
+passed before the full rerun. On that rerun discovery passed and
+Chromium crashed on returning Play at the summary panel. Run
+`python -m tools.verify tests.test_web_welcome_login.WelcomeLoginTests.run_play`,
+then `python -m tools.verify tests.test_web_welcome_login`. Both passed
+with the same application and no changes to checks or timeouts. The
+earlier four-login sequence on this build also passed.
+
 ### Stage 5 matched costs
 
 Use the [Stage 4 process controls](#stage-4-cost-controls) with seed 42.
@@ -2644,9 +2758,13 @@ Trace one additional retained result after collection. Values in ms and bytes.
 | Ordered packed enums | 37.954 | 37.729 | 6,722,490 | 8,357,567 |
 | Tournament single split | 13.906 | 12.999 | 56,248 | 3,252,149 |
 | Tournament reused group | 0.038 | 0.008 | 20,376 | 30,048 |
+| Text structs alone | 9.554 | 8.170 | 3,428,924 | 3,442,784 |
+| Packed structs, parameters and both symbol maps | 26.207 | 24.333 | 4,092,425 | 5,525,352 |
 
 The packed reader checks every record even on warm pickle loads.
-Startup admits 215,891 additional raw bytes. Lazy symbol maps have
+Startup admits 215,891 additional raw bytes for 2/8 and another
+141,984 for 2/11 and 2/34. Include validation and symbol costs.
+The previous struct projection had no parameter definition coverage. Lazy symbol maps have
 additional cost when used. Keep the ordered representation to preserve
 repeats. Avoid repeated full group work on a live interaction.
 
@@ -2661,6 +2779,13 @@ startup. Times in seconds, process RSS in MiB. Each start uses all
 |---|---:|---|---|---|---|
 | Stage 4 | 18.746 | 17.024, 18.590 | 30.197 / 28.618 | 17.341 / 3.304 | 977.01 / 570.16 |
 | Enums | 16.372 | 17.107, 17.236 | 24.132 / 23.747 | 16.406 / 1.424 | 978.52 / 645.86 |
+| All Stage 5 | 18.854 | 21.935, 18.566 | 25.511 / 25.283 | 17.177 / 1.526 | 977.78 / 641.78 |
+
+For the two final four-worker trials compare terrain wait 2.745 / 0.293 s,
+aggregate terrain thread CPU 21.515 / 22.275 s, scenery CPU 22.779 /
+23.096 s and GC pauses 1.068 / 1.145 s. Wall variation includes waiting.
+The three new group reads occur after preparation. All three starts
+released the world and store. Post-stop RSS includes allocator retention.
 
 As in [Stage 2E](#timing-investigation), [Stage 3](#js5-matched-costs)
 and Stage 4, map, loader, GC and allocator effects vary independently.

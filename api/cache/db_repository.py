@@ -11,10 +11,8 @@ from types import MappingProxyType
 from api.cache.cache_store import (
     ArchiveIndex, CacheStore, I32, read_group_files, read_short_smart, read_uleb128,
 )
-from api.cache.definition_reader import DefinitionBuffer, I64
+from api.cache.definition_reader import DefinitionBuffer, I64, LONG_TYPES
 
-# Long-backed entries in the injected aaj.aj dispatch table.
-_LONG_TYPES = frozenset({49, 56, 71, 110, 115, 116, 213})
 _STRING_TYPES = frozenset({36, 42})
 # TSPS ScriptVarType plus integer-backed types present in the packed 2796 groups.
 _INT_TYPES = frozenset({
@@ -62,12 +60,12 @@ class _DbBuffer(DefinitionBuffer):
     def value(self, type_id: int) -> DbValue:
         if type_id in _STRING_TYPES:
             return self.string()
-        return self.integer(I64 if type_id in _LONG_TYPES else I32)
+        return self.integer(I64 if type_id in LONG_TYPES else I32)
 
     def column_type(self) -> int:
         offset = self.offset
         type_id = self.smart()
-        if type_id not in _INT_TYPES and type_id not in _STRING_TYPES and type_id not in _LONG_TYPES:
+        if type_id not in _INT_TYPES and type_id not in _STRING_TYPES and type_id not in LONG_TYPES:
             raise self.error(f"unknown script variable type {type_id}", offset)
         return type_id
 

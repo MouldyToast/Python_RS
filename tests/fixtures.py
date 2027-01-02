@@ -45,6 +45,27 @@ def dump_enums():
     return result
 
 
+def load_dump_settings(loader):
+    """Offline settings controls, limited to the four fields used for dispatch."""
+    loader.enums = dump_enums()
+    loader.enum_names, loader.enum_ids = read_symbol_maps(DUMPS, "enum.sym")
+    loader.param_names, loader.param_ids = read_symbol_maps(DUMPS, "param.sym")
+    loader.struct_names, loader.struct_ids = read_symbol_maps(DUMPS, "struct.sym")
+    result = {}
+    for line in (DUMPS / "config/dump.struct").read_text(encoding="utf-8").splitlines():
+        if line.startswith("// "):
+            row = result[int(line[3:])] = {}
+        elif line.startswith("param="):
+            name, value = line[6:].split(",", 1)
+            if name == "param_745":
+                row[loader.param_names[name]] = loader.enum_names[value]
+            elif name in ("param_1077", "param_1078"):
+                row[loader.param_names[name]] = int(value)
+            elif name == "param_1086":
+                row[loader.param_names[name]] = value
+    loader.structs = result
+
+
 @cache
 def loaded_dumps():
     from tools.cache_diff import read_dump_varbits
@@ -54,8 +75,7 @@ def loaded_dumps():
             loader = DumpsLoader(DUMPS).load(cache=store)
     else:
         loader = DumpsLoader(DUMPS).load()
-        loader.enums = dump_enums()
-        loader.enum_names, loader.enum_ids = read_symbol_maps(DUMPS, "enum.sym")
+        load_dump_settings(loader)
     loader.varbit_defs = read_dump_varbits(loader)
     return loader
 

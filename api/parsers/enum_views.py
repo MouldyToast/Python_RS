@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 
-from api.parsers.sym_resolve import read_symbol_maps, _spot_names
+from api.parsers.sym_resolve import read_spot_names, read_symbol_maps
 
 # Enum tags are unsigned bytes, distinct from parameter type IDs.
 _SYMBOLS = {
@@ -19,6 +19,8 @@ class EnumViews(Mapping):
         self.definitions = definitions
         self._loader = loader
         self._ids = {"enum": loader.enum_ids, "inv": loader.inv_ids}
+        if loader.struct_ids:
+            self._ids["struct"] = loader.struct_ids
         self._views = {}
 
     def __iter__(self):
@@ -61,7 +63,9 @@ class EnumViews(Mapping):
             prefix = {"R": "area", "C": "colour", "x": "texture"}[kind]
             return f"{prefix}_{value}"
         if kind == "t":
-            return _spot_names(self._loader.path / "config/dump.spot")[1][value]
+            if "spot" not in self._ids:
+                _, self._ids["spot"] = read_spot_names(self._loader.path / "config/dump.spot")
+            return self._ids["spot"][value]
         namespace = _SYMBOLS[kind]
         if namespace not in self._ids:
             _, ids = read_symbol_maps(self._loader.path, namespace + ".sym", required=True)
