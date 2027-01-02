@@ -8,10 +8,11 @@
   now decides once for both clients after the first tick, replacing the separate
   browser trigger. RuneLite hosts interface 378 at 165:40 and the browser uses it as the root.
 
-**Next — public overhead chat B, actor drawing.** A preserves identity, style
-and lifetime through movement. Start in the frame renderer. Project the local
-and nearby speakers through the same world views as prayer icons, share NPC
-layout and check stacking, movement and expiry. Leave effects and filters to C.
+**Next — public overhead chat C, style and visibility.** The browser projects
+local and remote speech with NPCs. Start with OverheadTextOverlay and compare
+ActorFacing and FontTypeFace against TSPS. Check colour tables and motion,
+clip scroll and slide, then verify chat effects and viewer filters without
+changing chatbox delivery or NPC lifetime.
 
 **Next widget backlog item — [W1, shared IF1 decoding](#w1-shared-if1-decoding).**
 Work in order, [one responsibility at a time](../../AGENTS.md#one-responsibility-at-a-time).
@@ -274,7 +275,7 @@ event ranges and one effective action per click.
 |---|---|
 | Skills and Journal | Prove tooltip after 1154 XP and boost to 15, 320 op 2 → guide init, navigation and 860:4 close. Check Journal saved page and 399 quest details beyond list grants. |
 | Combat, inventory, equipment and Prayer | Check special and autocast restoration, quick prayer and level displays across layouts. Reproduce rapid Shift release on shark 385, sparse submenus, drag reconciliation and item-specific effects. See storage for the price and death panels. |
-| Public overhead chat | A verified through [player updates](../reference/webgl-interfaces.md#chat-and-keyboard-input). B actor drawing and C formatting and visibility remain open. |
+| Public overhead chat | A verified through [player updates](../reference/webgl-interfaces.md#chat-and-keyboard-input). B [shared actor drawing](../reference/webgl-actors.md#overhead-speech) verified. C formatting and visibility remains open. |
 | Account, Friends and Channel | Establish 109 data/actions, 429 snapshots, friend/ignore mutations, status and channel 7 membership and switching. Verify autochat, private, friends and clan messaging with two accounts, including minimap colours. Public type 0 is the existing control. |
 | Logout, Emotes and Music | Separate world selection and hopping from logout. Trace 216 grid ops 1–3 through missing sequences and dispatch. Verify 239 unlock progression, other operations and audible output independently of selection. |
 | Settings | Check saved values, custom colours, key remapping, device limits, actual fullscreen, gamma invalidation and hardware hit alignment using the [scale fixtures](../reference/webgl-interfaces.md#settings-and-scaling). |

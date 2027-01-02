@@ -13,8 +13,9 @@ import { GroundItemMeshes } from "./render/render/draw3.js";
 import { getGfxPlacement } from "./render/render/draw.js";
 import { buildNpcModelHighlightTriangles } from "./render/render/interact/highlight2.js";
 import { rebuildInstanceGeometry, loadInstanceScene, scheduleInstanceLocUpdate, clearInstance } from "./render/render/instance.js";
+import { getOverheadChat } from "./game/ecs/PlayerEcs.js";
 import {
-    appendNpcOverlays, appendPlayerPrayer, beginSceneFrame, prepareWorldFrame, checkFrameInteractions, finishSceneFrame, maskWorldImage, updateMapStreaming,
+    drawActorOverlays, playerOverheadHeight, beginSceneFrame, prepareWorldFrame, checkFrameInteractions, finishSceneFrame, maskWorldImage, updateMapStreaming,
 } from "./render/render/frame/render.js";
 import { isGeometryMapVisible } from "./render/render/frame/render2.js";
 import { NpcInstanceFlushController } from "./game/npc/NpcInstanceFlushController.js";
@@ -1142,23 +1143,29 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         );
         const renderPlayers = [local, ...visiblePlayers];
         const playerModels = playerRenderer.preparePoses(renderPlayers, now, players.size + 1, local);
-        const npcTexts = [], overheadPrayers = [];
+        const actorOverlays = [];
         const projectActorOverlay = (offset, height, id) => projectOverlay(animator.getTransform(id)?.matrix ?? view.matrix,
             offset[0], offset[1] + height, offset[2], output.width, output.height);
-        for (const player of renderPlayers) {
+        for (const player of [local, ...nearbyPlayers]) {
             const model = playerModels.get(player);
-            if (!model) continue;
+            const chat = getOverheadChat(player, cycle);
+            if (!model && !chat) continue;
             const at = player === local ? localTile : actorPosition(player, now);
             const halfSize = footprintHalf(playerFootprint(player, now));
             const ground = groundY(at.x, at.z, halfSize, player.level, actorDeck(player));
             const offset = [at.x - baseX - 31.5, ground, at.z - baseZ - 31.5];
-            const bounds = actorBufferBounds.get(model.buffer);
-            if (player !== local && !isDeckActor(player) && !actorInFrustum(planes, offset, bounds)) continue;
+            const bounds = actorBufferBounds.get(model?.buffer);
+            const drawModel = model && (player === local || isDeckActor(player) || actorInFrustum(planes, offset, bounds));
+            if (!drawModel && !chat) continue;
             const grounding = actorGrounding(player, offset, halfSize);
             if (!grounding) continue;
-            drawActor(player, now, model, offset, undefined, translucentDraws, grounding);
-            appendPlayerPrayer(overheadPrayers, player, h => projectActorOverlay(offset, h, grounding.square.worldViewId),
-                bounds.top);
+            if (drawModel) drawActor(player, now, model, offset, undefined, translucentDraws, grounding);
+            if (chat || player.headIconPrayer >= 0) {
+                const viewId = grounding.square.worldViewId;
+                const height = playerOverheadHeight(player, bounds?.top ?? 200 / 128, playerRenderer.seqTypeLoader);
+                actorOverlays.push({player, chat, viewId, height,
+                    project: h => projectActorOverlay(offset, h, viewId)});
+            }
         }
         const npcTypeLoader = renderer.osrsClient.npcTypeLoader;
         for (const entry of visibleMaps) {
@@ -1168,20 +1175,24 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             for (const { template: mesh, instances } of bundlesForMap(entry)) {
                 if (!mesh?.buffer && !mesh?.animationReady) continue;
                 for (const npc of instances) {
-                    if (!shouldRenderNpcFromMap(selection, npc)) continue;
+                    const drawModel = shouldRenderNpcFromMap(selection, npc);
+                    const text = npcEcs.getOverheadText(npc.id, cycle);
+                    if (!drawModel && !text) continue;
                     const center = (npc.size - 1) / 2;
                     const at = actorPosition(npc, now);
                     const x = at.x + center + (deck?.view.baseX ?? 0);
                     const z = at.z + center + (deck?.view.baseY ?? 0);
                     const offset = [x - baseX - 31.5, groundY(x, z, footprintHalf(npcFootprint(npc)), npc.level, deck), z - baseZ - 31.5];
-                    drawActor(npc, now, mesh, offset, deck ? undefined : planes, translucentDraws);
+                    if (drawModel) drawActor(npc, now, mesh, offset, deck ? undefined : planes, translucentDraws);
                     const state = npcEcs.actors.get(npc.id);
                     if (state && state.spawn === npc.spawn) {
+                        const type = npcTypeLoader?.load(npc.modelType ?? npc.type);
+                        if (!text && !state.combatOverlays && !type?.headIconSpriteIds?.length) continue;
                         const pose = displayedNpcPoses.get(npc.spawn) ?? mesh.buffer;
                         const height = actorBufferBounds.get(pose)?.top ?? npc.size ?? 1;
-                        appendNpcOverlays(combatOverlay, state, cycle,
-                            h => projectActorOverlay(offset, h, deck?.view.id), height, npcEcs,
-                            npcTypeLoader?.load(npc.modelType ?? npc.type), npcTexts, overheadPrayers);
+                        const viewId = deck?.view.id;
+                        actorOverlays.push({npc: state, type, chat: text ? {text} : undefined, viewId, height,
+                            project: h => projectActorOverlay(offset, h, viewId)});
                     }
                 }
             }
@@ -1224,8 +1235,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             gl.disable(gl.BLEND);
         }
         bindWorldEntity(undefined);
-        renderer.overheadTextOverlay?.draw(combatOverlay, npcTexts);
-        renderer.overheadPrayerOverlay?.draw(combatOverlay, overheadPrayers);
+        drawActorOverlays(renderer, combatOverlay, actorOverlays, cycle, local);
         finishSceneFrame(renderer, gl, program, squareReady, viewport, () => {
             combatOverlay.flush(program, output.width, output.height);
         });

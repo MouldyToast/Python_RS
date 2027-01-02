@@ -683,6 +683,21 @@ class WelcomeLoginTests(unittest.TestCase):
             const input = client.widgetManager.getWidgetByUid((162 << 16) | 58);
             return input.text.includes("Chat after mount") && client.cs2Vm.varManager.getVarcString(335) === "Chat after mount";
         }""")
+        await page.evaluate("""() => {
+            const client = window.testWidgetsOverlay().client;
+            const overlay = client.worldRenderer.overheadTextOverlay;
+            const draw = overlay.draw;
+            window.testLocalSpeech = false;
+            overlay.draw = function(context, entries, ...args) {
+                draw.call(this, context, entries, ...args);
+                const chat = client.getPlayerPosition()?.overheadChat;
+                if (chat?.text === "Chat after mount" && entries.some(entry =>
+                    entry.text === chat.text && entry.endCycle === chat.endCycle && entry.point.every(Number.isFinite))) {
+                    window.testLocalSpeech = true;
+                    overlay.draw = draw;
+                }
+            };
+        }""")
         await page.keyboard.press("Enter")
         line = await page.wait_for_function("""() => {
             const overlay = window.testWidgetsOverlay();
@@ -700,6 +715,7 @@ class WelcomeLoginTests(unittest.TestCase):
         self.assertTrue(any(count and blue > 240 and abs(red - 144) < 5 and abs(green - 144) < 5
                             for count, (red, green, blue) in pixels.getcolors(10_000)))
 
+        await page.wait_for_function("() => window.testLocalSpeech")
         await page.keyboard.type("::pos")
         await page.keyboard.press("Enter")
         await page.wait_for_function("""() => {

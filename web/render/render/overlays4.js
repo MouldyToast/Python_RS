@@ -44,16 +44,16 @@ export function registerNpcHealthBarUpdate(actor, bar, cycle) {
     state.bars.set(bar.id, {...bar, start, end: start + 300});
 }
 
-export function drawNpcCombatOverlays(draw, actor, cycle, project, height) {
+export function drawNpcCombatOverlays(draw, actor, cycle, project, height, stack = -2) {
     const state = actor.combatOverlays;
-    if (!state) return;
-    let barOffset = 0;
+    if (!state) return stack;
     for (const [id, bar] of state.bars) {
         if (cycle >= bar.end) { state.bars.delete(id); continue; }
         if (cycle < bar.start) continue;
-        const point = project(height);
-        if (point) drawHealthBar(draw, bar, cycle, point[0], point[1] - 4 - barOffset);
-        barOffset += 7;
+        const point = project(height + 15 / 128);
+        stack += 5;
+        if (point) drawHealthBar(draw, bar, cycle, point[0], point[1] - stack + 5);
+        stack += 2;
     }
     state.hits.forEach((hit, slot) => {
         if (cycle >= hit.end) { delete state.hits[slot]; return; }
@@ -61,5 +61,5 @@ export function drawNpcCombatOverlays(draw, actor, cycle, project, height) {
         const point = project(height / 2);
         if (point) drawHitsplat(draw, hit, slot, ...point);
     });
-    return barOffset ? barOffset - 2 : undefined;
+    return stack;
 }

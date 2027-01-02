@@ -3,6 +3,8 @@ import test from "node:test";
 import { OsrsClient } from "../web/game/OsrsClient.js";
 import { getOverheadChat, stampPlayerUpdate } from "../web/game/ecs/PlayerEcs.js";
 import { receiveUpdate } from "../web/game/movement/PlayerMovementSync.js";
+import { drawActorOverlays, playerOverheadHeight } from "../web/render/render/frame/render.js";
+import { OverheadTextOverlay } from "../web/ui/devoverlay/OverheadTextOverlay.js";
 
 function fixture() {
     const local = { serverId: 1, allocation: 3, level: 0, x: 3200, z: 3200 };
@@ -61,4 +63,55 @@ test("absence, slot reuse and name-only history cannot attach stale chat", () =>
     assert.equal(fresh.overheadChat, undefined);
     assert.equal(local.overheadChat, undefined);
     assert.equal(history.length, 4);
+});
+
+function overlays(entries, local) {
+    const result = {};
+    drawActorOverlays({
+        osrsClient: {activeWorldEntityIds: [8, 3]},
+        overheadPrayerOverlay: {draw: (_, icons) => result.icons = icons},
+        overheadTextOverlay: {draw: (_, texts) => result.texts = texts},
+    }, {}, entries, 50, local);
+    return result;
+}
+
+test("speech shares world-view order and reserves space before prayer and NPC icons", () => {
+    const local = {serverId: 1, combatTargetPlayerIndex: 4, headIconPrayer: 2};
+    const at = (player, text, viewId) => ({player, chat: {text}, viewId, height: 2,
+        project: h => [viewId ?? 100, 300 - h * 128]});
+    const entries = [at(local, "self"), at({serverId: 4}, "target"),
+        at({serverId: 3}, "deck", 3), at({serverId: 2}, "root"),
+        {...at(undefined, "moo"), npc: {}, type: {headIconSpriteIds: [8]}},
+        at({serverId: 5}, "first deck", 8)];
+    const {texts, icons} = overlays([...entries], local);
+    assert.deepEqual(texts.map(t => t.text), ["root", "moo", "first deck", "deck", "self", "target"]);
+    assert.deepEqual(texts[2].point, [8, 44]);
+    assert.deepEqual(icons.map(i => [i.point, i.stack]), [[[100, 29], 10], [[100, 29], 10]]);
+    assert.equal(icons[1].headIconPrayer, 2);
+    const crowded = [{...entries[3], project: () => undefined}, ...Array(50).fill(entries[3]), entries[0]];
+    const capped = overlays(crowded, local);
+    assert.equal(capped.texts.length, 50);
+    assert.equal(capped.icons[0].stack, 5);
+});
+
+test("movement takes precedence over action except at idle, with signed vertical offsets", () => {
+    const path = {movementPose: {seqId: 808}, actionPose: {sequence: {verticalOffset: -16}}};
+    assert.equal(playerOverheadHeight({path, elevation: 8}, 2), 2 - 8 / 128);
+    path.movementPose.seqId = 819;
+    assert.equal(playerOverheadHeight({path}, 2, {load: () => ({verticalOffset: 32})}), 2.25);
+});
+
+test("overlapping actor speech uses the bold baseline and renders escaped brackets literally", () => {
+    const overlay = new OverheadTextOverlay();
+    overlay.font = {advances: Array(256).fill(6), ascent: 12, maxAscent: 9};
+    overlay.glyphs = Array.from({length: 256}, (_, id) => ({id, x: 0, y: 0}));
+    const images = [];
+    const line = {point: [100, 100], stack: -2};
+    overlay.draw({image: (g,x,y,c,a,tint) => images.push([g.id,x,y,tint])}, [
+        {...line, text: "A"}, {...line, text: "<lt>€<gt>", endCycle: 200},
+    ]);
+    assert.deepEqual(images.filter((_,i) => i % 2), [
+        [65,97,90,0xffff00], [60,91,78,0xffff00], [128,97,78,0xffff00], [62,103,78,0xffff00],
+    ]);
+    assert.deepEqual(images[0], [65,98,91,0]);
 });

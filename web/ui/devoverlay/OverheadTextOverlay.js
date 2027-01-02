@@ -1,4 +1,4 @@
-// NPC text layout follows TSPS 50f1ef12f OverheadTextOverlay.
+// Shared actor text layout adapted from TSPS OverheadTextOverlay.
 import { decodeFontMetrics } from "../../rs/font/BitmapFont.js";
 import { glyphCode } from "../../rs/util/StringUtil.js";
 
@@ -17,12 +17,14 @@ export class OverheadTextOverlay {
 
     draw(draw, entries) {
         if (!this.font || !entries.length) return;
-        const {advances, kerning, ascent, maxAscent} = this.font;
+        const {advances, kerning, ascent} = this.font;
         const layouts = [];
-        for (const {text, point: [x, y], stack} of entries) {
+        for (const {text, point: [x, y], stack, endCycle} of entries) {
+            // Player history escapes brackets. The bitmap overlay draws literal glyphs.
+            const plain = endCycle === undefined ? text : text.replace(/<lt>|<gt>/g, tag => tag === "<lt>" ? "<" : ">");
             const glyphs = [];
             let width = 0, previous = -1;
-            for (const character of text) {
+            for (const character of plain) {
                 const code = glyphCode(character);
                 if (previous >= 0) width += kerning?.[previous * 256 + code] ?? 0;
                 const glyph = this.glyphs[code];
@@ -37,12 +39,12 @@ export class OverheadTextOverlay {
             do {
                 moved = false;
                 for (const other of layouts) {
-                    if (baseline + 2 > other.baseline - maxAscent &&
-                        baseline - maxAscent < other.baseline + 2 &&
+                    if (baseline + 2 > other.baseline - ascent &&
+                        baseline - ascent < other.baseline + 2 &&
                         center - halfWidth < other.center + other.halfWidth &&
                         center + halfWidth > other.center - other.halfWidth &&
-                        other.baseline - maxAscent < baseline) {
-                        baseline = other.baseline - maxAscent;
+                        other.baseline - ascent < baseline) {
+                        baseline = other.baseline - ascent;
                         moved = true;
                     }
                 }

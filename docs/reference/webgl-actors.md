@@ -253,10 +253,10 @@ Spell targeting still needs its own evidence.
 Historical cache 2777 controls include Examine
 3107, attack and retaliation 3108 and Sigmund 991's icon.
 
-`appendNpcOverlays` uses the displayed pose top, falling back to the
-base buffer and size. `drawNpcCombatOverlays` projects bars at full
-height and hitsplats at half height in the actor's view, discarding
-expired entries. NPC speech lasts 100 cycles (font 496). NPC definition
+[Actor overlays](../../web/render/render/frame/render.js) use the displayed NPC
+pose top, falling back to the base buffer and size. `drawNpcCombatOverlays`
+projects bars 15 model units above it and hitsplats at half height in the
+actor's view, discarding expired entries. NPC speech lasts 100 cycles. NPC definition
 icons (opcode 102) and player appearance prayer icons have different
 sources. [GfxManager](../../web/render/gfx/GfxManager.js) handles the separate
 `NPC_SPOTANIM_SPECIFIC_V2` path by spawn and slot, with delay and negative-ID
@@ -272,6 +272,27 @@ end cycles, replacement, clear, same-slot reuse and view teardown before
 claiming support. See the [live NPC check](../plans/webgl-scene.md#required-comparisons-by-checkpoint).
 [Packet tests](../../tests/test_web_npc_update_decoder.py) and
 [pose transitions](../../tests/test_web_npc_overlay.mjs) exercise decoding and pose lifetime.
+
+## Overhead speech
+
+[Scene drawing](../../web/scene.js) projects [public player chat](webgl-interfaces.md#chat-and-keyboard-input)
+and NPC speech using the current ground and world-view transform, independently of
+which model wins a tile. Actor.getOverheadHeight (`da.ee`) uses logical height
+plus animation offset. The browser uses the displayed player pose top, or the
+initial 200 model units when a pose is unavailable, plus elevation and the
+displayed sequence offset. This is a browser approximation for unprepared models.
+
+Client.drawActorOverlays (`dg.au`) starts at −2, reserves 12 pixels for speech,
+then stacks bars and icons. ActorFacing.updateOverheadTextCount_Ag (`br.ag`)
+collects root and deck views, players before NPCs, local and target last.
+Keep the shared cap of 50. Within each NPC group the browser retains scene
+bundle order. [Bold font 496](../../web/ui/devoverlay/OverheadTextOverlay.js)
+uses kerning and baseline separation. Render over the resolved scene before
+widgets. Compare [TSPS player collection](https://github.com/RSPSApp/tsps/blob/c4a10936a05cd799ab19f63c9cb515bdc9688a7c/client/render/render/overlays3.ts).
+[Layout fixtures](../../tests/test_web_overhead_chat.mjs) cover cap, icons,
+world views and overlapping glyphs. [Live login](../../tests/test_web_welcome_login.py)
+checks speech after chat input. A separate Chromium 149 check on cache 2796
+showed browser and native speakers together and one history row per message.
 
 ## Steering and player regressions
 

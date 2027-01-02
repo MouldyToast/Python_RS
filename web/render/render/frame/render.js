@@ -1,3 +1,4 @@
+import { DEFAULT_PLAYER_ANIM } from "../../../game/ecs/PlayerEcs.js";
 import { viewportRect } from "../../../game/CameraViewport.js";
 import { syncSceneryDetail } from "../../SceneryPolicy.js";
 import { applyQueuedMap, applyReadyStreamGenerationBatch, takePreparedQueuedMap } from "../streaming.js";
@@ -93,22 +94,45 @@ export function maskWorldImage(gl) {
     if (scissor) gl.enable(gl.SCISSOR_TEST);
 }
 
-export function appendNpcOverlays(draw, actor, cycle, project, height, npcEcs, type, texts, icons) {
-    const stack = drawNpcCombatOverlays(draw, actor, cycle, project, height);
-    const text = npcEcs.getOverheadText(actor.id, cycle);
-    if (!text && !type?.headIconSpriteIds?.length) return;
-    const point = project(height + 15 / 128);
-    if (!point) return;
-    const showText = text && texts.length < 256;
-    if (showText) texts.push({text, point, stack: stack ?? -2});
-    if (type?.headIconSpriteIds?.length) icons.push({type, point, stack: showText ? (stack ?? -2) + 12 : stack});
+// Collect speech independently of the model tile winner. Client.drawActorOverlays
+// reserves space for it before bars and icons, then draws all text together.
+export function playerOverheadHeight(player, top, seqTypeLoader) {
+    const {movementPose, actionPose} = player.path ?? {};
+    const pose = movementPose && movementPose.seqId !== (player.anim ?? DEFAULT_PLAYER_ANIM)[0] ? movementPose :
+        actionPose ?? movementPose;
+    const sequence = pose?.sequence ?? (pose && seqTypeLoader?.load(pose.seqId));
+    return top + ((player.elevation ?? 0) + (sequence?.verticalOffset ?? 0)) / 128;
 }
 
-export function appendPlayerPrayer(icons, player, project, height) {
-    const headIconPrayer = player.headIconPrayer;
-    if (!(headIconPrayer >= 0)) return;
-    const point = project(height + 15 / 128);
-    if (point) icons.push({headIconPrayer, point});
+export function drawActorOverlays(renderer, draw, entries, cycle, local) {
+    if (!entries.length) return;
+    const views = renderer.osrsClient.activeWorldEntityIds;
+    function order({player, viewId}) {
+        if (player === local) return (views.length + 1) * 2;
+        if (player && player.serverId === local.combatTargetPlayerIndex) return (views.length + 1) * 2 + 1;
+        const view = viewId >= 0 ? views.indexOf(viewId) + 1 : 0;
+        return view * 2 + (player ? 0 : 1);
+    }
+    const texts = [], icons = [];
+    entries.sort((a, b) => order(a) - order(b));
+    for (const {player, npc, type, chat, project, height} of entries) {
+        let stack = -2;
+        if (chat && texts.length < 50) {
+            const point = project(height);
+            if (point && point[0] >= 0) {
+                texts.push({...chat, point, stack});
+                stack += 12;
+            }
+        }
+        if (npc) stack = drawNpcCombatOverlays(draw, npc, cycle, project, height, stack);
+        const headIconPrayer = player?.headIconPrayer;
+        if (headIconPrayer >= 0 || type?.headIconSpriteIds?.length) {
+            const point = project(height + 15 / 128);
+            if (point) icons.push({type, headIconPrayer, point, stack: stack === -2 ? 5 : stack});
+        }
+    }
+    renderer.overheadPrayerOverlay?.draw(draw, icons);
+    renderer.overheadTextOverlay?.draw(draw, texts);
 }
 
 export function updateMapStreaming(host, position, cameraX, cameraZ, inInstance, refresh, streamAroundPlayer = false) {
