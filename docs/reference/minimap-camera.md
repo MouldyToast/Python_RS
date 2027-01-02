@@ -393,8 +393,11 @@ Zoom changes the separation of markers. Their own sizes stay fixed.
 The server omits the local player from the remote list. It supplies worn item
 IDs. Following `class59.method1346`, the last nonzero team in the twelve
 appearance slots wins. Reuse the loaded item definitions and cache the team
-for the lifetime of that actor and equipment. Friend and clan colours depend on populated client lists. The colour rule
-alone gives no evidence of live social updates.
+for the lifetime of that actor and equipment. The browser currently reads
+friend names from an unpopulated VM field. The native predicate also requires
+an online world. See [social state](browser-social.md#private-history-and-filtering)
+and the [social plan](../plans/browser-social.md). Clan colours still require
+a populated membership list.
 
 [TextureCache](../../web/widgets/gl/texture-cache.js) packs the seven 4 × 5
 `mapdots` frames into one texture. A reusable vertex buffer keeps submission

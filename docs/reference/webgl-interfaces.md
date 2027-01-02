@@ -196,7 +196,7 @@ the displayed value, selection, operation mask and actual effect. One pane and o
 | Magic | 65 / 72 / 82 | 218 | Registered self-casts and validated destination ops are supported. [Filters](../../content/interfaces/spellbook_filter.py) use dynamic slots while the spellbook branch requires slot −1. This limits filter clicks. |
 | Chat Channel | 43 / 50 / 83 | 7 | Direct mount. TSPS's 707:7 shell is a comparison only. The mount alone supplies no membership feed. |
 | Account | 44 / 51 / 84 | 109 | Mount and selection tested. Verify account-specific data and actions separately from Journal Summary. |
-| Friends | 45 / 52 / 85 | 429 | Friend and ignore snapshots, online status and mutations lack a demonstrated live path. |
+| Friends | 45 / 52 / 85 | 429 | The tab opens and accepts a name. List data, switching to 432 and sending the change fail at different boundaries. See [live controls](../evidence/browser-social.md#browser-boundary). |
 | Logout | 46 / 53 / 86 | 182 | [Logout](../../content/interfaces/logout_tab.py) and switcher open, close and logout are exercised. Actual world selection and hopping remain separate. |
 | Settings | 47 / 54 / 87 | 116 | Side buttons, volume, settings catalog and modal controls have coverage. Check persistence per option. |
 | Emotes | 48 / 55 / 88 | 216 | [Native emotes](../../content/interfaces/emotes.py) set unlock variables and grant ops 1–3 for slots 0–55. Sequence coverage is partial and the general browser gate excludes this grid. |
@@ -299,8 +299,10 @@ without rebuilding the script graph for every key.
   public On (0) and Hide (3) allow ordinary speech, Friends (1) requires a friend,
   Off (2) hides it and Autochat (4) also permits automated speech. Script 2221
   controls local overlays via RENDERSELF (3119). See [actor layout](webgl-actors.md#overhead-speech).
-  The public mask producer sends ordinary chat only. Autochat input, private,
-  friends and clan messaging and contact editing remain separate.
+  The public mask producer sends ordinary chat only. See the [social reference](browser-social.md)
+  for the limits of the name projection and the [social plan](../plans/browser-social.md)
+  for contact editing, private messages and privacy enforcement. Autochat
+  input and channel messaging remain separate.
 
 ### Keyboard ownership
 

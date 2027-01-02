@@ -365,7 +365,8 @@ and stop point.
   swamp tree and regrowth, fractional landmark edges, changing NPC forms,
   crossing hints, nested deck dots, steering arrows, template outlines and
   high-refresh pacing. The [interface plan](webgl-interfaces.md#world-and-map-actions)
-  owns mouse input and social data gaps.
+  owns mouse input. The [social plan](browser-social.md) owns friend data and
+  its integration with player dots.
 
 ## Verification and acceptance
 
