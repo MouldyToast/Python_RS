@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from api.cache.cache_store import (
-    ArchiveIndex, I32, decompress, read_short_smart, read_smart2or4, split_group_files,
+    ArchiveIndex, I32, read_group_files, read_short_smart, read_smart2or4,
 )
 from api.cache.definition_reader import (
     CONDITION, SUB_ACTION, SUB_CONDITION, read_nullable_u16, read_entity_op, read_params, read_u16,
@@ -413,22 +413,11 @@ def decode_all_npcs(cache) -> dict[int, NpcTypeData]:
         {npc_type_id: NpcTypeData} for every NPC in the cache.
     """
     idx = ArchiveIndex.parse(cache, JS5_CONFIG_ARCHIVE)
-    file_ids = idx.group_file_ids.get(JS5_NPC_GROUP, [])
-    if not file_ids:
-        logger.warning("No NPC files found in JS5 config archive")
+    try:
+        files = read_group_files(cache, JS5_CONFIG_ARCHIVE, idx, JS5_NPC_GROUP)
+    except ValueError as error:
+        logger.warning("Cannot load NPC definitions: %s", error)
         return {}
-
-    raw = cache.read_group(JS5_CONFIG_ARCHIVE, JS5_NPC_GROUP)
-    if raw is None:
-        logger.error("Failed to read NPC config group from cache")
-        return {}
-
-    data = decompress(raw)
-    if not data:
-        logger.error("Failed to decompress NPC config group")
-        return {}
-
-    files = split_group_files(data, file_ids)
     result = {}
     errors = 0
     stationary_count = 0

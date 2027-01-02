@@ -27,24 +27,16 @@ class VarbitStore:
             self._load(cache)
 
     def _load(self, cache):
-        from api.cache.cache_store import decompress, ArchiveIndex, U16, split_group_files
+        from api.cache.cache_store import ArchiveIndex, U16, read_group_files
 
         idx2 = ArchiveIndex.parse(cache, 2)
-        group_data = cache.read_group(2, 14)
-        if group_data is None:
-            logger.warning("Cannot read archive 2 group 14 (VARBIT)")
+        try:
+            files = read_group_files(cache, 2, idx2, 14)
+        except ValueError as error:
+            logger.warning("Cannot load varbits: %s", error)
             return
 
-        decompressed = decompress(group_data)
-        if not decompressed:
-            logger.warning("Cannot decompress archive 2 group 14")
-            return
-
-        file_ids = idx2.group_file_ids.get(14, [])
-        files = split_group_files(decompressed, file_ids)
-
-        for fid in files:
-            data = files[fid]
+        for fid, data in files.items():
             if not data:
                 continue
             pos = 0

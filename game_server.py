@@ -517,7 +517,8 @@ class OsrsServer:
         self.revision = revision
         self.cache = CacheStore(cache_dir)
         try:
-            self.game = GameServer(self.cache, revision)
+            with self.cache.startup_config():
+                self.game = GameServer(self.cache, revision)
         except BaseException:
             self.cache.close()
             raise

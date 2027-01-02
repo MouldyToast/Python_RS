@@ -8,7 +8,7 @@ from time import perf_counter
 from zlib import crc32
 
 from api.cache.cache_store import (
-    ArchiveIndex, U32, container_size, decompress, split_group_files,
+    ArchiveIndex, checked_container_size, decompress, split_group_files,
     read_short_smart, read_incr_short_smart,
 )
 from api.cache.definition_reader import (
@@ -348,8 +348,8 @@ def load_loc_types(cache, selectors=None):
 
 
 def _check_container(raw, index, archive, group):
-    end = container_size(raw)
-    if len(raw) < 5 or raw[0] not in (0, 1, 2) or len(raw) - end not in (0, 2):
+    end = checked_container_size(raw)
+    if end is None:
         raise MapDataError(f"Invalid container for {archive}/{group}")
     expected_crc = index.group_crcs.get(group)
     if expected_crc is not None and crc32(memoryview(raw)[:end]) != expected_crc:
@@ -446,12 +446,10 @@ class GameMapLoader:
             raise MapDataError(f"Missing indexed map 5/{group}")
         _check_container(raw, self._maps_index, 5, group)
         data = decompress(raw)
-        expected_size = U32.unpack_from(raw, 5 if raw[0] else 1)[0]
-        if not data or len(data) != expected_size:
+        if not data:
             raise MapDataError(f"Invalid decompression for map 5/{group}")
         files = split_group_files(data, ids)
-        trailer = 1 + 4 * len(ids) * data[-1]
-        if len(files) != len(ids) or sum(map(len, files.values())) + trailer != len(data):
+        if len(files) != len(ids):
             raise MapDataError(f"Invalid file table for map 5/{group}")
         if len(files) == _NON_MAP_FILES and all(len(file) == 3 for file in files.values()):
             return None

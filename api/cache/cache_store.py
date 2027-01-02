@@ -11,11 +11,11 @@ Components:
   - split_group_files: OpenRS2 multi-file group unpacker
 """
 import bz2
-import gzip
 import logging
 import os
 import struct
-from contextlib import ExitStack
+import zlib
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -90,6 +90,16 @@ class CacheStore:
         self.group_cache_budget = 256 * 1024 * 1024   # 0 disables
         self.group_cache_hits = 0
         self.group_cache_misses = 0
+        self._startup_config = None
+
+    @contextmanager
+    def startup_config(self):
+        """Share only the config reference while constructing this world."""
+        self._startup_config = {}
+        try:
+            yield
+        finally:
+            self._startup_config = None
 
     def _get_idx_file(self, archive: int):
         if self._dat_file.closed:
@@ -181,37 +191,12 @@ class CacheStore:
             sector = following
             ordinal += 1
 
-    def _extract_index_version(self, data: bytes) -> int:
-        """
-        Decompress a reference table and read the Js5Index version.
-        The decompressed data starts with:
-          [protocol:u1][version:i4 (if protocol >= 6)]...
-        """
-        if len(data) < 5:
-            return 0
-        compression = data[0]
-        compressed_size = U32.unpack_from(data, 1)[0]
-        try:
-            if compression == 0:
-                decompressed = data[5:5 + compressed_size]
-            elif compression == 1:
-                # BZIP2 — OSRS prepends header "BZh1" but data starts at offset 9
-                bz2_data = data[9:9 + compressed_size]
-                decompressed = bz2.decompress(b'BZh1' + bz2_data)
-            elif compression == 2:
-                # GZIP — data starts at offset 9
-                decompressed = gzip.decompress(data[9:9 + compressed_size])
-            else:
-                return 0
-            if len(decompressed) < 1:
-                return 0
-            protocol = decompressed[0]
-            if protocol >= 6 and len(decompressed) >= 5:
-                return I32.unpack_from(decompressed, 1)[0]
-            return 0
-        except Exception as e:
-            logger.debug(f"Could not decompress reference table for version: {e}")
-            return 0
+    @staticmethod
+    def _extract_index_version(data: bytes) -> int:
+        table = decompress(data)
+        if table and len(table) >= 5 and table[0] in (6, 7):
+            return I32.unpack_from(table, 1)[0]
+        return 0
 
     def build_master_index(self) -> bytes:
         """
@@ -226,8 +211,6 @@ class CacheStore:
 
         Source: OpenRS2 Js5MasterIndex.create() + MasterIndexFormat.VERSIONED
         """
-        import zlib
-
         archive_count = self.get_group_count(255)
         # Build the payload: CRC32 + version for each archive's reference table
         payload = bytearray()
@@ -274,6 +257,7 @@ class CacheStore:
         return bytes(result)
 
     def close(self):
+        self._startup_config = None
         with ExitStack() as handles:
             for index in self._idx_files.values():
                 handles.callback(index.close)
@@ -284,21 +268,39 @@ class CacheStore:
 # Decompression helpers
 # ---------------------------------------------------------------------------
 
-def decompress(data):
-    """Decompress a cache entry: [compression:u1][size:u4][data...]"""
-    if not data or len(data) < 5:
+def checked_container_size(data):
+    """Validate disk framing without changing raw JS5 transport sizing."""
+    if not data or len(data) < 5 or data[0] not in (0, 1, 2):
         return None
-    compression = data[0]
-    compressed_size = U32.unpack_from(data, 1)[0]
+    end = container_size(data)
+    return end if len(data) - end in (0, 2) else None
+
+
+def decompress(data):
+    """Decode one complete container, optionally followed by a disk version."""
+    end = checked_container_size(data)
+    if end is None:
+        return None
+    kind = data[0]
+    if kind == 0:
+        return data[5:end]
+
+    expected = I32.unpack_from(data, 5)[0]
+    if expected < 0:
+        return None
+    # One extra byte detects oversized output without inflating an unbounded suffix.
     try:
-        if compression == 0:
-            return data[5:5 + compressed_size]
-        elif compression == 1:
-            return bz2.decompress(b'BZh1' + data[9:9 + compressed_size])
-        elif compression == 2:
-            return gzip.decompress(data[9:9 + compressed_size])
-    except Exception as e:
-        logger.debug(f"Decompress failed: {e}")
+        if kind == 1:
+            decoder = bz2.BZ2Decompressor()
+            result = decoder.decompress(b'BZh1' + data[9:end], expected + 1)
+        else:
+            decoder = zlib.decompressobj(31)
+            result = decoder.decompress(memoryview(data)[9:end], expected + 1)
+    except (OSError, zlib.error) as error:
+        logger.debug("Decompress failed: %s", error)
+        return None
+    if decoder.eof and not decoder.unused_data and len(result) == expected:
+        return result
     return None
 
 
@@ -392,151 +394,138 @@ class ArchiveIndex:
     @staticmethod
     def parse(cache, archive_id, *, include_crcs=False):
         """Parse the JS5 index for an archive."""
-        ref_data = cache.read_group(255, archive_id)
-        if ref_data is None:
-            return ArchiveIndex({}, {})
-        data = decompress(ref_data)
-        if not data:
+        raw = cache.read_group(255, archive_id)
+        if not raw:
             return ArchiveIndex({}, {})
 
-        pos = 0
-        protocol = data[pos]; pos += 1
-        if protocol >= 6:
-            pos += 4  # version
+        # Keep the public lists and dictionaries private to each caller.
+        # Only reuse the identical admitted bytes. Misses and errors are retryable.
+        shared = cache._startup_config if archive_id == 2 and isinstance(cache, CacheStore) else None
+        if shared is not None and cache._group_cache.get((255, 2)) is not raw:
+            shared = None
+        index = shared.get(raw) if shared is not None else None
+        if index is None:
+            data = decompress(raw)
+            if not data:
+                return ArchiveIndex({}, {})
+            try:
+                index = ArchiveIndex._decode(data, include_crcs or shared is not None)
+            except (IndexError, struct.error, ValueError) as error:
+                raise ValueError(f"Invalid reference 255/{archive_id}: {error}") from error
+            if shared is None:
+                return index
+            shared[raw] = index
+        return ArchiveIndex(index.name_to_group.copy(),
+                            {g: ids.copy() for g, ids in index.group_file_ids.items()},
+                            index.group_crcs.copy() if include_crcs else None)
 
-        flags = data[pos]; pos += 1
-        has_names = (flags & 1) != 0
+    @staticmethod
+    def _decode(data, include_crcs):
+        protocol = data[0]
+        if protocol not in (5, 6, 7):
+            raise ValueError(f"unsupported protocol {protocol}")
+        pos = 1 if protocol == 5 else 5
+        flags = data[pos]
+        pos += 1
+        if flags & (2 | 8):
+            raise ValueError(f"unsupported flags {flags:#x}")
 
-        if protocol >= 7:
-            group_count, pos = read_smart2or4(data, pos)
-        else:
-            group_count = U16.unpack_from(data, pos)[0]; pos += 2
+        def short(buffer, offset):
+            return _unpack_u16(buffer, offset)[0], offset + 2
 
-        # Group IDs (delta-encoded)
-        group_ids = []
-        prev = 0
-        for _ in range(group_count):
-            if protocol >= 7:
-                delta, pos = read_smart2or4(data, pos)
-            else:
-                delta = U16.unpack_from(data, pos)[0]; pos += 2
-            prev += delta
-            group_ids.append(prev)
+        read = read_smart2or4 if protocol == 7 else short
 
-        # Name hashes (if present)
-        name_to_group = {}
-        if has_names:
-            for i in range(group_count):
-                nh = I32.unpack_from(data, pos)[0]; pos += 4
-                name_to_group[nh] = group_ids[i]
+        def identifiers(size):
+            # Deltas restart at zero for every file list. Never alias two IDs.
+            nonlocal pos
+            result = []
+            current = 0
+            for _ in range(size):
+                delta, pos = read(data, pos)
+                current += delta
+                if (not delta and result) or current >= 0x7fffffff:
+                    raise ValueError(f"invalid ID {current} at byte {pos}")
+                result.append(current)
+            return result
 
-        # Only retain the CRC column for consumers verifying individual groups.
-        group_crcs = None
+        size, pos = read(data, pos)
+        # Even a nameless group needs a delta, CRC, version and file count.
+        if size * 12 > len(data) - pos:
+            raise ValueError("incomplete group columns")
+        groups = identifiers(size)
+        names = {}
+        if flags & 1:
+            for group in groups:
+                names.setdefault(I32.unpack_from(data, pos)[0], group)
+                pos += 4
+
+        crcs = None
         if include_crcs:
-            group_crcs = dict(zip(group_ids, struct.unpack_from(f">{group_count}I", data, pos)))
-        pos += group_count * 4
-
-        # Uncompressed checksums (if flags & 0x20)
-        if flags & 0x20:
-            pos += group_count * 4
-
-        # Digests (if flags & 2) — 64 bytes each (Whirlpool)
-        if flags & 2:
-            pos += group_count * 64
-
-        # Lengths (if flags & 4) — compressed + uncompressed per group
+            crcs = dict(zip(groups, struct.unpack_from(f">{size}I", data, pos)))
+        pos += 4 * size
         if flags & 4:
-            pos += group_count * 8
-
-        # Versions
-        pos += group_count * 4
-
-        # File counts per group
-        file_counts = []
-        for _ in range(group_count):
-            if protocol >= 7:
-                fc, pos = read_smart2or4(data, pos)
-            else:
-                fc = U16.unpack_from(data, pos)[0]; pos += 2
-            file_counts.append(fc)
-
-        # File IDs per group (delta-encoded within each group)
-        group_file_ids = {}
-        for i in range(group_count):
-            file_ids = []
-            prev_fid = 0
-            for _ in range(file_counts[i]):
-                if protocol >= 7:
-                    delta, pos = read_smart2or4(data, pos)
-                else:
-                    delta = U16.unpack_from(data, pos)[0]; pos += 2
-                prev_fid += delta
-                file_ids.append(prev_fid)
-            group_file_ids[group_ids[i]] = file_ids
-
-        return ArchiveIndex(name_to_group, group_file_ids, group_crcs)
+            pos += 8 * size  # packed and unpacked lengths
+        pos += 4 * size  # versions
+        counts = []
+        for _ in groups:
+            count, pos = read(data, pos)
+            counts.append(count)
+        files = {group: identifiers(n) for group, n in zip(groups, counts)}
+        if flags & 1:
+            pos += 4 * sum(counts)  # file hashes have no server lookup consumer
+        if pos != len(data):
+            raise ValueError(f"expected {pos} bytes, got {len(data)}")
+        return ArchiveIndex(names, files, crcs)
 
 
 def split_group_files(data, file_ids):
-    """
-    Split a decompressed multi-file group into individual file bytes.
-    Returns {file_id: bytes}.
-
-    Ported from OpenRS2 Group.unpack() — the delta encoding stores
-    len[i] - len[i-1], and accumulating gives each file's individual length.
-    """
-    if not data or not file_ids:
+    """Return files in reference order, or an empty mapping on a malformed split."""
+    if data is None or not file_ids:
         return {}
-
-    n_files = len(file_ids)
-
-    if n_files == 1:
+    if len(file_ids) == 1:
         return {file_ids[0]: bytes(data)}
-
-    # Read strip count from last byte
-    strip_count = data[-1] & 0xFF
-    if strip_count == 0:
+    if not data:
         return {}
 
-    # Length table is at the end, before the strip count byte
-    length_table_size = n_files * strip_count * 4
-    trailer_index = len(data) - 1 - length_table_size
-    if trailer_index < 0:
+    stripes = data[-1]
+    end = len(data) - 1 - 4 * len(file_ids) * stripes
+    if not stripes or end < 0:
         return {}
+    deltas = I32.iter_unpack(memoryview(data)[end:-1])
+    # Java sizes fixed arrays first. A single stripe already has final byte ranges.
+    if stripes == 1:
+        files = {}
+        pos = length = 0
+        for fid, (delta,) in zip(file_ids, deltas):
+            length += delta
+            if length < 0 or pos + length > end:
+                return {}
+            files[fid] = bytes(data[pos:pos + length])
+            pos += length
+        return files if pos == end and len(files) == len(file_ids) else {}
 
-    # Pass 1: compute file lengths (sum across all strips)
-    # OpenRS2: for each stripe, prevLen accumulates deltas → gives file length
-    #          lens[j] += prevLen across stripes
-    lens = [0] * n_files
-    pos = trailer_index
-    for _s in range(strip_count):
-        prev_len = 0
-        for j in range(n_files):
-            prev_len += I32.unpack_from(data, pos)[0]
-            pos += 4
-            lens[j] += prev_len
-
-    # Pass 2: extract file data
-    # Re-read the length table, copy prevLen bytes for each file per stripe
-    file_data = {fid: bytearray() for fid in file_ids}
-    data_pos = 0
-    pos = trailer_index
-    for _s in range(strip_count):
-        prev_len = 0
-        for j in range(n_files):
-            prev_len += I32.unpack_from(data, pos)[0]
-            pos += 4
-            if prev_len > 0:
-                file_data[file_ids[j]].extend(data[data_pos:data_pos + prev_len])
-            data_pos += prev_len
-
-    return {fid: bytes(d) for fid, d in file_data.items()}
+    files = {fid: bytearray() for fid in file_ids}
+    if len(files) != len(file_ids):
+        return {}
+    pos = 0
+    for _ in range(stripes):
+        length = 0
+        for part in files.values():
+            length += next(deltas)[0]
+            if length < 0 or pos + length > end:
+                return {}
+            part.extend(data[pos:pos + length])
+            pos += length
+    if pos != end:
+        return {}
+    return {fid: bytes(part) for fid, part in files.items()}
 
 
 def read_group_files(cache, archive, index, group):
-    raw = cache.read_group(archive, group)
-    data = decompress(raw) if raw else None
     file_ids = index.group_file_ids.get(group)
-    if data is None or not file_ids:
-        raise ValueError(f"Cache archive {archive} group {group} is missing or unreadable")
-    return split_group_files(data, file_ids)
+    if file_ids:
+        data = decompress(cache.read_group(archive, group))
+        files = split_group_files(data, file_ids)
+        if files:
+            return files
+    raise ValueError(f"Cache archive {archive} group {group} is missing or unreadable")

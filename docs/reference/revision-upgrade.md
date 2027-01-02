@@ -56,6 +56,13 @@ when changing encoders or upgrading the cache.
 
 ## Cache snapshot
 
+Recheck [JS5 delivery](../evidence/cache-readers.md#stage-3-verification)
+against IndexDataBase.decodeIndex (`vs.nz(Lvs;[BB)V`) and buildFilesInternal
+(`vs.pj(Lvs;I[II)Z`). Confirm protocols, flags, signed names, lengths,
+CRC coverage, disk trailers and every file in stripe order. The world
+store shares the admitted config reference only during construction.
+Use a fresh store for each snapshot. Recheck both master and raw ranges.
+
 When upgrading revisions, compare RuneLite’s latest [regions.txt](https://github.com/runelite/runelite/blob/master/runelite-client/src/main/resources/net/runelite/client/plugins/gpu/regions/regions.txt) with the importer’s pin. Review the changes, update the [importer pin](../../web/scripts/runelite/import-map-areas.mjs) and [BSD notice](../../web/render/LICENSE-mapAreas.txt) together, then run `node web/scripts/runelite/import-map-areas.mjs` from the repository root. Repeat with `--check` to compare against the pin.
 Extract the new disk cache and generate the replacement JSON from the repository root.
 

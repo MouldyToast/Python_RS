@@ -8,6 +8,7 @@ supersedes the short smart, packed integer and chat prefix findings.
 [Stage 2C](#stage-2c-verification) supersedes fixed-width and provider findings.
 [Stage 2D](#stage-2d-verification) supersedes text, base action and hash findings.
 [Stage 2E](#stage-2e-verification) covers the complete binary inventory and combined replay.
+[Stage 3](#stage-3-verification) supersedes the JS5 file findings.
 Other definition comparisons come from the Stage 0 audit of
 `ed7c04add5d256ae9dda3ef2cab7a28c0485560f`.
 Runtime dump migration remains open.
@@ -1879,11 +1880,215 @@ controls. The samples do not identify a cause or justify a loader change.
   coverage only. No manual RuneLite, Windows or GPU acceptance.
   No runtime dump migration or change to the tracked dump tree.
 
+## Stage 3 verification
+
+### JS5 reference and group delivery
+
+Baseline `0c424dd6618c6cfb79682ad4ed5e8406247e9275` contains Stages 1
+and 2A–2E in order. Use the [D2 inputs](#inputs-and-reproduction).
+Rechecked ZIPs, named trees, bundle verifier, mappings, injected JAR,
+revision field, DAT2, Git dump tree, manifest and additional reference
+hashes. Start in the named JS5 package, check descriptors in methods.tsv
+and direct-methods.tsv, then follow the non-null direct paths and
+injected instructions. Exclude the [null-only copies](#client-evidence).
+The earlier [Stage 0 vectors](#reference-tables-compression-and-splitting)
+are pre-fix controls.
+
+- Archive.load (`vv.rd(Lvv;Lvn;I[BZI)V`) checks the master reference
+  CRC and revision before Archive.loadIndex (`vv.br([B)V`). Missing
+  or mismatched data can queue another request. Archive.write
+  (`vv.lc(Lvv;I[BZZI)V`) also reaches IndexDataBase.decodeIndex
+  (`vs.nz(Lvs;[BB)V`). Ordinary client disk reads try a four-byte
+  version then a two-byte version on mismatch. Packed 2796 uses two
+  throughout. Keep Python's disk limit, raw range and JS5 framing
+  contracts. No client download or write queue belongs in this reader.
+- In a fresh subclass of vs with super(true,true), call nz with −91
+  on raw containers. Use [table fixtures](../../tests/test_js5_files.py)
+  with sparse IDs, optional name and size columns. Protocols 4 and 8
+  formerly returned IDs. The JVM accepts 5–7, consumes the revision
+  from 6 and uses large smarts for all four positions only at 7.
+  Mask bits 1 and 4 add columns, 2 and 8 reject. High bits tested
+  individually 16 through 128 add no bytes. Removed Python's spurious
+  0x20 and digest skips. Signed group hashes map to the first declared
+  ID on collision, confirmed via IntHashTable.get (`aac.ao(II)I`,
+  −635678974) with key 7 at groups 2 and 7. Do not synthesize keys
+  for sparse holes. Validate the file-hash tail without retaining it.
+  Reject duplicate IDs, overflow of the client's max ID plus one and
+  non-exact table consumption. These are stricter server checks.
+- Reference data absent or failing inflation still yields an empty
+  index. Invalid populated table layouts raise ValueError with archive
+  context. The [world owner](../../game_server.py) scopes reuse to
+  construction. The [eight callers](#observed-startup-reads) keep their
+  read requests. Decode admitted 255/2 once, including CRCs for scenery.
+  Copy lists and maps independently and expose CRCs only on request.
+  The separate read in prepare_world authenticates the raw reference.
+  No parsed admission on a miss, bad table or unadmitted bytes. Drop
+  the temporary index on success, exception, cancellation or close.
+  Use a new store for changed disk contents. Direct standalone reads,
+  tournament, map and sound indexes, browser manifest and offline tools
+  retain their own lifetimes. No split data survives in the store.
+- MayaAnimationCurveLoadWorker.decompressBytes (`sc.br([BB)[B`)
+  reads unsigned kind then signed packed size and, for compressed
+  input, signed output size. Raw copies must fit. Kind 1 calls the
+  bzip2 decoder at offset 9. Other nonzero kinds reach GZipDecompressor
+  (`abn.ls(Lze;[B)V` → `abn.ao(Lze;[BB)V`). The JVM allocates
+  the declared output and ignores the inflater return count. Python
+  accepts only 0/1/2, a complete stream and exact output, with at most
+  a two-byte disk version. Limit inflation to expected length plus
+  one. Master extraction uses this same decoder and retains zero for
+  missing or invalid versions. OS read failures still propagate.
+- IndexDataBase.buildFilesInternal (`vs.pj(Lvs;I[II)Z`) sizes fixed
+  arrays with signed deltas reset per stripe, then copies bytes.
+  Python previously accumulated an unused length list and could
+  consume table bytes, overlap files or drop a suffix. Validate each
+  range and the final total in one pass. Slice one stripe directly,
+  append multiple stripes in order and preserve a single empty file.
+  Malformed splits return an empty mapping. Required group reads raise
+  with archive and group. NPC and varbit loads now use this common
+  read, retaining warning and empty results. DB, world and inventory
+  require their records. Items and enum keep their missing-data
+  policies. Scenery and maps keep early CRC checks, error context
+  and the existing profiling hooks. Remove the now redundant map
+  output and stripe total checks. No terrain, placement, collision,
+  coordinator, worker or transport implementation changed.
+
+### Independent file replay
+
+Walk the [physical indexes](#replay-and-lifetime) on each build with
+admission off. Use absolute sector slices, manual count and delta
+reads, independent inflation and stripe reconstruction. Compare
+every smart cursor, name, CRC and ordered file list in both modes.
+Check each length pair against container size without version and
+inflated length, then compare the low version word with disk.
+Feed the original raw records to nz and call IndexDataBase.buildFiles
+(`vs.mo(I[I)Z`, guard −1608911520 into pj) with no keys and shallow
+files. Inspect bs before any overlay. Validate bp, bj, bq, bt against
+the actual CRC, version, packed and unpacked sizes. Hash in the
+[Stage 2A order](#population-replay) and repeat the
+[name stream](#constructor-and-population-replay).
+
+All 23 references, 63,454 holes, 488,228 unique sectors, 121,759
+groups and 779,097 ordered files matched. Zero missing, extra,
+reordered or changed records. Both modes matched 1,022,633 short
+and five wide reads. The raw, master, index, name and file digests
+matched the earlier full values. Injected files independently gave
+`7b2358b40b835996ef630898756a4ccaeac3ab84c5571eae32d7314e90392ed0`.
+All 4,309 single-stripe and 11,237 three-stripe groups matched.
+Group 24/19 remained readable.
+
+
+For malformed controls call sc.br on compressed abc, kinds 1 and 2
+and gzip labelled 3. For sizes 2, 3, 4 all three returned ab, abc
+and abc followed by zero. The Python decoder accepts only 1 and 2
+at size 3. Pass raw abc plus two signed deltas and a stripe count
+of one to mo. Deltas (1,1) returned a and bc, (1,0) lost c, (2,0)
+consumed a zero from the table and (1,−2) threw. Python publishes
+only the first result. A short raw body also failed in the JVM.
+
+### Stage 3 combined controls
+
+Use the [combined replay](#stage-2e-verification) as the comparison
+set. Rebuild the raw file stream first. Run the injected constructors
+and readers once per distinct input, then compare both Python exports
+to that independent output and to each other. Reuse the JVM output only
+after matching every file and its order.
+
+- 167,344 config inputs including 2,784 parameters and 4,051 structs.
+  Compare server projections on 160,509. Check singular versus bulk
+  decodes where available. Compare inventory capacities, loc names,
+  dimensions, models and targets, ordered enums, NPC names, sizes, both
+  model lists, icons and transformations, item names, costs, signed
+  weights and slots and worn models, varbit triples, DB types, values
+  and defaults, world bounds and sprites. No new differences. Parameter
+  and struct semantics remain for Stage 5. Recheck 4,891 multilocs,
+  2,333 varbit and 20 varp selectors, 99,425 DB tuples with 129,949
+  values, 269 row indexes and catalogue tables 39–41. Normalise ordered
+  mappings and dataclass fields recursively, sorting only sets. The
+  catalogue and all 15 sailing fields matched between builds.
+- Follow injected cursors through 27,208 widgets (retain the four known
+  suffixes), 10,330 scripts and 757,499 instructions. Compare opcodes
+  and operand bytes or decoded strings independently. Keep 12/0 separate.
+  Compare all 48,545,792 terrain flag bytes and ground water bits and
+  5,069,551 placements in order. Use files 0 and 1 only for terrain
+  and scenery. Retain auxiliary files, empty regions and 25287 in
+  the byte replay. No change to these projections or client inputs.
+- Repeat 65,536 text units, 32,896 short and 65,536 ordinary nullable
+  smart cases, masks, overflow, DB, ISAAC, bit and fragmented frame
+  controls. Check 110 and 153 catalogue entries and 330 fragmented
+  headers. Replay 112 good and 112 damaged chains. Repeat both pinned
+  protocol comparisons and the five pin tests. No new issues.
+- Repeat the Stage 2E temporary ZIP install and reuse, explicit path,
+  HTTP damage, repair, caching, absent routes, range clipping and
+  executor cleanup. Compare the generated browser manifest byte for
+  byte. Verify 3,001 alternating-XOR native JS5 responses including
+  master, all references, eleven config groups, maps, 10/1 and 24/19.
+  Repeat four-worker native new and returning Play with malformed then
+  valid chat, preview credential cases, save, no extra map reads,
+  shutdown and weak release. Include rollback, cancellation, interrupt
+  and retry regressions in full discovery. Linux automation only.
+  No manual client, Windows timing or GPU acceptance.
+- JS5 checkpoint passed 2,802 Python and 635 Node tests and the separate
+  four-login sequence on one account in cached Chromium 149.0.7827.0.
+  No failures, errors or skips.
+
+### JS5 matched costs
+
+Linux CPython 3.12.16 with GIL, GC on, hash seed 42, same cache,
+price file and prepared key. Use isolated exports, disable dump pickle
+load and save, time OsrsServer construction before listening, wrap
+read_group and parse, time prepare_world separately. Check all 2,964
+distinct coordinator reads, stop and collect twice. Compare fresh
+processes with zero workers. Wall 28.270 → 26.339 s, process CPU
+26.781 → 25.108, preparation 17.601 → 16.988, dump load 2.678 → 2.366,
+all index calls 264 → 44 ms. Raw cache 2,975 misses, nine hits and
+13,621,858 bytes on each. RSS / high water 977.62 / 978.52 →
+981.93 / 981.93 MiB, after stop 619.09 → 612.98 with both owners
+released. Exclude timing trials overlapping other workloads. The
+pre-edit control also gave 26.523 s. As in Stage 2E, first item,
+dump and map times vary independently. Do not attribute the whole
+difference to parsing or infer a repeatable overall speedup.
+
+For components collect before each series. Measure the first call,
+then median of five (three for all references and bulk). Measure
+tracemalloc separately with a fresh result. Use one store per series
+of related operations. Only the eight-call case uses startup_config.
+Request CRCs on the third call. Times in ms, bytes in the final column.
+
+| Operation | First | Repeated | Traced peak |
+|---|---|---|---|
+| Eight config requests | 192.65 → 45.23 | 188.28 → 28.21 | 16,721,301 → 11,464,520 |
+| All 25 slots with CRCs | 172.25 → 204.25 | 164.79 → 166.38 | 17,274,797 → 17,275,445 |
+| Inflate locs | 38.31 → 37.64 | 37.76 → 45.36 | 8,827,452 → 5,820,821 |
+| Split locs | 21.52 → 12.17 | 21.10 → 9.55 | 16,200,910 → 7,073,249 |
+| Split NPCs | 6.16 → 3.28 | 5.60 → 2.53 | 6,450,672 → 2,943,794 |
+| Split items | 12.26 → 5.58 | 11.11 → 5.21 | 11,283,150 → 5,068,401 |
+| Split DB rows | 10.92 → 2.88 | 9.55 → 2.53 | 6,526,634 → 2,972,511 |
+
+The eight-call run held 8,154,432 → 8,010,744 traced bytes.
+Standalone table and stream checks cost time on some samples.
+Bulk repeated items 552.73 → 450.43, NPCs 258.74 → 271.14,
+locs 275.88 → 277.54 and DB 379.08 → 353.60 ms. First item
+465.40 → 384.30 (earlier control 386.62). Traced live bulk bytes
+unchanged for all four. Keep the common checks and direct bulk reads.
+
+Run gc_probe world with identical coverage and outstanding bounds
+0/8. Sequential wall 18.545 → 18.079 s, RSS/peak 275.75 → 275.97 MiB.
+Four workers in parent, candidate, candidate, parent, parent, candidate
+order gave medians 19.575 → 20.019 s (+2.3%), ranges 18.421–19.882
+and 19.842–20.707, RSS/peak 289.60 → 289.87 MiB. Terrain medians
+11.495 → 12.038, coordinator terrain wait 2.467 → 3.086 and scenery
+7.791 → 7.598 s. Wait is included in terrain. Separately pre-read
+all map containers, time inflation then checked splits in process CPU
+over seven warm passes. Medians 323.75 → 305.27 and 28.26 → 23.70 ms.
+The parallel sample warrants tracking. No consistent penalty isolated
+to the new readers. Keep the coordinator, worker policy and hot loops.
+These measurements cannot establish free-threaded performance.
+
 ## Binary and JS5 comparisons
 
 These are Stage 0 observations. See [the large smart replay](#stage-2a-verification),
 [short and packed replay](#stage-2b-verification),
-[fixed widths](#stage-2c-verification) and [text](#stage-2d-verification) for current behaviour.
+[fixed widths](#stage-2c-verification), [text](#stage-2d-verification) and [JS5](#stage-3-verification) for current behaviour.
 
 ### Reference tables, compression and splitting
 
