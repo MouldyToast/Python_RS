@@ -5,6 +5,7 @@ Controls for the [migration plan](../plans/cache-readers.md) on
 supersedes the original disk findings. [Stage 2A](#stage-2a-verification)
 supersedes the large smart and NPC icon findings. [Stage 2B](#stage-2b-verification)
 supersedes the short smart, packed integer and chat prefix findings.
+[Stage 2C](#stage-2c-verification) supersedes fixed-width and provider findings.
 Other definition comparisons come from the Stage 0 audit of
 `ed7c04add5d256ae9dda3ef2cab7a28c0485560f`.
 Runtime dump migration remains open.
@@ -70,9 +71,9 @@ using the bundled ASM printer. For example, from D2 run
 java -cp named/lib/asm-all.jar:input/injected-client-1.13.10.jar org.objectweb.asm.util.Textifier vs | grep -v '@'
 ```
 
-The following are static call and instruction checks. The data comparisons
-below use independent Python interpretations of these formats. They do not
-execute the injected client. `Client.init` (`client.init()V`) passes 243 as the
+The following are static call and instruction checks. The original Stage 0 comparisons
+used independent Python interpretations. Subsequent replays also execute
+the injected classes as specified in each section. `Client.init` (`client.init()V`) passes 243 as the
 third integer to `GameEngine.startThread` (`uu.ahb(IIIIB)V`). The write to
 `acb.at` multiplies by 644387507 and `client.getRevision()I` reads with
 1906994299, inverse modulo 2³². Check the named entry point explicitly
@@ -550,9 +551,9 @@ These controls predate Stage 2B. See the
   Bare 80 gave struct.error in cache helpers, IndexError in Huffman and ValueError for the world sprite.
 - Item `0d7f0e801bff00` gave 127, −128, −1. Item `2d800000000000`
   gave model 2147483648. Truncated loc `070180` produced model −128.
-  Check provider selection, signed widths and skipped fields in 2C.
+  See [constructor corrections](#constructor-controls-and-ownership).
   The Stage 0 long parameter fixture produced an empty string at key 1
-  for both item and NPC. Typed parameter dispatch belongs to Stage 5.
+  for both item and NPC. Stage 2C repairs the width. Stage 5 covers consumers.
 - NPC `0280819f0000` gave euro, U+FFFD and Ÿ. World string `80819f00`
   gave three control characters. Individual hashes for €, Ÿ and é were
   8364, 376 and 233. Recheck CP1252 and signed conversion in 2D.
@@ -871,8 +872,7 @@ no general startup or worker speedup. Keep the existing worker policy.
   ULEB128, ZigZag, IF_SCRIPT_TRIGGER, packed IDs, Huffman, seven-bit
   shifts, masks, bias constants and scenery entry points. No remaining
   `_g_smart1or2`, `_varint`, parallel trigger loop or stale registration.
-  Keep large and short sentinels distinct. Fixed-width reads and string
-  scans remain at their current owners.
+  Keep large and short sentinels distinct.
 - Substitute the download stream with the authenticated ZIP. All 25
   installed files matched byte for byte. Default and explicit reuse needed
   no second download. The generated browser manifest matched. Over a
@@ -895,10 +895,286 @@ no general startup or worker speedup. Keep the existing worker policy.
   passed on one account. Zero failures, errors or skips. No manual
   RuneLite session or Windows GPU acceptance.
 
+## Stage 2C verification
+
+Compare with `e5e74207adb7e986866ad944eb05eca5796e4b78` using the
+[authenticated inputs](#inputs-and-reproduction). Both named trees,
+the D2 verifier, injected JAR, mapping digests, dump tree and packed
+cache matched. Keep all diagnostic programs and raw records outside Git.
+
+### Fixed widths and provider selection
+
+Follow the [live owners](#client-evidence) from named sources through
+original descriptors and injected instructions. On the original JAR use
+`-Xverify:all`, the bundled runtime libraries and a default-package driver.
+Read the end as `ze.ak * -836564043` in Java int arithmetic. For injected
+event hooks supply an uninitialised headless client with a no-op Callbacks
+proxy. Invert integer field write multipliers modulo 2³² before
+comparing non-accessor fields. Use `wh.da=true` and
+`new or(buffer,id,null,null,true)` for raw
+members items before template composition. Use `new oa(buffer,id,true)`
+and run both values of `oa.ci`. Pass −1 as the final DB constructor
+argument. Do not substitute cleaned methods or run a UI to infer fields.
+
+- `ze.dd(Lzi;B)I` calls `zi.ao(I)Lzg;` with −1217767782. Decode
+  `zg.aq * 1536425493`. The seven cases in order are ex, cv, cg, ce,
+  cx, static ln and cu. Match [primitive descriptors](#primitive-readers-and-boundaries).
+  `yo.<clinit>()V` stores the only two implementations in `at:Lzi;`.
+  `yo.ao` → `yw.ao` → `zg.ab` (6) selects signed i4 for models.
+  `yo.al` → `yx.ao` → `zg.aj` (4) selects signed i3 for loc targets.
+  Both methods have descriptor `(I)Lzg;`. The width path
+  `yo.ao(I)I` reads `ag * 1767800723`. These are fixed choices on
+  this build. Use call edges even when the labels are provisional.
+- Item 44–54, NPC 61/62 and scenery 6/7 use the model provider.
+  Scenery 97/98 uses the loc provider for targets and the explicit
+  fallback in 98. Preserve short 77/92 and nullable selectors. Other
+  model consumers are kit `om.<init>(Lze;)V`, spot `ol.<init>(Lze;I)V`,
+  IF1/IF3 `lw.ax(Lze;I)V` and `lw.aj(Lze;B)V`, appearance
+  `cz.ac(Lze;B)V` and graphics defaults 2 via `an.av` →
+  `abo.pp(Labo;Lvs;I)V`. Exclude null-only `abo.ao(Lvs;I)V`.
+  These client paths add no Python definition reader.
+- Big-endian bytes mask to 255 unless signed. Sign extend shorts above
+  32767 and mediums above 8388607 by subtracting 2¹⁶ or 2²⁴. i4 wraps
+  at 32 bits and `cf` combines two masked words, high first, in a Java
+  long. Key u3 is unsigned. Only −1 maps to a missing signed loc ID.
+  Keep null u2 65535 distinct from an ordinary ID or nullable large smart.
+  Colour arrays narrow with I2S. Server maps retain the unsigned 16 bits.
+- Execute cv/ex/es/ej/eh, ce/cg/ek/eb/en, ln/fw/ei, cu/ft/fv/fb,
+  cf/cx and both dd paths over each prefix through the complete width
+  of 0000000000000000, 7fffffffffffffff, 8000000000000000,
+  ffffffffffffffff, 80123456789abcde, 8000ff0080000001,
+  7fffff7f00000000 and fffefffefffffffe. All 632 results include the
+  end offset. Short input throws wrapped array errors after advancing
+  the field width, or four then eight for a long. Server contextual
+  readers leave an incomplete numeric field at its start. Entity
+  paths raise on access, unpack, missing NUL or next opcode, including
+  after a skipped payload. No partial scalar is returned.
+
+### Constructor controls and ownership
+
+| Input or path | Parent and verified decision |
+|---|---|
+| Item `0d7f0e801bff00` | Reproduced 127, −128, −1. Injected ed/el/eq give 127, 128, 255 at end 7. Absent remains −1. |
+| Item `2d800000000000` | 2147483648 → −2147483648 at end 7. Keep signed cost, worn slots fl/ff/fq and fx/fy/fs, unsigned vertical byte after 45/48 and distinct server signed XYZ 125/126. Skip inventory and head models at full width. |
+| Item 11, 160 and 75 | After decoding, mode 1 clears signed grams (ea) even if weight came last. Mode 2 preserves grams. Item 2 changes 3628 → 0. Keep notes, bought links and placeholder IDs separate from template resolution. |
+| Loc `070180` | Reproduced −128 from a short slice. Injected array access fails at index 5 with cursor 6. Struct now rejects the incomplete model and bulk loading identifies archive, group and file. |
+| Repeated loc models | Normal detail (`an.av`, `oa.ci` from `client.gk` false) skips subsequent lists by provider width plus shape where present. Low detail replaces them. Loc 2564 changes 25303/25307 → 25304/25305. Keep server compatibility with legacy short lists, giving wide lists precedence. |
+| NPC 118 then 106 | Replacing the transform clears fallback 4. Injected targets [3, −1] include the final default. Keep count + 1 choices, signed lighting, model −1, sparse icon gaps and replacement colour arrays. |
+| Parameter 249 | `lv.ao` uses u3 keys, kind 1 string, 2 signed long, otherwise signed int. `f90102000001000000000000000200` now yields 2 at key 1 and consumes the record. Loc skips the same layout. |
+| Conditional operations | `pl.aa(Lze;IIIIIIB)Z` consumes 2, 13 or 15 fixed bytes then a NUL string. Loc 102 previously skipped 14. Use client item 200–202 over conflicting extension skips, NPC 251–253 and loc 100–102. Preserve NPC conditions and signed bounds. |
+| DB and enum | `jp.ax` → `if.al(IB)Laae;` → `aaj.aj` → `aae.fc` → `zq.al`. Signed long minimum verified for 49, 56, 71, 110, 115, 116 and 213. Keep the type allowlist. Enum 7 uses i4 keys and i8 values, 8 discards an i8 default. Keep last-write maps until Stage 5. |
+| World entity | `oc` passes width, height, x, y to `xj`. Signed 4–7, unsigned 8/9, 20, 25 and 27, byte 2/23/24, nullable sprite 26 and flag 28 with no payload. Preserve server geometry and action policy. |
+
+[Fixed-width fixtures](../../tests/test_fixed_width.py) exercise every
+prefix of representative records, including counted lists, discarded fields,
+sentinels, negative offsets, replacement and an invalid record before a valid file.
+Item 9/99, NPC 42/146/148–152 and loc colour, sound and fade payloads
+must leave the next opcode aligned. Keep non-conflicting server extensions.
+Unknown opcode prefix behaviour, bytes after a terminator, strings, enum
+defaults and general parameter consumers remain separate decisions.
+No 2796 record in the replay depended on an unknown opcode fallback.
+
+[CacheStore](../../api/cache/cache_store.py) owns common unsigned and
+signed structs for containers, indexes, stripes, smart bindings, capacities,
+varbit bases, packed spawn words and map sizes. Keep disk headers, unsigned
+CRC arrays, six-byte indexes and signed name hashes distinct. Binary NPC
+spawn conversion keeps its short-file warning and partial list. Actual
+startup uses JSON. [Definition reads](../../api/cache/definition_reader.py)
+share the labelled DB/world cursor, entity IndexError reads, nullable IDs,
+parameter handling and operation layouts. Retain direct bytes and bulk
+array unpacking. Publish selectors after the record, isolate bad NPCs
+and items and abort invalid map setup. DB/world errors retain file and
+offset. No second runtime dispatch table or registration is required.
+The packed wear slots feed the decoder summary. `EquipmentDefs.wearpos`,
+`MagicSpellRegistry._wearpos1` and sailing tasks still resolve symbolic slots through
+server definitions. The bot and player masks use the resulting coverage
+of other slots. No animation, menu or movement rule moved here.
+
+Run 68 additional injected skip controls with a known suffix setting
+wear slot, size or width to 3, then check the end. For 200–202, 251–253
+and 100–102, supply action 31 first and sub-action (1,1) before the
+conditional sub-action. Without those parents the client consumes the
+payload then fails attaching to a missing menu node. The server only
+projects data and tolerates standalone rules, including unused metadata.
+The historical loc fixture with 14 zero bytes before Option still aligns
+because its first character becomes byte 15. The new control uses a zero
+at byte 15 and checks the following field.
+
+### Fixed-width population replay
+
+Repeat the [independent sector, index and map procedures](#stage-2b-population-and-runtime-checks).
+With admission disabled, all 23 references, 121,759 ordinary groups
+including 24/19, 63,454 holes, 488,228 sectors and 779,097 files
+matched. No missing, extra, reordered or changed entries. Check the
+master, raw, split and injected index digests again. CRC-enabled and
+disabled paths agreed on 1,022,633 short and five wide index reads.
+
+Feed independent split records in order through the constructors above
+and compare end offsets with file sizes. Also repeat with a ze subclass
+which saves the entry position, calls the original method and independently
+folds bytes from that position with the required extension. Assert the
+result, width and provider identity. Counts for cv, ex, ce, cg, cx, cu
+and cf were 1,987,056, 75,805, 765,913, 22,901, 93,966, 481,182
+and zero. Nested dd calls account for 93,966 loc and 189,505 model
+reads. Both runs gave identical projections. Test long fields synthetically.
+
+Compare Python singular and repository results, including ordered IDs,
+and trace return offsets for entities, enum and DB. Patch only the enum
+index and split with the checked inputs to avoid repeating the full split.
+Use ordered key/value pairs, ordered dataclass fields and sorted sets for
+parent versus candidate comparisons. Recheck differences field by field.
+All 160,509 files ended at the expected injected offset. No mismatch
+remained in the following client comparisons. Changes are against the parent.
+
+| Group and injected comparison | Records | Missing | Extra | Changed |
+|---|---:|---:|---:|---:|
+| 2/5 inventory capacity | 1,037 | 0 | 0 | 0 |
+| 2/6 loc grouped models, bounds, effective blocking, transforms and selectors | 63,934 | 0 | 0 | 201 models |
+| 2/8 enum ordered pairs folded to server maps | 5,993 | 0 | 0 | 0 |
+| 2/9 NPC body and head models, transforms, icons and size | 17,005 | 0 | 0 | 0 |
+| 2/10 item wear slots, six worn models, cost and weight | 35,077 | 0 | 0 | 1,126 weights |
+| 2/14 varbit tuples | 19,926 | 0 | 0 | 0 |
+| 2/38 DB table IDs, values and independent type lists | 17,249 | 0 | 0 | 0 |
+| 2/39 DB schema types and defaults | 274 | 0 | 0 | 0 |
+| 2/72 world geometry, plane, idle, sprite, tint and interaction | 14 | 0 | 0 | 0 |
+
+- Compare DB via independent BytesIO reads as well. Preserve an allocated
+  array containing an empty column separately from an absent array.
+  All 99,425 tuples and 129,949 values, complete DB order, catalogues
+  39/40/41, 15 fields of the sailing projection, 4,891 multilocs and
+  selector sets of 2,333 varbits and 20 varps matched. These comparisons
+  reuse the server's authored joins and gameplay rules.
+- Compare both model detail settings over every loc. Parent matched low
+  and candidate matched normal. Only models differed. DoorCatalog uses
+  these groups and retains the [pinned catalogue](../../tests/test_doors_and_gates.py).
+  Interaction dispatcher, instance, occupancy, NPC appearance, browser
+  selectors and boat scenes keep their own state. For every item call
+  `_grams((id,1),definitions,worn)` both ways. No carried weight changed.
+  Equipment's dump-backed slot rules remain separate. At the
+  [OpenRune pin](../../AGENTS.md#setup-and-reference), CodecsOsrs server
+  groups 55/58/59 use separate schemas, including ObjectServerCodec
+  int transforms and ItemServerCodec double weight. PlayerRunUpdateProcessor
+  updates run weight before step-based energy work. Preserve Python's
+  existing [run rules](../reference/run-energy.md) and tick order.
+- Compare all 2,964 map groups. Preserve auxiliary 25287 and terrain
+  tails separately. All 2,963 maps reached readiness, 427 with empty
+  scenery. Injected reads and scalar replay matched 5,069,551 ordered
+  placements and ends. After bridge filtering 4,997,782 applied, with
+  4,997,024 indexed keys, 833,276 distinct wall keys, 1,662 water bitsets
+  and 16,421,568 collision positions across 256,587 zones. No missing,
+  extra or changed output. All [Stage 2B digests](#stage-2b-population-and-runtime-checks)
+  and complete coverage dictionaries matched for zero and four workers.
+
+### Matched fixed-width costs
+
+Use the [same Linux setup](#matched-costs), GIL enabled. Before editing,
+fresh item/NPC/loc/DB loads took 623/281/328/315 ms. Sequential and
+four-worker world runs took 14.57/15.64 s and median cold startup was
+22.08 s. Repeat with interleaved fresh processes to reduce host drift.
+For the next table use candidate, parent, parent, candidate and report
+medians. Time five repeats of 50,000 calls with timeit. For bulk rows
+use a shared store per process in the listed order. Time first call
+and median of five repeats, then collect, start tracemalloc and retain
+one result. Memory columns give live and peak Python allocation deltas
+in bytes, separate from process RSS.
+
+| Work | Parent ms | Stage 2C ms | Live / peak delta |
+|---|---:|---:|---:|
+| Item `0d7f0e801bff2d80000000004b80000c8000000000` | 121.47 | 114.52 | |
+| NPC `3d01ffffffff64006580660101b80100` | 160.85 | 145.45 | |
+| Loc `07020000000100000002610001ffff01800000ffffff00` | 100.83 | 67.51 | |
+| DB type 0 `80000000` | 17.70 | 11.81 | |
+| World `04800005ffff068000077fff08ffff09800000` | 163.25 | 135.51 | |
+| decode_all_objs first / repeated | 399.92 / 277.16 | 552.68 / 260.86 | +42,076 / +42,044 |
+| decode_all_npcs | 306.79 / 197.01 | 291.63 / 204.70 | 0 / 0 |
+| load_loc_types | 323.89 / 247.62 | 319.94 / 220.40 | +559,528 / +559,107 |
+| DbRepository | 409.70 / 247.89 | 375.33 / 246.43 | +164,060 / +164,060 |
+
+The first item sample was noisy. Repeat only decode_all_objs with
+a fresh store and collection before timing. Retain all 35,077 results.
+Run parent/candidate/candidate/parent, its reverse and the original
+sequence, three cycles in total. Across 18 fresh processes per build,
+median wall time was 366.25 → 348.94 ms, ranges 324–656 and 310–544 ms.
+The original two-process cold penalty did not reproduce consistently.
+
+Retain checked unpacking for exact widths and the loc bulk improvement.
+The allocation increases include Python integer storage and the corrected
+projections. Growing the short wear lists in one extension reduced the
+item increase from 243,916 bytes. Keep direct entity u2 indexing with the
+negative-offset guard. One million reads took 64 ms versus 68 ms with
+unpack and error translation or 100 ms with a separate length check.
+Repeated NPC loading was slower in this sample. The DB scalar parent
+samples varied from 12 to 23 ms. Do not extrapolate these timings.
+
+For world preparation use `gc_probe.world_trial` in fresh processes,
+candidate, parent, parent, candidate, zero then four workers per pair.
+High-water outstanding jobs were zero and eight. For cold startup run
+parent, candidate, candidate, parent, parent, candidate with zero workers,
+pickle reads and writes disabled, an existing key, isolated prices,
+and no listener. Measure OsrsServer construction, stop, drop owners
+and run two collections. Use /proc RSS and high water in MiB.
+
+| Work | Parent seconds | Stage 2C seconds | Parent RSS / peak | Stage 2C RSS / peak |
+|---|---:|---:|---:|---:|
+| Sequential world / terrain / scenery | 15.969 / 9.769 / 5.878 | 15.762 / 9.384 / 6.093 | 271.65 / 271.65 | 271.63 / 271.63 |
+| Four workers | 17.060 / 10.543 / 6.190 | 17.033 / 10.293 / 6.425 | 285.87 / 285.87 | 285.66 / 285.66 |
+| Startup | 25.669 | 24.892 | 976.52 / 978.03 | 976.65 / 978.04 |
+
+Median stopped RSS was 606.38 → 605.22 MiB. All coordinator reads were
+unique, 2,964 per startup, with 2,975 total misses, nine hits and
+13,621,858 bytes admitted. Both owners collected and all handles closed.
+Scenery phase times rose while terrain fell in untouched loops. The first
+non-interleaved candidate also took 16.09/16.50 s for world preparation.
+No general startup or worker speed claim. Keep worker policy unchanged.
+
+### Stage 2C acceptance checks
+
+- Repeat the [caller searches](#caller-recheck) including AST imports,
+  aliases, attributes, strings, calls, shifts at 8/16/24/32 bits,
+  from_bytes, unpack, masks, width constants, selector writes and
+  consumers. No stale scalar helper, cursor method, menu width or
+  registration remained. Retain terrain's guarded u2 and signed overlay,
+  one-byte scenery coordinates, little-endian collision pages, indexed
+  transport ranges, key-file DER, offline pose and class-file tools.
+  The [dump inventory](#dump-retirement-and-cost-controls) remains open.
+- Replay JagBuf and PacketBuffer at offset one against the injected
+  patterns above. 664 value, error and position checks passed.
+  JagBuf g3 consumes available bytes. Other failed fixed reads retain
+  their start. PacketBuffer consumes the available prefix and raises
+  BufferError. Repeat [ISAAC and bit controls](#packed-fields-and-packet-ownership)
+  with inbound seed 51,52,53,54. The stream 97ef1ff94b45c261 gives
+  127,128,32767,0,0 at 1,3,5,6,8. Reading 3/6/5/2 bits from aabcde
+  after byte one gives 5/57/23/2 and ends at 3. Keep cipher peeks,
+  framing, transforms, contextual errors and bit cursors in protocol code.
+  Repeat both [pinned comparisons](../reference/revision-upgrade.md#compare-pinned-protocol-revisions).
+  No diagnostics. The five reviewed layouts include the minimap prefix.
+  The wider protocol catalogue still carries manual review items.
+- Recheck the 112 shuffled chains and 112 corruptions from
+  [Stage 1](#replay-and-lifetime). All reads or rejections and admissions
+  matched. Install and reuse the authenticated ZIP with only the download
+  stream substituted. All 25 files and the browser manifest matched.
+  With a real four-worker loopback world, native first and returning
+  logins reached (3222,3218,0). Check readiness, returning Play, chat
+  send, save and logout. No additional gameplay map reads. On the same
+  listener independently construct and match 2,979 JS5 frames alternating
+  XOR 0 and 0x51, including master, references 2/5/10, all nine config
+  groups above, 10/1, 24/19 and every archive 5 group. Stop closed
+  all cache handles and released both owners.
+- Run `python -m tools.verify --full` with both cache variables and
+  `PYTHON_RS_RSPROX_CHECKOUT` at `ff7f31d0ab2bb50f6d17955cbf714ef71923eafa`.
+  All 2,774 Python and 635 Node tests passed. The separate Chromium
+  149.0.7827.0 sequence passed first login, Play, Escape and mobile
+  on one saved account. Zero failures, errors or skips. Coverage includes
+  damaged sectors, sparse icons, checked deltas, DB IDs, script fields,
+  chat, fragmented packets, browser delivery, interrupted startup, worker
+  failure, cancellation, rollback, retry and shutdown. These are automated
+  results on Linux. No manual RuneLite or Windows hardware sign-off.
+
 ## Binary and JS5 comparisons
 
-These are Stage 0 observations. See [the large smart replay](#stage-2a-verification)
-and [short and packed replay](#stage-2b-verification) for current behaviour.
+These are Stage 0 observations. See [the large smart replay](#stage-2a-verification),
+[short and packed replay](#stage-2b-verification) and
+[fixed widths](#stage-2c-verification) for current behaviour.
 
 ### Reference tables, compression and splitting
 
@@ -958,10 +1234,10 @@ is a proposed server contract, separate from exact JVM exception behaviour.
 
 | Reader or equivalent | Evidence and disposition |
 |---|---|
-| Buffer numeric operations | `ze.cv(I)I` u1, `ze.ex(I)B` signed byte, `ze.ce(B)I` u2, `ze.cg(I)I` signed short, `ze.ln(Lze;I)I` u3, `ze.cx(B)I` signed medium, `ze.cu(I)I` i4 and `ze.cf(B)J` i8. Cache fields use big-endian. Preserve distinct null conventions. Python duplicates byte, u2 and NUL scans in the NPC and item helpers, loc cursor, enum and DB code. Test value **and next offset** at both sign boundaries and each truncated prefix. A Python slice can silently shorten where `struct` raises. |
+| Buffer numeric operations | `ze.cv(I)I` u1, `ze.ex(I)B` signed byte, `ze.ce(B)I` u2, `ze.cg(I)I` signed short, `ze.ln(Lze;I)I` u3, `ze.cx(B)I` signed medium, `ze.cu(I)I` i4 and `ze.cf(B)J` i8. Cache fields use big-endian. Preserve distinct null conventions. Stage 2C shares numeric reads. NUL scans remain separate. Test value **and next offset** at both sign boundaries and each truncated prefix. A Python slice can silently shorten where `struct` raises. |
 | Unsigned and incremental smarts | `read_short_smart` matches `ze.jb()I` → `ze.dy(I)I`. `read_incr_short_smart` follows `ze.sq()I` → `ze.dq(B)I`. `7f` → 127/1, `8000` → 0/2, `ffff` → 32767/2, `ffff00` incremental → 32767/3. Bare `ffff` is incomplete for the latter. Keep the hot one-byte scenery branch. DB wraps errors with context. Huffman now shares the unsigned read and preserves its truncation errors. |
 | Large and nullable smarts | `read_smart2or4` follows `ze.dp(I)I`. `7fff` means 32767 here and −1 in `ze.df(B)I` and world `_Buffer.big_smart`. `80008000` and `ffffffff` give 32768 and 2147483647 in both. `80` raises `struct.error` in the cache helper, `ValueError` in the world buffer and `IndexError` in Huffman. NPC 102 also uses `ze.dl(I)I`, subtracting one from the small smart. See the sparse-slot failure below. |
-| Encoded IDs | `ze.dd(Lzi;B)I` dispatches by provider. From `yo.<clinit>()V` follow `yx.ao(I)Lzg;` to `zg.aj` (4, signed three bytes) and `yw.ao(I)Lzg;` to `zg.ab` (6, four bytes). These provider labels are provisional. Use the actual choices for loc and model references. A four-byte unsigned Python model read with a special −1 conversion needs separate high-bit controls. |
+| Encoded IDs | `ze.dd(Lzi;B)I` dispatches by provider. From `yo.<clinit>()V` follow `yx.ao(I)Lzg;` to `zg.aj` (4, signed three bytes) and `yw.ao(I)Lzg;` to `zg.ab` (6, four bytes). These provider labels are provisional. Use the actual choices for loc and model references. Stage 2C verifies signed model boundaries. |
 | Text and group names | `ze.dr(B)Ljava/lang/String;` → `go.ac([BIIB)Ljava/lang/String;` maps undefined CP1252 extension bytes to `?`. Python CP1252 with replacement emits U+FFFD and the world reader uses Latin-1. Test 80, 81, 9f, embedded and missing terminators. `name_hash` wraps multiplication by 31 correctly for ASCII but uses Unicode ordinals where the client adds a signed CP1252 byte. No tracked runtime caller. Retire or correct before non-ASCII lookup. |
 | Protocol boundary | [JagBuf and PacketReader](../../net/packet_framing.py) use cursor reads, signed integers, Latin-1, alt byte orders and stream state. Consumers include input, interface, interaction, browser widget and protocol codecs and the player input loop. [PacketBuffer](../../net/packet_buffer.py) uses BytesIO, explicit underflow, signed/unsigned variants, prefix assertions and permissive slices. World list constructs it for writing. No cache consumer. Retain separate from packed readers. |
 | Other formats | Login and native/browser bridge frames, social/chat bits, rebuild, zone, actor and world-entity codecs, HTTP file serving, key-file DER (`net/rsa.py`), offline JAR ZIP/class handling (`tools/runelite_jar_patcher.py`) and little-endian collision page merges have separate owners and failure contracts. None supplies JS5 definitions. Leave them alone. |
@@ -1094,12 +1370,12 @@ joins remain open. Preserve `values`, `str_values`, `enum_N` and object
 symbols used by combat, combat tab, magic spells, rune repositories,
 settings, smithing and emotes. Exercise long defaults and values synthetically.
 
-- **Consolidate parameter decoding before broadening entity readers.**
+- **[Parameter widths shared in Stage 2C](#constructor-controls-and-ownership).**
   Opcode 249 has u1 count, then u1 kind and u3 key per entry. Kind 1 is a
   string, 2 a signed long, otherwise i4 in `lv.ao`. Item, NPC and loc code
-  treats any nonzero kind as string, with loc skipping rather than storing.
-  `f90102000001000000000000000200` returns an empty string at item key 1
-  instead of long 2 and stops early. Require exact end and typed values.
+  previously treated any nonzero kind as string. Loc discards the values.
+  `f90102000001000000000000000200` now returns long 2 at item key 1
+  and reaches the terminator.
 - **Replace only after symbolic conversion.** All 4,051 structs in 2/34
   match dump IDs and per-record `param_N` key sets. There were 14,774
   integer and 6,147 string entries. No complete value equivalence claimed.
@@ -1122,7 +1398,7 @@ settings, smithing and emotes. Exercise long defaults and values synthetically.
   string types 36/42, signed i4 values, missing table ID −1, immutable
   projections and file/offset errors. Unknown types abort. Declared column
   count is discarded, duplicate columns can overwrite, final EOF is unchecked
-  and there is no general long reader. Test sparse, empty, defaulted and
+  and Stage 2C accepts seven verified long types. Test sparse, empty, defaulted and
   repeated tuples and the client type dispatch before extension.
 - **Retain [catalogues](../../api/cache/catalog_tables.py) and [sailing
   joins](../../api/sailing/sailing_content.py).** `read_db_table` validates
@@ -1141,8 +1417,8 @@ settings, smithing and emotes. Exercise long defaults and values synthetically.
   (hidden clears the slot), idle 25, nullable sprite 26 and tint 27.
   Zero geometry, name `null`, five empty actions, false interaction,
   idle/sprite −1 and tint 39188 are defaults. Category 20, type 23 and
-  policy 24 are consumed but discarded. The client also has flag 28,
-  unsupported here. Preserve strict errors, ship/deck, gangplank, shipyard,
+  policy 24 are consumed but discarded. Stage 2C consumes client flag
+  28 without a payload. Preserve strict errors, ship/deck, gangplank, shipyard,
   static ship and browser consumers. Check text and optional fields before
   expanding. Do not infer movement rules from the metadata.
 - **Replace the duplicate [music DB scan](../../api/music/music_defs.py)
@@ -1170,7 +1446,7 @@ fields, aliases and postprocessing need their own controls.
 
 | Owner | Compared values | Limits and consumers |
 |---|---|---|
-| [Items](../../engine/game/obj_type_decoder.py) 2/10, 35,077 | 17,925 names, 18,014 descriptions, 13,077 costs | Defaults include `null`, cost 1 and slots −1. Keep worn models, resize, offsets, recolours, actions, links, whitelists and params. GE, ground items, shops, picker, energy, construction, farming, sailing and instance checks use packed data. Inventory model and heads are skipped. Client wear slots use unsigned bytes where Python uses signed. Test 127/128/255, missing models, stack weight, notes, bought/placeholder links and members-world changes before equating raw and resolved items. |
+| [Items](../../engine/game/obj_type_decoder.py) 2/10, 35,077 | 17,925 names, 18,014 descriptions, 13,077 costs | Defaults include `null`, cost 1 and slots −1. Keep worn models, resize, offsets, recolours, actions, links, whitelists and params. GE, ground items, shops, picker, energy, construction, farming, sailing and instance checks use packed data. Inventory model and heads are skipped. Stage 2C verifies unsigned wear slots, signed models and stack weight. Check notes, bought/placeholder links and members-world changes before equating raw and resolved items. |
 | [NPCs](../../engine/game/npc_type_decoder.py) 2/9, 17,005 | 14,101 names, 9,384 sizes, 17,005 visible levels | Defaults include size 1, level −1 and animation −1. Preserve models, directional sequences, transforms 106/118, operation conditions, stats and movement defaults for NpcWorld, occupancy, bosses, fishing, sailing, commands and browser snapshots. Server movement/combat overrides are separate. |
 | [Scenery](../../engine/map/map_loader.py) 2/6, 63,934 | 30,783 names, 15,061 widths, 14,358 lengths | Default 1×1, walk mode 2, projectile blocking true. Keep grouped models, operations, selectors, 77/92 short and 97/98 wide transforms, null and explicit fallback. Conditional operations and params can be skipped without being represented. LocWorld, interaction dispatcher, climb links, doors, ladders, sailing and browser selectors share the result. |
 
@@ -1336,7 +1612,7 @@ before removing each projection.
    trusted local generated data. Invalidate or retire it when fields change.
    Measure avoided parsing against retained script text before adding caches.
 
-These are Stage 0 cost hypotheses. See the later disk and large smart
+These are Stage 0 cost hypotheses. See the disk, smart and fixed-width
 measurements above. No hardware acceptance is implied.
 
 ### Caller recheck

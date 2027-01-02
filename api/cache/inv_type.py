@@ -1,12 +1,12 @@
 """Inventory capacities from packed config archive 2, group 5."""
 
-from api.cache.cache_store import ArchiveIndex, read_group_files
+from api.cache.cache_store import ArchiveIndex, U16, read_group_files
 
 
 def decode_inv_capacity(data):
     # TSPS client/rs/config/invtype/InvType.ts: opcode 2, unsigned short.
     if len(data) == 4 and data[0] == 2 and data[3] == 0:
-        return int.from_bytes(data[1:3], "big")
+        return U16.unpack_from(data, 1)[0]
     if data == b"\x00":
         return 0
     raise ValueError("Unsupported or malformed packed InvType")

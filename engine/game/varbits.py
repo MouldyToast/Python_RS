@@ -1,5 +1,4 @@
 import logging
-import struct
 from pathlib import Path
 from time import time
 
@@ -28,7 +27,7 @@ class VarbitStore:
             self._load(cache)
 
     def _load(self, cache):
-        from api.cache.cache_store import decompress, ArchiveIndex, split_group_files
+        from api.cache.cache_store import decompress, ArchiveIndex, U16, split_group_files
 
         idx2 = ArchiveIndex.parse(cache, 2)
         group_data = cache.read_group(2, 14)
@@ -57,7 +56,7 @@ class VarbitStore:
                 if code == 0:
                     break
                 elif code == 1:
-                    varp_id = struct.unpack_from(">H", data, pos)[0]; pos += 2
+                    varp_id = U16.unpack_from(data, pos)[0]; pos += 2
                     start_bit = data[pos]; pos += 1
                     end_bit = data[pos]; pos += 1
                 else:

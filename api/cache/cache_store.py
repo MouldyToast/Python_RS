@@ -26,6 +26,10 @@ logger = logging.getLogger("rsprox.cache")
 # Cache file reader (flatfile format: main_file_cache.dat2 + .idx files)
 # ---------------------------------------------------------------------------
 
+U16 = struct.Struct(">H")
+I32 = struct.Struct(">i")
+U32 = struct.Struct(">I")
+
 CACHE_BLOCK_SIZE = 520
 # The final word packs the next sector (u3) and archive (u1).
 _HEADER = struct.Struct(">HHI")
@@ -36,7 +40,7 @@ def container_size(data: bytes) -> int:
     """Read the JS5 container length, excluding any disk version trailer."""
     if len(data) < 5:
         return len(data)
-    compressed_size = struct.unpack_from(">I", data, 1)[0]
+    compressed_size = U32.unpack_from(data, 1)[0]
     header_size = 5 if data[0] == 0 else 9
     return header_size + compressed_size
 
@@ -184,7 +188,7 @@ class CacheStore:
         if len(data) < 5:
             return 0
         compression = data[0]
-        compressed_size = struct.unpack_from(">I", data, 1)[0]
+        compressed_size = U32.unpack_from(data, 1)[0]
         try:
             if compression == 0:
                 decompressed = data[5:5 + compressed_size]
@@ -201,7 +205,7 @@ class CacheStore:
                 return 0
             protocol = decompressed[0]
             if protocol >= 6 and len(decompressed) >= 5:
-                return struct.unpack_from(">i", decompressed, 1)[0]
+                return I32.unpack_from(decompressed, 1)[0]
             return 0
         except Exception as e:
             logger.debug(f"Could not decompress reference table for version: {e}")
@@ -283,7 +287,7 @@ def decompress(data):
     if not data or len(data) < 5:
         return None
     compression = data[0]
-    compressed_size = struct.unpack_from(">I", data, 1)[0]
+    compressed_size = U32.unpack_from(data, 1)[0]
     try:
         if compression == 0:
             return data[5:5 + compressed_size]
@@ -310,8 +314,8 @@ def name_hash(name):
     return h
 
 
-_unpack_u16 = struct.Struct(">H").unpack_from
-_unpack_u32 = struct.Struct(">I").unpack_from
+_unpack_u16 = U16.unpack_from
+_unpack_u32 = U32.unpack_from
 
 
 def read_smart2or4(data, pos, nullable=False):
@@ -404,7 +408,7 @@ class ArchiveIndex:
         if protocol >= 7:
             group_count, pos = read_smart2or4(data, pos)
         else:
-            group_count = struct.unpack_from(">H", data, pos)[0]; pos += 2
+            group_count = U16.unpack_from(data, pos)[0]; pos += 2
 
         # Group IDs (delta-encoded)
         group_ids = []
@@ -413,7 +417,7 @@ class ArchiveIndex:
             if protocol >= 7:
                 delta, pos = read_smart2or4(data, pos)
             else:
-                delta = struct.unpack_from(">H", data, pos)[0]; pos += 2
+                delta = U16.unpack_from(data, pos)[0]; pos += 2
             prev += delta
             group_ids.append(prev)
 
@@ -421,7 +425,7 @@ class ArchiveIndex:
         name_to_group = {}
         if has_names:
             for i in range(group_count):
-                nh = struct.unpack_from(">i", data, pos)[0]; pos += 4
+                nh = I32.unpack_from(data, pos)[0]; pos += 4
                 name_to_group[nh] = group_ids[i]
 
         # Only retain the CRC column for consumers verifying individual groups.
@@ -451,7 +455,7 @@ class ArchiveIndex:
             if protocol >= 7:
                 fc, pos = read_smart2or4(data, pos)
             else:
-                fc = struct.unpack_from(">H", data, pos)[0]; pos += 2
+                fc = U16.unpack_from(data, pos)[0]; pos += 2
             file_counts.append(fc)
 
         # File IDs per group (delta-encoded within each group)
@@ -463,7 +467,7 @@ class ArchiveIndex:
                 if protocol >= 7:
                     delta, pos = read_smart2or4(data, pos)
                 else:
-                    delta = struct.unpack_from(">H", data, pos)[0]; pos += 2
+                    delta = U16.unpack_from(data, pos)[0]; pos += 2
                 prev_fid += delta
                 file_ids.append(prev_fid)
             group_file_ids[group_ids[i]] = file_ids
@@ -506,7 +510,7 @@ def split_group_files(data, file_ids):
     for _s in range(strip_count):
         prev_len = 0
         for j in range(n_files):
-            prev_len += struct.unpack_from(">i", data, pos)[0]
+            prev_len += I32.unpack_from(data, pos)[0]
             pos += 4
             lens[j] += prev_len
 
@@ -518,7 +522,7 @@ def split_group_files(data, file_ids):
     for _s in range(strip_count):
         prev_len = 0
         for j in range(n_files):
-            prev_len += struct.unpack_from(">i", data, pos)[0]
+            prev_len += I32.unpack_from(data, pos)[0]
             pos += 4
             if prev_len > 0:
                 file_data[file_ids[j]].extend(data[data_pos:data_pos + prev_len])

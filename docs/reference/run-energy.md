@@ -26,11 +26,15 @@ Recovery never switches run back on.
    (85% of cost), then floor again. Recovery is
    `floor((15 + floor(A / 10)) * (1 + bonus))`.
 5. [Object definitions](../../engine/game/obj_type_decoder.py) supply signed
-   grams from opcode 75. Sum backpack and equipment, ignoring notes and
-   stackables. Use worn weights for boots of lightness, penance gloves,
-   spotted and spottier capes and Graceful pieces. Truncate the total toward
-   zero in kg. A slot snapshot catches changes even after an inventory send
-   has cleared the dirty flag. Weight still updates at full energy.
+   grams from opcode 75. Before template resolution, the final stack mode
+   clears grams for mode 1 (11) and retains them for mode 2 (160).
+   [All item IDs](../evidence/cache-readers.md#fixed-width-population-replay)
+   gave the same carried load. `_grams` independently ignores notes and
+   stackables in backpack and equipment. Use worn weights for boots of
+   lightness, penance gloves, spotted and spottier capes and Graceful pieces.
+   Truncate the total toward zero in kg. A slot snapshot catches changes
+   even after an inventory send has cleared the dirty flag. Weight still
+   updates at full energy.
    Graceful hood, top, legs, gloves, boots and cape add 3, 4, 4, 3, 3 and 3
    percent respectively, plus 10 for all six. Agility and plain Max capes
    count for recovery and retain their own weight.

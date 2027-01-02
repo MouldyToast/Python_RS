@@ -1,8 +1,8 @@
 import json
 import logging
 import os
-import struct
 
+from api.cache.cache_store import I32, U16
 from config import data_file_candidates
 
 logger = logging.getLogger("rsprox.npc_spawns")
@@ -28,7 +28,7 @@ def load_npc_spawns(world):
 def decode_npc_spawn_file(data, mx, mz):
     if not data or len(data) < 2:
         return []
-    (count,) = struct.unpack_from(">H", data, 0)
+    (count,) = U16.unpack_from(data)
     spawns = []
     off = 2
     for _ in range(count):
@@ -36,7 +36,7 @@ def decode_npc_spawn_file(data, mx, mz):
             logger.warning(
                 f"npc spawn file truncated in square ({mx},{mz})")
             break
-        (packed,) = struct.unpack_from(">i", data, off)
+        (packed,) = I32.unpack_from(data, off)
         off += 4
         npc_id = packed & 0xFFFF
         local_z = (packed >> 16) & 0x3F

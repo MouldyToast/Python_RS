@@ -8,8 +8,11 @@ from time import perf_counter
 from zlib import crc32
 
 from api.cache.cache_store import (
-    ArchiveIndex, container_size, decompress, split_group_files,
+    ArchiveIndex, U32, container_size, decompress, split_group_files,
     read_short_smart, read_incr_short_smart,
+)
+from api.cache.definition_reader import (
+    read_nullable_loc, read_nullable_u16, read_params, skip_entity_op,
 )
 from api.instances.instance_region import INSTANCE_AREA_MIN_X
 from config import GAME_CACHE
@@ -158,33 +161,32 @@ def _decode_loc_type(data, selectors=None):
     multiloc = None
 
     pos = 0
-    while pos < len(data):
+    wide_models = False
+    while True:
         code = data[pos]; pos += 1
         if code == 0:
             break
         elif code in (1, 5, 6, 7):
             count = data[pos]; pos += 1
             wide = code in (6, 7)
-            model_id_size = 4 if wide else 2
             typed = code in (1, 6)
-            stride = model_id_size + typed
-            end = pos + count * stride
-            # TSPS LocType keeps the first short model list. Wide opcodes
-            # replace it. Preserve the model grouping for catalog matching.
-            if count and (wide or models is None):
-                ids = tuple(int.from_bytes(data[i:i + model_id_size], "big", signed=wide)
-                            for i in range(pos, end, stride))
-                models = tuple((model_id,) for model_id in ids) if typed else (ids,)
-            pos = end
+            # Normal detail keeps the first wide list. A revision 243 list
+            # still takes precedence over a legacy short list in mixed data.
+            if count and (models is None or (wide and not wide_models)):
+                fmt = "i" if wide else "H"
+                if typed:
+                    ids = struct.unpack_from(">" + (fmt + "x") * count, data, pos)
+                    models = tuple((model,) for model in ids)
+                else:
+                    models = (struct.unpack_from(f">{count}{fmt}", data, pos),)
+                wide_models = wide
+            pos += count * ((4 if wide else 2) + typed)
         elif code == 2:
             end = data.index(0, pos)
             name = data[pos:end].decode("cp1252", errors="replace")
             pos = end + 1
         elif code == 3:
-            # desc: null-terminated string
-            while pos < len(data) and data[pos] != 0:
-                pos += 1
-            pos += 1
+            pos = data.index(0, pos) + 1
         elif code == 14:
             width = data[pos]; pos += 1
         elif code == 15:
@@ -217,8 +219,8 @@ def _decode_loc_type(data, selectors=None):
         elif code in (40, 41):
             count = data[pos]; pos += 1
             pos += count * 4  # src (u2) + dest (u2) each
-        elif code == 61:
-            pos += 2  # category
+        elif code in (42, 61):
+            pos += 2  # uniform face colour or category
         elif code == 62:
             pass  # mirror
         elif code == 64:
@@ -249,31 +251,20 @@ def _decode_loc_type(data, selectors=None):
         elif code == 75:
             pos += 1  # raiseObject
         elif code in (77, 92, 97, 98):
-            # TSPS LocType (62775a1694d0): 97/98 use signed 24-bit
-            # loc IDs; 92/98 have an explicit out-of-range fallback.
-            varbit, varp = struct.unpack_from(">HH", data, pos)
-            pos += 4
-            varbit = None if varbit == 65535 else varbit
-            varp = None if varp == 65535 else varp
-            if selectors is not None:
-                if varbit is not None:
-                    selectors[0].add(varbit)
-                elif varp is not None:
-                    selectors[1].add(varp)
-            loc_id_size = 3 if code in (97, 98) else 2
-
-            def transform_id():
-                nonlocal pos
-                value = int.from_bytes(data[pos:pos + loc_id_size], "big",
-                                       signed=loc_id_size == 3)
-                pos += loc_id_size
-                return None if value == (-1 if loc_id_size == 3 else 65535) else value
-
-            fallback = transform_id() if code in (92, 98) else None
-            count = data[pos]; pos += 1
-            variants = tuple(transform_id() for _ in range(count + 1))
+            varbit, pos = read_nullable_u16(data, pos)
+            varp, pos = read_nullable_u16(data, pos)
+            read_id = read_nullable_loc if code in (97, 98) else read_nullable_u16
+            fallback = None
+            if code in (92, 98):
+                fallback, pos = read_id(data, pos)
+            count = data[pos]
+            pos += 1
+            ids = []
+            for _ in range(count + 1):
+                target, pos = read_id(data, pos)
+                ids.append(target)
             multiloc = {"varbit": varbit, "varp": varp,
-                        "variants": variants, "fallback": fallback}
+                        "variants": tuple(ids), "fallback": fallback}
         elif code == 78:
             pos += 2 + 1 + 1  # bgsoundSound + range + size
         elif code == 79:
@@ -286,32 +277,28 @@ def _decode_loc_type(data, selectors=None):
             pos += 2  # mapIcon
         elif code in (89, 90):
             pass  # randomAnimFrame, fixLocAnimAfterLocChange
+        elif code == 91:
+            pos += 1  # distance fade curve
         elif code == 93:
             pos += 6  # sound fade-in and fade-out curve and duration
         elif code in (95, 96):
             pos += 1  # cross-world sound or thickness
         elif code in (100, 101, 102):
-            pos += {100: 2, 101: 13, 102: 14}[code]
-            pos = data.index(0, pos) + 1  # entity operation name
+            pos = skip_entity_op(data, pos, code - 100)
         elif code == 200:
             pos += 2  # contentGroup
         elif code == 249:
-            # paramMap
-            count = data[pos]; pos += 1
-            for _ in range(count):
-                is_string = data[pos]; pos += 1
-                _key = ((data[pos] & 0xFF) << 16) | ((data[pos + 1] & 0xFF) << 8) | (data[pos + 2] & 0xFF)
-                pos += 3
-                if is_string:
-                    while pos < len(data) and data[pos] != 0:
-                        pos += 1
-                    pos += 1
-                else:
-                    pos += 4
+            pos = read_params(data, pos, None)
         else:
             # Unknown opcode — can't safely skip, bail out with defaults
             logger.debug(f"Unknown loc type opcode {code} at pos {pos-1}")
             break
+
+    if selectors is not None and multiloc is not None:
+        if multiloc["varbit"] is not None:
+            selectors[0].add(multiloc["varbit"])
+        elif multiloc["varp"] is not None:
+            selectors[1].add(multiloc["varp"])
 
     return {
         "width": width,
@@ -356,8 +343,10 @@ def load_loc_types(cache, selectors=None):
 
     loc_types = {}
     for file_id, file_data in files.items():
-        if file_data:
+        try:
             loc_types[file_id] = _decode_loc_type(file_data, selectors)
+        except (IndexError, struct.error, ValueError) as error:
+            raise MapDataError(f"Invalid location definition 2/6/{file_id}: {error}") from error
 
     logger.info(f"Loaded {len(loc_types)} loc type configs")
     return loc_types
@@ -462,7 +451,7 @@ class GameMapLoader:
             raise MapDataError(f"Missing indexed map 5/{group}")
         _check_container(raw, self._maps_index, 5, group)
         data = decompress(raw)
-        expected_size = int.from_bytes(raw[5:9] if raw[0] else raw[1:5], "big")
+        expected_size = U32.unpack_from(raw, 5 if raw[0] else 1)[0]
         if not data or len(data) != expected_size:
             raise MapDataError(f"Invalid decompression for map 5/{group}")
         files = split_group_files(data, ids)

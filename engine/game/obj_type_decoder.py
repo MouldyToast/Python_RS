@@ -7,6 +7,9 @@ import logging
 import struct
 from dataclasses import dataclass, field
 
+from api.cache.cache_store import ArchiveIndex, I32, read_group_files
+from api.cache.definition_reader import I16, read_params, read_u16, skip_entity_op
+
 logger = logging.getLogger("rsprox.obj_type_decoder")
 
 # JS5 archive / group constants (rsmod Js5Archives / Js5Configs)
@@ -20,7 +23,7 @@ JS5_OBJ_GROUP = 10
 
 @dataclass
 class ObjTypeData:
-    """Every field from one OBJ type's binary cache entry."""
+    """Server fields from one item, before template resolution."""
     id: int
     name: str = "null"
     desc: str = ""
@@ -70,41 +73,19 @@ def _read_string(data: bytes, pos: int) -> tuple[str, int]:
     return data[pos:end].decode("cp1252", errors="replace"), end + 1
 
 
-def _read_u16(data: bytes, pos: int) -> tuple[int, int]:
-    return (data[pos] << 8) | data[pos + 1], pos + 2
-
-
-def _read_u32(data: bytes, pos: int) -> tuple[int, int]:
-    return struct.unpack_from(">I", data, pos)[0], pos + 4
-
-
-def _read_s8(data: bytes, pos: int) -> tuple[int, int]:
-    v = data[pos]
-    return (v - 256 if v >= 128 else v), pos + 1
-
-
-def _read_s16(data: bytes, pos: int) -> tuple[int, int]:
-    return struct.unpack_from(">h", data, pos)[0], pos + 2
-
-
-def _read_s32(data: bytes, pos: int) -> tuple[int, int]:
-    return struct.unpack_from(">i", data, pos)[0], pos + 4
-
-
 def decode_obj(obj_id: int, data: bytes) -> ObjTypeData:
     """Decode one OBJ type's binary opcode stream."""
     t = ObjTypeData(id=obj_id)
     pos = 0
-    length = len(data)
-
-    while pos < length:
+    while True:
         op = data[pos]; pos += 1
         if op == 0:
             break
 
-        # --- Rev-239 model opcodes (u32, replacing u16 originals) ---
-        if op == 44:                            # model (was op 1)
-            _, pos = _read_u32(data, pos)       # skip — not stored
+        if op == 44 or 51 <= op <= 54:
+            if pos + I32.size > len(data):
+                raise struct.error(f"truncated item model at byte {pos}")
+            pos += I32.size  # inventory or head model
 
         # --- Name / desc ---
         elif op == 2:
@@ -112,28 +93,24 @@ def decode_obj(obj_id: int, data: bytes) -> ObjTypeData:
         elif op == 3:
             t.desc, pos = _read_string(data, pos)
 
-        # --- 2D rendering (skip all — not needed) ---
-        elif op == 4:                           # zoom2d
-            _, pos = _read_u16(data, pos)
-        elif op == 5:                           # xan2d
-            _, pos = _read_u16(data, pos)
-        elif op == 6:                           # yan2d
-            _, pos = _read_u16(data, pos)
-        elif op == 7:                           # xof2d
-            _, pos = _read_s16(data, pos)
-        elif op == 8:                           # yof2d
-            _, pos = _read_s16(data, pos)
+        elif 4 <= op <= 8 or op in (95, 99):
+            pos += 2  # 2D fields or uniform face colour
+        elif op == 9:
+            pos = data.index(0, pos) + 1
 
         # --- Core fields ---
         elif op == 11:
             t.stackable = True
         elif op == 12:
-            t.cost, pos = _read_s32(data, pos)
+            t.cost, = I32.unpack_from(data, pos)
+            pos += 4
         elif op == 13:
-            t.wearpos1, pos = _read_s8(data, pos)
+            t.wearpos1 = data[pos]
+            pos += 1
         elif op == 14:
-            t.wearpos2, pos = _read_s8(data, pos)
-        elif op == 15:                          # rev-239: tradeable=false (was op 206)
+            t.wearpos2 = data[pos]
+            pos += 1
+        elif op in (15, 206):
             t.tradeable = False
         elif op == 16:
             t.members = True
@@ -142,23 +119,18 @@ def decode_obj(obj_id: int, data: bytes) -> ObjTypeData:
         # separate signed XYZ offsets (125/126) when composing a player.
         elif 45 <= op <= 50:
             models = t.manwear if op <= 47 else t.womanwear
-            model, pos = _read_u32(data, pos)
+            model, = I32.unpack_from(data, pos)
+            pos += 4
             slot = (op - 45) % 3
-            models.extend([-1] * max(0, slot + 1 - len(models)))
-            models[slot] = model if model != 0xFFFFFFFF else -1
+            if slot >= len(models):
+                models.extend((-1,) * (slot + 1 - len(models)))
+            models[slot] = model
             if slot == 0:
-                pos += 1
-        elif op == 51:                          # manhead (u32)
-            _, pos = _read_u32(data, pos)
-        elif op == 52:                          # manhead2 (u32)
-            _, pos = _read_u32(data, pos)
-        elif op == 53:                          # womanhead (u32)
-            _, pos = _read_u32(data, pos)
-        elif op == 54:                          # womanhead2 (u32)
-            _, pos = _read_u32(data, pos)
+                pos += 1  # unsigned vertical offset, distinct from XYZ below
 
         elif op == 27:
-            t.wearpos3, pos = _read_s8(data, pos)
+            t.wearpos3 = data[pos]
+            pos += 1
 
         # --- Ground ops (right-click on ground) ---
         elif 30 <= op <= 34:
@@ -173,12 +145,16 @@ def decode_obj(obj_id: int, data: bytes) -> ObjTypeData:
         elif op in (40, 41):
             count = data[pos]
             pos += 1
+            if pos + count * 4 > len(data):
+                raise struct.error(f"truncated item colour pairs at byte {pos}")
             pairs = struct.iter_unpack(">HH", data[pos:pos + count * 4])
-            (t.recolor if op == 40 else t.retexture).update(pairs)
+            colours = t.recolor if op == 40 else t.retexture
+            colours.clear()
+            colours.update(pairs)
             pos += count * 4
 
         elif op == 42:                          # shiftclickiop
-            _, pos = _read_s8(data, pos)
+            pos += 1
 
         elif op == 43:                          # isubop (complex)
             pos += 1                            # op index
@@ -186,29 +162,28 @@ def decode_obj(obj_id: int, data: bytes) -> ObjTypeData:
                 sub = data[pos]; pos += 1
                 if sub == 0:
                     break
-                _, pos = _read_string(data, pos)
+                pos = data.index(0, pos) + 1
 
         elif op == 65:
             t.stockmarket = True
         elif op == 75:
-            t.weight, pos = _read_s16(data, pos)
+            t.weight, = I16.unpack_from(data, pos)
+            pos += 2
 
         elif op == 94:
-            t.category, pos = _read_u16(data, pos)
-        elif op == 95:                          # zan2d (skip)
-            _, pos = _read_u16(data, pos)
+            t.category, pos = read_u16(data, pos)
 
         elif op == 97:
-            t.certlink, pos = _read_u16(data, pos)
+            t.certlink, pos = read_u16(data, pos)
         elif op == 98:
-            t.certtemplate, pos = _read_u16(data, pos)
+            t.certtemplate, pos = read_u16(data, pos)
 
         # --- Count obj/count (stacked appearance, skip) ---
         elif 100 <= op <= 109:
             pos += 4                            # u16 + u16
 
         elif 110 <= op <= 112:
-            t.resize[op - 110], pos = _read_u16(data, pos)
+            t.resize[op - 110], pos = read_u16(data, pos)
 
         elif op in (125, 126):
             offset = struct.unpack_from(">bbb", data, pos)
@@ -219,66 +194,42 @@ def decode_obj(obj_id: int, data: bytes) -> ObjTypeData:
             pos += 3
 
         # --- Ambient / contrast / team (skip) ---
-        elif op == 113 or op == 114 or op == 115:
-            _, pos = _read_s8(data, pos)
+        elif 113 <= op <= 115:
+            pos += 1
 
         elif op == 139:
-            t.boughtlink, pos = _read_u16(data, pos)
+            t.boughtlink, pos = read_u16(data, pos)
         elif op == 140:
-            t.boughttemplate, pos = _read_u16(data, pos)
+            t.boughttemplate, pos = read_u16(data, pos)
 
         elif op == 148:
-            t.placeholderlink, pos = _read_u16(data, pos)
+            t.placeholderlink, pos = read_u16(data, pos)
         elif op == 149:
-            t.placeholdertemplate, pos = _read_u16(data, pos)
+            t.placeholdertemplate, pos = read_u16(data, pos)
 
-        # --- Rev-239 flag opcode (no data) ---
         elif op == 160:
-            pass                                # unknown flag, ~36 items
+            t.stackable = False  # client mode 2, distinct from mode 1
 
         elif op == 161:                         # holdingWhitelist
-            count, pos = _read_u16(data, pos)
-            if count:
-                t.holding_whitelist = struct.unpack_from(f">{count}H", data, pos)
-                pos += count * 2
-            else:
-                t.holding_whitelist = ()
+            count, pos = read_u16(data, pos)
+            t.holding_whitelist = struct.unpack_from(f">{count}H", data, pos)
+            pos += count * 2
 
-        # --- Server-side / extended opcodes ---
-        elif op == 200:                         # objvar
-            c = data[pos]; pos += 1
-            pos += c * 2                        # skip count × u16
-        elif op == 201 or op == 202 or op == 203:  # playerCost variants
-            _, pos = _read_s32(data, pos)
-        elif op == 204 or op == 205:            # stockMarketBuyLimit / RecalcUsers
-            _, pos = _read_u16(data, pos)
-        elif op == 206:                         # tradeable=false (original, kept for compat)
-            t.tradeable = False
-        elif op == 207:                         # respawnRate
-            _, pos = _read_u16(data, pos)
-        elif op == 208:                         # dummyitem
-            _, pos = _read_s8(data, pos)
-        elif op == 209:                         # contentGroup
-            _, pos = _read_u16(data, pos)
-        elif op == 210:                         # transformlink
-            _, pos = _read_u16(data, pos)
-        elif op == 211:                         # transformtemplate
-            _, pos = _read_u16(data, pos)
+        elif op in (200, 201, 202):
+            pos = skip_entity_op(data, pos, op - 200)
+
+        # Non-conflicting server extensions.
+        elif op == 203:
+            pos += 4
+        elif op in (204, 205, 207, 209, 210, 211):
+            pos += 2
+        elif op == 208:
+            pos += 1
         elif op == 212:
             t.weapon_category = data[pos]; pos += 1
 
-        # --- Params ---
         elif op == 249:
-            c = data[pos]; pos += 1
-            for _ in range(c):
-                is_str = data[pos]; pos += 1
-                key = (data[pos] << 16) | (data[pos + 1] << 8) | data[pos + 2]
-                pos += 3
-                if is_str:
-                    val, pos = _read_string(data, pos)
-                else:
-                    val = struct.unpack_from(">i", data, pos)[0]; pos += 4
-                t.params[key] = val
+            pos = read_params(data, pos, t.params)
 
         elif op == 251:                         # bronzeman flag (no payload)
             t.bronzeman = True
@@ -289,12 +240,12 @@ def decode_obj(obj_id: int, data: bytes) -> ObjTypeData:
                 f"aborting decode")
             break
 
+    if t.stackable:
+        t.weight = 0
     return t
 
 
 def decode_all_objs(cache) -> dict[int, ObjTypeData]:
-    from api.cache.cache_store import ArchiveIndex, read_group_files
-
     index = ArchiveIndex.parse(cache, JS5_CONFIG_ARCHIVE)
     try:
         files = read_group_files(cache, JS5_CONFIG_ARCHIVE, index, JS5_OBJ_GROUP)

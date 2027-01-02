@@ -1,6 +1,6 @@
 # Revision 243 Cache and Definition Reader Migration
 
-**rev243_pure_python · Stage 2B verified · Stage 2C next**
+**rev243_pure_python · Stage 2C verified · Stage 2D next**
 
 **End goal · Zero server dependency on `osrs-dumps`.** Keep
 [`data/osrs-dumps`](../../data/osrs-dumps) in Git for AI tracing, manual
@@ -16,25 +16,20 @@ benchmark tools, protocol redesign and revision upgrades outside this plan.
 
 ## Current checkpoint
 
-**Stage 2C · Fixed-width integers and provider dispatch.** Start in
-[obj_type_decoder.py](../../engine/game/obj_type_decoder.py) with
-`_read_u16`, `_read_u32`, `_read_s8`, `_read_s16`, `_read_s32` and
-`decode_obj`. Recheck [D2 and cache pins](../evidence/cache-readers.md#inputs-and-reproduction)
-and retain the [large smart](../evidence/cache-readers.md#stage-2a-verification)
-and [short and packed](../evidence/cache-readers.md#stage-2b-verification) contracts.
+**Stage 2D · NUL strings, CP1252 and group hashing.** Start at
+[`_read_string` and `decode_obj`](../../engine/game/obj_type_decoder.py).
+Recheck [D2 and cache pins](../evidence/cache-readers.md#inputs-and-reproduction).
+Reproduce the [text controls](../evidence/cache-readers.md#other-primitive-controls)
+in both Python and injected `ze.dr(B)Ljava/lang/String;` →
+`go.ac([BIIB)Ljava/lang/String;` before editing.
 
-1. Trace fixed-width readers and independent equivalents from definition
-   loading to runtime state and cleanup. Verify Buffer.readEncodedInt
-   (`ze.dd(Lzi;B)I`) and each live provider against direct code, mappings
-   and injected bytecode. Follow the revision selection before choosing
-   a width or signedness.
-2. Reproduce the [item and loc controls](../evidence/cache-readers.md#other-primitive-controls)
-   and check signed limits, missing models, wear slots, transforms, skipped
-   fields, truncation and cursor errors. Establish costs before edits.
-3. Consolidate equivalent reads. Preserve packet transforms, bulk reads,
-   one-byte scenery coordinates and optimised loaders. Replay every
-   affected population and repeat the disk, world, startup, cost and
-   compatibility checks below. Keep string and hash work in 2D.
+Trace NPC, scenery, enum, DB, world, parameter, chat and packet paths,
+including skipped strings, hidden actions, nulls, undefined extensions,
+missing terminators and error offsets. Check `name_hash` against
+`jb.ak(Ljava/lang/CharSequence;B)I` → `an.ao(CB)B` and verify reachability.
+Preserve the [numeric and provider contracts](../evidence/cache-readers.md#stage-2c-verification),
+bulk paths and separate wire state. Repeat the complete affected population,
+startup, lifecycle, cost and client checks below.
 
 ## Runtime boundary
 
@@ -73,12 +68,12 @@ satisfy a row without a rewrite. Keep one responsibility active at a time.
 | 1 | [Disk and sector chains verified](../evidence/cache-readers.md#stage-1-verification). CacheStore recovered 24/19 with every earlier success unchanged. | One validated walk covers both headers. Removed duplicate index counting and the unused master-slot wrapper. Raw HTTP ranges remain separate. Shutdown releases the world store. |
 | 2A | [Large smarts verified](../evidence/cache-readers.md#stage-2a-verification). All packed indexes and affected NPC and world fields matched the injected client. Synthetic sparse, repeated and nullable slots corrected. | One read_smart2or4 replaces NPC and world arithmetic. Keep contextual errors and separate packet writers. |
 | 2B | [Short and packed reads verified](../evidence/cache-readers.md#stage-2b-verification). Scenery rejects overflow and DB IDs preserve signed bits. All affected projections matched. | `cache_store` shares short smarts and bounded base-128 reads. JagBuf replaces duplicate script writes. Keep low-byte coordinates, checked bounds and separate cipher and bit state. |
-| 2C | Fixed-width integers and provider dispatch. Check signed and unsigned bytes, shorts, mediums, ints and longs, model IDs, wear slots, transforms and every skipped field. | Consolidate equivalent scalar reads. Verify byte order, cursor bounds, truncation and signedness against every affected projection. Preserve bulk, terrain and collision paths. |
+| 2C | [Fixed widths and provider dispatch verified](../evidence/cache-readers.md#stage-2c-verification). 1,126 item weights and 201 normal-detail loc model lists corrected. All 160,509 records checked. | `cache_store` and `definition_reader` replace duplicate scalars, cursors, 249 and operation layouts. Preserve contextual errors, direct bytes, bulk reads, terrain and packet state. |
 | 2D | NUL strings, signed CP1252 bytes and group hashing. Replay entities, enums, DB and chat, including malformed and absent terminators. | Consolidate equivalent scans and conversions. Check null, hidden, skipped and protocol strings separately. |
 | 2E | Close the binary inventory. Verify protocol and offline exceptions, startup, both clients and the combined population and cost controls. | Repeat repository and alias searches. Resolve remaining equivalent readers and bypasses before Stage 3. |
 | 3 | JS5 tables, containers and splitting. Verify CRCs, versions, decompression, every affected file ID and byte, raw transport and standard-library codecs. Move chat to packed Huffman 10/1 after table and codec checks. | Investigate eight config index parses at startup. Check lifetime and optional CRCs before sharing. Validate totals before removing the unused length pass. Retire the runtime Huffman file read. |
 | 4 | Varbits and inventories. Reconcile all 19,926 tuples and 1,037 capacities, missing IDs, names, long markers and save bounds. Defer general inventory parameters to Stage 5. | Reuse the packed readers. Remove duplicate runtime tuples, symbol scans and dump size checks. Preserve offline snapshots. |
-| 5 | Enums, structs and parameters. Start with typed 249 lists including longs and inventory parameters. Check struct and parameter defaults, quoted symbols, enum order, repeated keys and lookup semantics. | Replace runtime dump lookups. Share equivalent typed reads and avoid repeated full splits for single lookups. Preserve the first matching entry where the client uses it. |
+| 5 | Enums, structs and parameters. Build on shared 249 widths. Check typed consumers and inventory parameters. Check struct and parameter defaults, quoted symbols, enum order, repeated keys and lookup semantics. | Replace runtime dump lookups. Share equivalent typed reads and avoid repeated full splits for single lookups. Preserve the first matching entry where the client uses it. |
 | 5A | DB and world entities. Check schema defaults, unknown types, optional fields, sailing joins, music table 44 and all derived indexes. | Reuse verified projections before releasing DB state. Remove the runtime music text scan and duplicate indexes where equivalent. |
 | 6 | Items, NPCs and scenery. Compare each family separately, including transforms, actions, examines, collision and server-owned overrides. | Migrate callers off parallel text definitions and fallback scans. Avoid duplicate entity graphs. Preserve terrain, scenery, collision and worker optimisations. |
 | 7 | Animation and model data. Verify sequence delays and combat death timing, then frame, model and spot references. Leave client-only formats with their owners. | Replace runtime sequence text scans. Share derived delays and avoid loading full models for ID-only callers. |

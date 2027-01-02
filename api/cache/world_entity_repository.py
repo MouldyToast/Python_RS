@@ -9,7 +9,8 @@ import struct
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from api.cache.cache_store import ArchiveIndex, CacheStore, read_group_files, read_smart2or4
+from api.cache.cache_store import ArchiveIndex, CacheStore, U16, read_group_files, read_smart2or4
+from api.cache.definition_reader import DefinitionBuffer, I16
 
 CONFIG_ARCHIVE = 2
 WORLD_ENTITY_GROUP = 72
@@ -33,23 +34,9 @@ class WorldEntityType:
     scene_tint_hsl: int = 39188
 
 
-class _Buffer:
+class _Buffer(DefinitionBuffer):
     def __init__(self, file_id: int, data: bytes):
-        self.file_id = file_id
-        self.data = data
-        self.offset = 0
-
-    def error(self, message: str, offset: int | None = None) -> ValueError:
-        return ValueError(f"World entity {self.file_id} at byte "
-                          f"{self.offset if offset is None else offset}: {message}")
-
-    def integer(self, size: int = 1, *, signed: bool = False) -> int:
-        end = self.offset + size
-        if end > len(self.data):
-            raise self.error("unexpected end of file")
-        value = int.from_bytes(self.data[self.offset:end], "big", signed=signed)
-        self.offset = end
-        return value
+        super().__init__(data, f"World entity {file_id}")
 
     def string(self) -> str:
         end = self.data.find(b"\x00", self.offset)
@@ -68,17 +55,17 @@ class _Buffer:
         return value
 
 
-# opcode -> (property, byte width, signed)
+# opcode -> (property, struct (None for an unsigned byte))
 _INTEGER_FIELDS = {
-    2: ("base_plane", 1, False),
-    4: ("base_x_offset", 2, True),
-    5: ("base_y_offset", 2, True),
-    6: ("bounds_x", 2, True),
-    7: ("bounds_y", 2, True),
-    8: ("bounds_width", 2, False),
-    9: ("bounds_height", 2, False),
-    25: ("idle_animation_id", 2, False),
-    27: ("scene_tint_hsl", 2, False),
+    2: ("base_plane", None),
+    4: ("base_x_offset", I16),
+    5: ("base_y_offset", I16),
+    6: ("bounds_x", I16),
+    7: ("bounds_y", I16),
+    8: ("bounds_width", U16),
+    9: ("bounds_height", U16),
+    25: ("idle_animation_id", U16),
+    27: ("scene_tint_hsl", U16),
 }
 
 
@@ -88,8 +75,8 @@ def load_world_entity_type(file_id: int, data: bytes) -> WorldEntityType:
     actions = [None] * 5
     while opcode := buffer.integer():
         if opcode in _INTEGER_FIELDS:
-            name, width, signed = _INTEGER_FIELDS[opcode]
-            fields[name] = buffer.integer(width, signed=signed)
+            name, field = _INTEGER_FIELDS[opcode]
+            fields[name] = buffer.integer(field)
         elif opcode == 12:
             fields["name"] = buffer.string()
         elif opcode == 14:
@@ -101,8 +88,9 @@ def load_world_entity_type(file_id: int, data: bytes) -> WorldEntityType:
         elif opcode == 26:
             fields["sprite_id"] = buffer.big_smart()
         elif opcode in (20, 23, 24):
-            # Widths are known, but the browser does not expose their meanings.
-            buffer.integer(2 if opcode == 20 else 1)
+            buffer.integer(U16 if opcode == 20 else None)  # category, type, policy
+        elif opcode == 28:
+            pass  # Client flag, no payload or server geometry effect.
         else:
             raise buffer.error(f"unknown opcode {opcode}", buffer.offset - 1)
     return WorldEntityType(file_id, actions=tuple(actions), **fields)

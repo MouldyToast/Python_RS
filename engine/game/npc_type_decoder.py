@@ -9,7 +9,10 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from api.cache.cache_store import (
-    ArchiveIndex, decompress, read_short_smart, read_smart2or4, split_group_files,
+    ArchiveIndex, I32, decompress, read_short_smart, read_smart2or4, split_group_files,
+)
+from api.cache.definition_reader import (
+    CONDITION, SUB_ACTION, SUB_CONDITION, read_nullable_u16, read_params, read_u16,
 )
 
 logger = logging.getLogger("rsprox.npc_type_decoder")
@@ -25,7 +28,7 @@ JS5_NPC_GROUP = 9
 
 @dataclass
 class NpcTypeData:
-    """Every field from one NPC type's binary cache entry."""
+    """Server fields from one NPC type."""
     id: int
     name: str = "null"
     desc: str = ""
@@ -140,28 +143,11 @@ def _read_string(data: bytes, pos: int) -> tuple[str, int]:
     return data[pos:end].decode("cp1252", errors="replace"), end + 1
 
 
-def _read_u16(data: bytes, pos: int) -> tuple[int, int]:
-    return (data[pos] << 8) | data[pos + 1], pos + 2
-
-
-def _read_u16_or_null(data: bytes, pos: int) -> tuple[Optional[int], int]:
-    """Read u16; 0xFFFF = null/absent."""
-    v = (data[pos] << 8) | data[pos + 1]
-    return (None if v == 0xFFFF else v), pos + 2
-
-
-def _read_s8(data: bytes, pos: int) -> tuple[int, int]:
-    v = data[pos]
-    return (v - 256 if v >= 128 else v), pos + 1
-
-
 def decode_npc(npc_id: int, data: bytes) -> NpcTypeData:
     """Decode one NPC type's binary opcode stream."""
     t = NpcTypeData(id=npc_id)
     pos = 0
-    length = len(data)
-
-    while pos < length:
+    while True:
         op = data[pos]; pos += 1
         if op == 0:
             break
@@ -188,20 +174,20 @@ def decode_npc(npc_id: int, data: bytes) -> NpcTypeData:
         elif op == 12:
             t.size = data[pos]; pos += 1
         elif op == 13:
-            t.ready_anim, pos = _read_u16(data, pos)
+            t.ready_anim, pos = read_u16(data, pos)
         elif op == 14:
-            t.walk_anim, pos = _read_u16(data, pos)
+            t.walk_anim, pos = read_u16(data, pos)
         elif op == 15:
-            t.turn_left_anim, pos = _read_u16(data, pos)
+            t.turn_left_anim, pos = read_u16(data, pos)
         elif op == 16:
-            t.turn_right_anim, pos = _read_u16(data, pos)
+            t.turn_right_anim, pos = read_u16(data, pos)
         elif op == 17:                          # directional walk anims
-            t.walk_anim, pos = _read_u16(data, pos)
-            t.walk_back_anim, pos = _read_u16(data, pos)
-            t.walk_left_anim, pos = _read_u16(data, pos)
-            t.walk_right_anim, pos = _read_u16(data, pos)
+            t.walk_anim, pos = read_u16(data, pos)
+            t.walk_back_anim, pos = read_u16(data, pos)
+            t.walk_left_anim, pos = read_u16(data, pos)
+            t.walk_right_anim, pos = read_u16(data, pos)
         elif op == 18:
-            t.category, pos = _read_u16(data, pos)
+            t.category, pos = read_u16(data, pos)
 
         # --- Ops (right-click options) ---
         elif 30 <= op <= 34:
@@ -209,52 +195,53 @@ def decode_npc(npc_id: int, data: bytes) -> NpcTypeData:
             t.ops[op - 29] = s
 
         # --- Recolour / retexture ---
-        elif op == 40:
-            c = data[pos]; pos += 1
-            for _ in range(c):
-                src, pos = _read_u16(data, pos)
-                dst, pos = _read_u16(data, pos)
-                t.recol_s.append(src)
-                t.recol_d.append(dst)
-        elif op == 41:
-            c = data[pos]; pos += 1
-            for _ in range(c):
-                src, pos = _read_u16(data, pos)
-                dst, pos = _read_u16(data, pos)
-                t.retex_s.append(src)
-                t.retex_d.append(dst)
+        elif op in (40, 41):
+            count = data[pos]
+            pos += 1
+            sources, targets = (t.recol_s, t.recol_d) if op == 40 else (t.retex_s, t.retex_d)
+            sources.clear()
+            targets.clear()
+            for _ in range(count):
+                src, pos = read_u16(data, pos)
+                dst, pos = read_u16(data, pos)
+                sources.append(src)
+                targets.append(dst)
 
         # --- Combat stats ---
         elif op == 74:
-            t.attack, pos = _read_u16(data, pos)
+            t.attack, pos = read_u16(data, pos)
         elif op == 75:
-            t.defence, pos = _read_u16(data, pos)
+            t.defence, pos = read_u16(data, pos)
         elif op == 76:
-            t.strength, pos = _read_u16(data, pos)
+            t.strength, pos = read_u16(data, pos)
         elif op == 77:
-            t.hitpoints, pos = _read_u16(data, pos)
+            t.hitpoints, pos = read_u16(data, pos)
         elif op == 78:
-            t.ranged, pos = _read_u16(data, pos)
+            t.ranged, pos = read_u16(data, pos)
         elif op == 79:
-            t.magic, pos = _read_u16(data, pos)
+            t.magic, pos = read_u16(data, pos)
 
         # --- Visual flags ---
         elif op == 93:
             t.minimap = False
         elif op == 95:
-            t.vislevel, pos = _read_u16(data, pos)
+            t.vislevel, pos = read_u16(data, pos)
         elif op == 97:
-            t.resize_h, pos = _read_u16(data, pos)
+            t.resize_h, pos = read_u16(data, pos)
         elif op == 98:
-            t.resize_v, pos = _read_u16(data, pos)
+            t.resize_v, pos = read_u16(data, pos)
         elif op == 99:
             t.always_on_top = True
             t.draw_priority = 0
-        elif op == 100:
-            t.ambient, pos = _read_s8(data, pos)
-        elif op == 101:
-            v, pos = _read_s8(data, pos)
-            t.contrast = v * 5
+        elif op in (100, 101):
+            value = data[pos]
+            pos += 1
+            if value >= 128:
+                value -= 256
+            if op == 100:
+                t.ambient = value
+            else:
+                t.contrast = value * 5
 
         # --- Head icon graphic (complex variable-width) ---
         elif op == 102:
@@ -282,18 +269,19 @@ def decode_npc(npc_id: int, data: bytes) -> NpcTypeData:
                 icons.append((graphic, index - 1))
 
         elif op == 103:
-            t.turn_speed, pos = _read_u16(data, pos)
+            t.turn_speed, pos = read_u16(data, pos)
 
         # --- Multi NPC transforms ---
         elif op in (106, 118):
-            t.multi_varbit, pos = _read_u16_or_null(data, pos)
-            t.multi_varp, pos = _read_u16_or_null(data, pos)
+            t.multi_varbit, pos = read_nullable_u16(data, pos)
+            t.multi_varp, pos = read_nullable_u16(data, pos)
+            t.multi_npc_default = None
             if op == 118:
-                t.multi_npc_default, pos = _read_u16_or_null(data, pos)
+                t.multi_npc_default, pos = read_nullable_u16(data, pos)
             c = data[pos]; pos += 1
             t.multi_npc = []
             for _ in range(c + 1):
-                v, pos = _read_u16_or_null(data, pos)
+                v, pos = read_nullable_u16(data, pos)
                 t.multi_npc.append(v)
 
         elif op == 107:
@@ -308,30 +296,42 @@ def decode_npc(npc_id: int, data: bytes) -> NpcTypeData:
 
         # --- Run anims ---
         elif op == 114:
-            t.run_anim, pos = _read_u16(data, pos)
+            t.run_anim, pos = read_u16(data, pos)
         elif op == 115:                         # run + 3 turn anims
-            t.run_anim, pos = _read_u16(data, pos)
-            t.run_turn_back_anim, pos = _read_u16(data, pos)
-            t.run_turn_left_anim, pos = _read_u16(data, pos)
-            t.run_turn_right_anim, pos = _read_u16(data, pos)
+            t.run_anim, pos = read_u16(data, pos)
+            t.run_turn_back_anim, pos = read_u16(data, pos)
+            t.run_turn_left_anim, pos = read_u16(data, pos)
+            t.run_turn_right_anim, pos = read_u16(data, pos)
 
         # --- Crawl anims ---
         elif op == 116:
-            t.crawl_anim, pos = _read_u16(data, pos)
+            t.crawl_anim, pos = read_u16(data, pos)
         elif op == 117:                         # crawl + 3 turn anims
-            t.crawl_anim, pos = _read_u16(data, pos)
-            t.crawl_turn_back_anim, pos = _read_u16(data, pos)
-            t.crawl_turn_left_anim, pos = _read_u16(data, pos)
-            t.crawl_turn_right_anim, pos = _read_u16(data, pos)
+            t.crawl_anim, pos = read_u16(data, pos)
+            t.crawl_turn_back_anim, pos = read_u16(data, pos)
+            t.crawl_turn_left_anim, pos = read_u16(data, pos)
+            t.crawl_turn_right_anim, pos = read_u16(data, pos)
 
         elif op == 122:
             t.follower = True
         elif op == 123:
             t.low_priority_ops = True
         elif op == 124:
-            t.overlay_height, pos = _read_u16(data, pos)
+            t.overlay_height, pos = read_u16(data, pos)
         elif op == 126:
-            t.footprint_size, pos = _read_u16(data, pos)
+            t.footprint_size, pos = read_u16(data, pos)
+
+        elif op in (42, 146):
+            pos += 2  # uniform face colour or additional short
+        elif op == 148:
+            pos += 4  # sound ID and two distances
+        elif op in (149, 151):
+            pos += 1
+        elif op == 150:
+            pos += 6  # two fade curves and durations
+        elif op == 152:
+            pos += 6  # delays and distances
+            pos += 1 + 2 * data[pos]
 
         # --- Server-side opcodes 200-216 ---
         elif op == 200:
@@ -344,11 +344,11 @@ def decode_npc(npc_id: int, data: bytes) -> NpcTypeData:
             c = data[pos]; pos += 1
             t.patrol = []
             for _ in range(c + 1):
-                coord = struct.unpack_from(">i", data, pos)[0]; pos += 4
+                coord = I32.unpack_from(data, pos)[0]; pos += 4
                 pause = data[pos]; pos += 1
                 t.patrol.append((coord, pause))
         elif op == 204:
-            t.respawn_rate, pos = _read_u16(data, pos)
+            t.respawn_rate, pos = read_u16(data, pos)
         elif op == 205:
             t.max_range = data[pos]; pos += 1
         elif op == 206:
@@ -362,49 +362,38 @@ def decode_npc(npc_id: int, data: bytes) -> NpcTypeData:
         elif op == 210:
             t.give_chase = False
         elif op == 211:
-            t.timer, pos = _read_u16(data, pos)
+            t.timer, pos = read_u16(data, pos)
         elif op == 212:
             t.respawn_dir = data[pos]; pos += 1
         elif op == 213:
-            t.content_group, pos = _read_u16(data, pos)
+            t.content_group, pos = read_u16(data, pos)
         elif op == 214:
-            t.hero_count, pos = _read_u16(data, pos)
+            t.hero_count, pos = read_u16(data, pos)
         elif op == 215:
-            t.regen_rate, pos = _read_u16(data, pos)
+            t.regen_rate, pos = read_u16(data, pos)
         elif op == 216:                         # huntMode v2 (u16 or null)
-            v, pos = _read_u16_or_null(data, pos)
+            v, pos = read_nullable_u16(data, pos)
             if v is not None:
                 t.hunt_mode = v
 
-        # --- Params ---
         elif op == 249:
-            c = data[pos]; pos += 1
-            for _ in range(c):
-                is_str = data[pos]; pos += 1
-                key = (data[pos] << 16) | (data[pos + 1] << 8) | data[pos + 2]
-                pos += 3
-                if is_str:
-                    val, pos = _read_string(data, pos)
-                else:
-                    val = struct.unpack_from(">i", data, pos)[0]; pos += 4
-                t.params[key] = val
+            pos = read_params(data, pos, t.params)
 
-        # NPC entity ops use their own layouts (RuneLite NpcLoader / EntityOpsLoader).
         elif op == 251:
-            index, sub_id = struct.unpack_from(">BB", data, pos)
-            text, pos = _read_string(data, pos + 2)
+            index, sub_id = SUB_ACTION.unpack_from(data, pos)
+            text, pos = _read_string(data, pos + SUB_ACTION.size)
             t.sub_ops[index, sub_id] = text
 
-        elif op == 252 or op == 253:
-            index = data[pos]
-            pos += 1
+        elif op in (252, 253):
             if op == 253:
-                sub_id, pos = _read_u16(data, pos)
+                index, sub_id, varp, varbit, minimum, maximum = SUB_CONDITION.unpack_from(data, pos)
+                pos += SUB_CONDITION.size
                 rules = t.conditional_sub_ops.setdefault((index, sub_id), [])
             else:
+                index, varp, varbit, minimum, maximum = CONDITION.unpack_from(data, pos)
+                pos += CONDITION.size
                 rules = t.conditional_ops.setdefault(index, [])
-            varp, varbit, minimum, maximum = struct.unpack_from(">HHii", data, pos)
-            text, pos = _read_string(data, pos + 12)
+            text, pos = _read_string(data, pos)
             rules.append((varp, varbit, minimum, maximum, text))
 
         else:

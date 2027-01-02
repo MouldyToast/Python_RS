@@ -1,6 +1,6 @@
 """Revision-243 DB row and table loaders for JS5 config groups 38 and 39.
 
-Wire format follows TSPS client/rs/config/db at 62775a1694d0.
+Column layouts follow TSPS client/rs/config/db at 62775a1694d0 and the injected type table.
 """
 
 import struct
@@ -9,9 +9,12 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 from api.cache.cache_store import (
-    ArchiveIndex, CacheStore, read_group_files, read_short_smart, read_uleb128,
+    ArchiveIndex, CacheStore, I32, read_group_files, read_short_smart, read_uleb128,
 )
+from api.cache.definition_reader import DefinitionBuffer, I64
 
+# Long-backed entries in the injected aaj.aj dispatch table.
+_LONG_TYPES = frozenset({49, 56, 71, 110, 115, 116, 213})
 _STRING_TYPES = frozenset({36, 42})
 # TSPS ScriptVarType plus integer-backed types present in the packed 2796 groups.
 _INT_TYPES = frozenset({
@@ -34,30 +37,7 @@ class DbRow:
     columns: Mapping[int, DbColumn]
 
 
-class _DbBuffer:
-    def __init__(self, data: bytes, label: str):
-        self.data = data
-        self.label = label
-        self.offset = 0
-
-    def error(self, message: str, offset: int | None = None) -> ValueError:
-        return ValueError(f"{self.label} at byte {self.offset if offset is None else offset}: {message}")
-
-    def read(self, size: int) -> bytes:
-        end = self.offset + size
-        if end > len(self.data):
-            raise self.error("unexpected end of file")
-        value = self.data[self.offset:end]
-        self.offset = end
-        return value
-
-    def byte(self) -> int:
-        if not 0 <= self.offset < len(self.data):
-            raise self.error("unexpected end of file")
-        value = self.data[self.offset]
-        self.offset += 1
-        return value
-
+class _DbBuffer(DefinitionBuffer):
     def smart(self) -> int:
         try:
             value, self.offset = read_short_smart(self.data, self.offset)
@@ -87,17 +67,17 @@ class _DbBuffer:
             value = self.data[self.offset:end].decode("cp1252", errors="replace")
             self.offset = end + 1
             return value
-        return int.from_bytes(self.read(4), "big", signed=True)
+        return self.integer(I64 if type_id in _LONG_TYPES else I32)
 
     def column_type(self) -> int:
         offset = self.offset
         type_id = self.smart()
-        if type_id not in _STRING_TYPES and type_id not in _INT_TYPES:
+        if type_id not in _INT_TYPES and type_id not in _STRING_TYPES and type_id not in _LONG_TYPES:
             raise self.error(f"unknown script variable type {type_id}", offset)
         return type_id
 
     def column(self, has_values: bool) -> DbColumn:
-        types = tuple(self.column_type() for _ in range(self.byte()))
+        types = tuple(self.column_type() for _ in range(self.integer()))
         if not has_values:
             return DbColumn(types)
         count = self.smart()
@@ -109,10 +89,10 @@ def load_db_row(file_id: int, data: bytes) -> DbRow:
     buffer = _DbBuffer(data, f"DB row {file_id}")
     columns = {}
     table_id = -1
-    while opcode := buffer.byte():
+    while opcode := buffer.integer():
         if opcode == 3:
-            buffer.byte()  # Declared column count
-            while (column_id := buffer.byte()) != 255:
+            buffer.integer()  # Declared column count
+            while (column_id := buffer.integer()) != 255:
                 columns[column_id] = buffer.column(has_values=True)
         elif opcode == 4:
             table_id = buffer.packed_id()
@@ -124,11 +104,11 @@ def load_db_row(file_id: int, data: bytes) -> DbRow:
 def load_db_table(file_id: int, data: bytes) -> Mapping[int, DbColumn]:
     buffer = _DbBuffer(data, f"DB table {file_id}")
     columns = {}
-    while opcode := buffer.byte():
+    while opcode := buffer.integer():
         if opcode != 1:
             raise buffer.error(f"unknown opcode {opcode}", buffer.offset - 1)
-        buffer.byte()  # Declared column count
-        while (settings := buffer.byte()) != 255:
+        buffer.integer()  # Declared column count
+        while (settings := buffer.integer()) != 255:
             columns[settings & 127] = buffer.column(has_values=bool(settings & 128))
     return MappingProxyType(columns)
 
