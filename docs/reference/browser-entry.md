@@ -1,0 +1,661 @@
+# Revision 243 browser startup, login and world entry
+
+**Investigation checkpoint, partial.** The ordinary desktop path has three
+different boundaries. Before credentials, revision 243 establishes storage,
+loaders, presentation resources and an empty view. After the first rebuild it
+can construct the specific scene. Only after publication can normal packet
+processing expose the server's Welcome interfaces. A browser can have a valid
+session, a committed terrain grid and even a visible interface without proof
+that the local player has drawn. That last distinction is the main correctness
+risk. Intermittent progress before renderer crashes leaves the complete live sequence unresolved.
+
+See the [evidence and raw descriptor index](../evidence/browser-entry.md)
+for the exact source snapshot, direct declarations, bytecode E1–E9, packed
+controls, isolated execution and limits. The [plan](../plans/browser-entry.md)
+owns open checks. Within each section the named and raw owners and the
+browser paths apply to the corresponding inventory rows. Browser paths
+start at [web/](../../web/) unless marked repository-relative. Original here
+means the supplied revision on its live path. The injected loader, wide art,
+callbacks and enabled GPU plugin are explicitly distinguished. Server choices
+below establish Python_RS behaviour only.
+
+## Engine and archive order
+
+**E1–E2.** Static client storage precedes the applet entry, including state 0,
+the view manager, player slot/index tables of length 2,048 and a random
+source future. Client.init (`client.init`) takes environment, language,
+membership, build and world parameters. JagexCache.setupCache (`ll.ao`)
+selects the game/build directory including beta differences, random file,
+DAT2, master index and individual indices. GameEngine.startThread (`uu.ahb`)
+starts through TaskHandler at 765×503, revision 243, subrevision 1.
+The named source's height is unreliable. GameEngine.run (`uu.run`) installs
+the canvas, calls Client.setUp (`client.ip`) and advances logical cycles from
+the clock wait (20 ms, minimum sleep argument 1). Graphics ticks are separate.
+Account for the injected start delay when enabled.
+
+Setup establishes ports, URL requester, keyboard handlers (widget input
+slot 0 and key state 1), mouse, wheel, clipboard, archive 255 disk,
+preferences and window mode. Client.doCycle (`client.ia`) advances cycle,
+services JS5, drains disk responses, processes sound/music and snapshots
+input including wheel before state-specific work. WorldEntityInterpolator.updateGameState
+(`jw.au`) handles entry/exit effects. A state number alone misses them.
+
+| State | Cycle and presentation |
+|---|---|
+| 0 | Advance loading, reset timing. GameEngine.drawInitial (`uu.pv`) paints black, bold Helvetica 13, RGB 140/17/17, 304×34 at (width/2−152,height/2−18), inner fill 3×percent by 30. Later beta loading has a vertical offset. Fallback draws directly. |
+| 5 | Title input, stages and timing reset. The title has its own progress bar. |
+| 10, 11 | Title input and draw, including authenticator. |
+| 20, 50 | Title handling plus the login machine, including date-of-birth submission. |
+| 25 | Poll root and child builds. Loading message and stage-dependent progress when available. Both pending conditions must clear. |
+| 30 | A separate test can run the logged-in cycle in the very cycle that left 25. Draw game and interfaces. |
+| 40, 45 | Login machine for lost connection or transfer, with distinct loading messages. |
+| 1000 | Fatal path. No normal retry through the game loop. |
+
+Client.doCycleJs5 (`client.it`), connection step (`client.iy`) and error
+handling (`client.id`) service JagNetThread.processNetwork (`vu.ao`).
+Priority and ordinary queues allow up to 200 outstanding each. A queued
+ordinary request can move to priority. Check idle/connection limits around
+30 seconds, alternate ports, full responses 7/9, obsolete 6, four CRC
+failures and four I/O failures (startup fatal versus later backoff).
+Archive.load (`vv.rd`) checks reference CRC and version and validates group
+CRC excluding the two version bytes. Separate protocol framing, the index
+version integer and disk group suffix. Archive.loadAllLocalInternal (`vv.ag`)
+queues nonempty groups for disk validation on ArchiveDiskActionHandler
+(`vt.run`). Completion returns via the client. Invalid groups can trigger
+background transfer. Archive.getUpdateCheckPercent (`vv.al`) can hold at 99
+with an index but pending validation. Readiness or a special empty state can
+yield 100. This says little about decoded models.
+
+Archive.createArchive (`br.ad`) enables mismatch retrieval for both
+waves. Release packed groups after unpacking for 2,5,6,13,17. Use shallow
+file storage except for 2 and 13. Index 22 is special. Metadata 23 uses a
+separate constructor with special and range-exception flags. Distinguish
+group disposal, file disposal, disk retention and replacement of a decoded
+definition cache.
+
+### Loading gates
+
+Client.runLoadingStages (`an.av`, E3) advances by branch on repeated ticks.
+Numbers are the outer display setting. Text percentages use integer division,
+including truncation per term. A stage can finish between rendered frames.
+
+| Display | Condition and work before advancing |
+|---|---|
+| 20 → 30 → 40 | Connecting to update server. Create indices 4,6,8,10,13,14,15,17. Checking for updates shows a nonzero sum with weights 53,5,36,1,1,2,1 and one point for fully available defaults. At 100 register loaders and decode GraphicsDefaults (`abo.pp`). Loaded update list. |
+| 60 | Prepared sound engine. Stereo depends on memory mode. PCM buffer 512 samples per channel, target 2,048, capacity 4,096, mixer, three MIDI streams with program (9,128), scheduled service every 10 ms, silent fallback. |
+| 80 | Loading fonts by count then Loaded fonts. Plain 11/12, bold 12, Verdana 11/13/15 and platform information. |
+| 90 → 100 | Loading title screen. Required named art plus optional entries present in the index, loaded count divided by target. Loaded title screen advances to the **second archive pass** on ordinary worlds. |
+| 20 → 30 → 30 | Same update messages. Create 0,22,1,2,3,5,7,9,11,12,18,19,20,21,23. Weights in that order 4,1,2,1,1,10,65,1,1,6,2,1,2,1,2. At 100 register animation, map, model, jingle and overview loaders. Account for optional metadata. |
+| 30 | Starting game engine... Read draw distance, create primary view and active pointer, allocate minimap, set far clip and visibility capacity. |
+| 40 → 50 | Loading config waits for config groups, then waits on DB index 21 while displaying 80 + script archive progress / 6. Loaded config wires definition archives and model/sequence relationships, varp count from group 16, persistent Varcs and type registries, interface repositories and map elements. |
+| 70 → 60 | Loading sprites counts compass, edge, map scene, PK/prayer/hint heads, markers, crosses, dots, scroll bars, moderator art and two heading models. Test ≥13 while displaying count ×100/14. Bind icons, adjust map scene colour, report Loaded sprites. |
+| 70 → 80 → 90 | Loading textures waits on index 9, creates provider (20 entries, preferred brightness, 128), binds rasterizer, builds palette (`fk.at`) then polls referenced sprite availability (`ef.ao`). Loaded textures does not guarantee residency of every raster. |
+| 92 → 94 | Loaded input handler starts MouseRecorder (`dy.run`, 50 ms, 500 samples). Loading wordpack waits for Huffman data in 10 before Loaded wordpack. This is later than registering mouse listeners. |
+| 96 → 98 | Loading interfaces waits on 3 and metadata 23 with 4p/5, scripts 12 with 80+p/6, fonts 13 with 96+p/50. Loaded interfaces and optional version.dat. Widget trees and listeners remain demand-driven. |
+| 100 | Loading world map waits on details in 19, displays group progress divided by 10. RenderOverview.initialize (`xg.ao`) links 19,18,20, fonts and scene icons, reads areas and selects main. WorldMapArchiveLoader (`xo.ao/al`) separately advances composite map, optional texture and remaining area data through 33,66,100. Loaded world map leads to 10. |
+
+**Beta exception.** After title assets, 5 then 10. A successful response
+can resume secondary initialization in 0, then state 20 at sendArchiveChecksums.
+Do not apply this path to the configured ordinary world.
+
+### What exists before coordinates
+
+WorldViewManager.createPrimaryWorldView (`cr.ao`), WorldView (`df`) and
+Scene (`eu`) establish 104×104×4, height vertices 105² per plane, settings,
+collision, two ground grids, actor draw bookkeeping and player, NPC and
+world entity tables. Primary hash bucket counts are 512,128,32 versus
+8,8,1 for children. Active NPC and world entity lists start at 149 and 25.
+These capacities do not limit the total addressable slot count. Tables and scene slot arrays reserve capacity. The
+[evidence](../evidence/browser-entry.md#independent-replays) distinguishes
+empty slots from rendered objects. A separate 512² minimap sprite has no
+starting floor. AbstractRasterizer.setFarClipFromDrawDistance (`fl.aj`)
+uses distance ×210 with preference default 25. Scene.allocateVisibilityMaps (`eu.cb`) reserves bitsets
+over pitch, yaw and sides 2d+1 and 2d+3 with an extra pitch layer for the
+latter. Projection tests, occluders, camera tracking and actual floor imagery
+still need a scene or viewport. The GPU path has its own culling rules.
+
+**Some map bytes and models really can be present.** Disk validation can
+touch archive 5 before login. World map metadata is decoded, including
+WorldMapElement.initializeWorldMapElements (`db.ao`) over 1,266 files.
+Two heading model data loads are explicit. Definitions and animation
+repositories bind to archives. No starting-square terrain decode, placement,
+local appearance, populated NPC list or universal mesh/pose warmup was found
+on this path. Server-wide collision preparation is a separate responsibility.
+
+The [screen brightness](../../web/ui/ScreenBrightness.js) slider uses
+1−value/200, default 40 → 0.8. WorkerPaletteSync seeds the initial gamma,
+debounces changes by 250 ms and checks generation before redraw. The
+[injected comparison](../evidence/browser-entry.md#independent-replays)
+establishes CPU palette equivalence at the default and endpoints. It does
+not establish when a worker, minimap or GPU texture observes the change.
+
+### Browser dependency chain
+
+1. Repository [start.py](../../start.py), [web launcher](../../web/__main__.py),
+   [browser server](../../net/browser_server.py) and [cache transport](../../web/cache_transport.py)
+   prepare static server data before listening (automatic worker cap four,
+   separate scene service with two workers by default). validate_cache checks
+   selected manifest references. This cannot establish per-group client readiness.
+2. [index.html](../../web/index.html) → [app.js](../../web/app.js) →
+   [OsrsClientApp](../../web/game/OsrsClientApp.js). Renderer selection needs
+   WebGL2. [OsrsClient](../../web/game/OsrsClient.js) binds preferences,
+   brightness and worker palette synchronization, resets session state,
+   creates ECS, child WorldViewManager and renderer. Side panel, plugins,
+   GameContainer, worker pool, cache promise and title listeners precede
+   usable input. Audio unlock needs a gesture.
+3. [Caches.loadCacheFilesAuto](../../web/game/Caches.js) uses schema 5,
+   index 255 and indices, Range capability, entity/version and length,
+   stored full or sparse bytes, merged eager extents and fallback delivery.
+   Indices 0,4,6,7,14,18,20,22 are deferred under the sparse policy.
+   Index 5 is eager. See the [observed cold and repeat requests](../evidence/browser-entry.md#browser-observations).
+   OsrsClient.initCacheSystem connects main-thread range delivery, optionally
+   BroadcastChannel and chunk notifications. Workers can also fetch separately.
+4. prepareClient → initCache starts initWorkerCache alongside runPhasedLoading.
+   Set brightness, read sequence 2/12, NPC 2/9 and texture 9/0 concurrently,
+   seed workers with indices, config, texture transparency and cache files.
+   Presentation waits through 5 background, 15 logo (disabled), 25 map scenes
+   and title sprites, 35 fonts 496/494/495, then prepareCache at 45 joins
+   workers. Sequence, NPC and world entity loaders initialize together,
+   then locations. 55 effects/music, 65 varbit/Varc persistence, 75 map
+   index, WorldMapController.load with composite/icon work, worker binding
+   and queued default avatar. These waits are on the path to the form.
+5. At 90 install widget manager and loop, initialize renderer cache, prepare
+   CS2 types/database and widget overlay. At 95 initialize overlays, then
+   LOGIN_SCREEN and show title. The phase yield is independent of real
+   byte progress. The logical loop uses 20 ms timeouts after asynchronous
+   widget work (resize, Varcs, transmits, timers, scripts and model steps).
+   runClientTicks separately bounds player catch-up to 50 steps per call
+   and clamps prior time to the last 2 seconds. No claim of identical
+   catch-up or background-tab timing. The non-phased initCache path lacks
+   the title sequence. It is not the page's second startup.
+6. initCache failure can close coordination and subscriptions, terminate
+   workers, dispose startup rendering and stop the loop. prepareClient also
+   terminates workers on failure. Earlier manifest failures have a different
+   boundary. Sparse prefetch checks LOGGED_IN, an unmasked world and scene
+   readiness, retrying after 100 ms. This delays optional model/animation
+   requests even while Welcome is visible.
+
+## Title, input and world choice
+
+**E4.** Login.initializeLoginScreen (`gu.al`), injected background hooks
+(`client.hx/lo`), TitleScreenRenderer.drawTitle (`qx.ar`) and
+Login.loginScreen (`ex.ab`) share a 765-wide logical canvas. Let P be
+(width−765)/2 using integer division and C=P+382. Draw wide art first.
+An open selector takes over ordinary title drawing. Otherwise draw the
+mirrored title halves at P and P+382, logo centred on C at y18, then
+progress, connecting or titlebox, then runes clipped to the central strip
+at P−22 and P+659, mute at P+725,y463 and world control after state 5.
+Base art is title.jpg. Distinguish the injected titlewide.png mirror with
+one-pixel overlap. Sprite sizes and actual file names are in the packed controls.
+
+Login's required lists include title.jpg, logo, logo_deadman_mode,
+logo_seasonal_mode, titlebox, titlebutton, titlebutton_large, play_now_text,
+titlebutton_wide42,1, runes, title_mute, options_radio_buttons variants
+0/2/4/6, sl_back, sl_flags, sl_arrows, sl_stars and sl_button. Optional
+entries are logo_speedrunning, logo_ugc_world and sl_button9. The UGC
+lookup during actual selection uses logo_hcmain. A preload list alone
+would give the wrong name for this lookup.
+
+State 5 uses white bold text at 225, red 304×34 outline at C−152,233,
+inner black border and fill from C−150,235, label baseline 256.
+State 20 centres titlebox on C,271. Yellow response lines at 201/216/231.
+Except indices 4,10,1, draw login and masked password at 253/268.
+Clip username at the trailing end while connecting and leading end while
+editing. Escape brackets. States 10/11/50 draw the 360×200 box at P+202,171.
+Standard sprite origin is centre minus (73,20), size 147×41. Normal hit
+test ±75 and ±20 inclusive. Paired centres are C±80. Standard button
+labels are white with black shadow at y+5. Initial buttons use a 144×40
+text box instead. All y values below are logical, not CSS element tops.
+
+| Login index | Rendered control and dispatch |
+|---|---|
+| 0 | Yellow heading 251, New User and Existing User 291. External creation versus warning check on Existing or Enter. Login.tryShowWorldWarning (`ga.ag`) covers no-save, PvP and high risk. Credential/migration routing depends on mode. |
+| 1 | Warning, Continue/Cancel 321. Enter continues, Escape returns. |
+| 2 | Response triplet as above. White login label C−110, text C−70, password C−108, field baselines 253/268. Field clicks in [y−12,y+2). Width cap 200 pixels. Yellow cursor when cycle mod 40 <20. Remember and Hide at C−117 and C+24,y277 with 0/2/4/6 radio sprites and plain yellow labels offset width+5,y+13. Login/Cancel 321. Plain help link 357 varies with support type. |
+| 3 | Invalid credentials, retry and support at 276/326. |
+| 4 | Six-digit authenticator, trust region C−9 through C+130,y263–296, Continue/Cancel 321, assistance 357. |
+| 5 | Recovery entry and paired controls 321. Draw and input exist. Live inbound route remains unverified. |
+| 6 | Response with Back 321. Vertical hit test, Enter or Escape. |
+| 7 | Eight DOB cells in C−150 through C+155,y231–271 or external prompt according to capability. Submit/Cancel 321. Valid local submission enters 50. |
+| 8, 9 | Privacy/Back 321 versus retry 311. |
+| 10 | Token Play Now, large button C±109,y209–277, text offset depends on stored identity. This is separate from Welcome Play. |
+| 12, 13 | Linked terms with Accept/Decline 311. Decline opens 13. Back drawn at 311, input centred on 321. |
+| 14 | Restriction-specific appeal/recovery 276, Back 326. |
+| 24, 32 | Logout notice OK 301 versus web DOB/Back 321. |
+| 33, 34 | Launcher or change-world action 276, Back 326. |
+| 38, 40 | Migration information 291, download/login pair or mandatory download at 321. Check Escape separately. |
+
+Login.resetLoginScreen (`nv.av`) selects terms 12, token 10 or 0.
+Login.promptCredentials (`lr.as`) can route to 10, blocked 40 or 2.
+The migration dispatcher (`gb.an`) can interpose 38/40. Key codes
+13/85/80/84 map to Escape, backspace, tab and enter. Input caps are 320 and 20. Remember and Hide are independent.
+The remembered-name helper (WorldEntityViewSettings, `jk.ax`) restores a stored name only into an empty field. The focus helper
+(UrlRequest, `ds.aj`) selects password for a remembered nonempty name.
+Tab and Enter advance from username. In password, both return focus
+to username and Enter additionally validates and submits. Password paste
+uses modifier 82 or 87 and key 67, clips to remaining space and validates
+the entire candidate before appending. An invalid character routes to 3.
+Turning Remember off removes an existing stored name immediately.
+Turning Hide off clears both current and saved name and recomputes focus.
+In index 2, Escape and Cancel return to 0 and clear name, secret, OTP
+and trust choice (reset to true). No literal setter or direct assignment of
+5 surfaced in the named tree. Check indirect callers before excluding it.
+
+The above is a draw and dispatch inventory. It does not establish that every
+index can be reached from Python_RS or that each external link still works.
+
+Browser [createLoginRenderer](../../web/game/login/LoginRenderer.js) uses
+[assets](../../web/game/login/renderer/assets.js) in PNG-wide, JPG-wide,
+JPG order. createImageBitmap is closed after mirroring. Sprite lookup tries
+a sheet then numbered groups. [constants](../../web/game/login/renderer/constants.js)
+disables the sole default logo loader. [titleScene](../../web/game/login/renderer/render/titleScene.js)
+uses ResizeObserver and scaled layout. [CSS](../../web/style.css) hides
+early progress before art unless failed. Box y170, input tops 228/243,
+remember top 268, buttons 321 and status 375 use DOM layout. The selector
+`#login-:where(#login) form` cannot match one element with two different IDs.
+[Flames](../../web/game/login/renderer/flames.js) use animation frames and
+visibility/motion policy. LoginState local storage persists mute and a
+remembered name. Startup music is scheduled with a 100 ms delay on the
+title path. Mute control toggles preference and callback. Native title initialization resets OTP and trust, starts or stops title music
+according to preference (MouseHandler title audio, `uy.am`, volume 255 when enabled),
+clears queued songs and signals JS5. Native mute hit area begins P+715,453 and extends to the lower right.
+
+Both browser actions open one local form with different copy, focus and
+autocomplete. Back clears password and restores the initiating button.
+The username input has maxlength 20. The required password has no such
+DOM limit. The submit listener trims the name, clears the password input
+and delegates. Back keeps the entered name in the form.
+Escape only cancels the connecting view in this handler. No Hide, warning,
+account-management, terms, OTP, DOB or response-index renderer was found.
+The [DOM controls](../evidence/browser-entry.md#browser-observations)
+confirm keyboard and logo differences. Preserve local registration, password
+manager access, keyboard accessibility, responsive layout and gesture rules.
+
+**Title lifetime.** WorldEntityInterpolator.updateGameState (`jw.au`)
+retains title resources across the login substates and releases titlebox,
+button, backgrounds, logo, mute, rune buffers and related sprites on the
+exit branch. It clears music with (0,100), signals JS5 and clears wide art.
+The browser retains the DOM. Its MutationObserver and motion listener stop
+or restart the flame frame when hidden, loading or reduced motion changes.
+[MusicSystem.playLoginMusic](../../web/game/audio/MusicSystem.js) caches
+the pending track, drops failures and rechecks intent before starting.
+prepareLoginScreen stops playback on transitions out of title other than
+LOADING. Window keydown and pointerdown unlock listeners remain registered.
+Check re-entry and page destruction independently.
+
+### World list and changing host
+
+**E5.** The lower left control starts at P+5,448 with a tiled background,
+width based on text plus 24 with a 120 minimum, height 50, rounded up to
+tile multiples when the sheet is available. WorldSelectController
+readiness (`wf.sv`) joins asset loading (`wg.al`) and list polling (`wo.ac`).
+Check sl_back, sl_flags, sl_arrows, sl_stars, side arrows and options.
+World.loadWorlds (`aq.al`) polls an asynchronous URL request. Failure
+resets the request, allowing a later attempt. Consume header int, unsigned
+short count, then unsigned short id, int property bits, CP1252 zero-terminated
+host and activity, unsigned byte location and signed short population.
+World.sortWorldList (`bq.at`) chains directional keys 0 id, 1 population
+(−1 sorts as 2001 ascending), 2 location, 3 membership, 4 activity ranking.
+
+WorldSelectLayout (`vw`) defines header (0,0,765,23), grid (4,27,552,472),
+side controls (560,27,205,476), **Confirm** (712,3,50,17). Draw (`wf.ac`)
+uses flags, membership and type-dependent tiles. Population display
+(`jy.ao`) shows OFF at −1 and FULL above 1,980. Display alone does not
+establish click eligibility. Hover (`mi.ax`) sizes the tooltip to text+6
+by baseline+8. Input (`wf.iw` → `yx.ao`) handles Escape 13, page keys
+96/97 and arrows, sorting, location/type filters, hover and mapping the
+filtered selection back to its world. A valid row click stores the mapped
+index and returns false immediately. Confirm and Escape also close the
+controller. Login applies a valid changed selection on return. No population
+test intervenes in the inspected row-click branch. An OFF or FULL label
+cannot guarantee whether the server will admit a login.
+
+WorldSelectFilters (`wm.ab`) combines category, location and membership.
+Empty category or location bitsets are unrestricted. Membership and free
+eligibility start enabled independently. The side panel packs categories
+one per row, locations three per row. With tile height h and arrow height a,
+rows = (472−23−a)/h truncated. Use two columns or 552/tileWidth when the
+compact flag is set and count exceeds two columns. After removing grid
+origin and header, map a cell to page×rows×columns + column×rows + row.
+The page bound uses ((count−1)/rows−1)/columns with integer division.
+Check the final clamp after paging. The [injected grid test](../evidence/browser-entry.md#packed-selector-and-title-inputs) gave 21 rows and two or six columns. Exact persistence and edge-page pixels
+remain open.
+
+World.setWorld (`pp.aa`) invalidates membership-sensitive item definitions
+on change, picks deadman, seasonal, speedrunning or UGC logo_hcmain with
+logo fallback, sets host, id, location, properties, beta cache suffix, game
+and JS5 ports (43594/443 live or 40000+id/50000+id), resets current port
+and reloads on crossing beta mode. Current in-memory selection does not
+prove persistence through restart. Client.processServerPackets (`client.jz`)
+has a transfer path to 45 that closes the old connection and changes world.
+Persisted selection, reconnect and a server-issued hop are different contracts.
+
+[main.create_proxy_http_server](../../main.py) has native /worldlist.ws
+and /worlds.js support. [WorldList.create_private_server](../../net/world_list.py)
+provides configured world 1, members, Python_RS, location 0, population 0.
+That zero is configuration, not live occupancy. Loopback address mapping
+does not provision additional worlds. The browser launcher uses a different
+HTTP path and same-origin /game. [logout_tab](../../content/interfaces/logout_tab.py)
+and [browser_widget_actions](../../net/browser_widget_actions.py) do not
+supply a working browser hop. A selector needs a configured source and
+honest availability, a switch needs an authorized destination and orderly
+session transfer, and reconnect needs server support. Only display of
+existing configuration is in scope without those dependencies.
+
+## Authentication, initial packets and failure
+
+**E6.** Client.doCycleLogin (`client.ie`) progresses when each socket or
+future has data. Several transitions can run in a single call.
+
+1. Initialize login, await random source, discard prior socket state.
+   Token flow waits for refresh and/or one-time token. Connect through
+   the task handler, send 14, require status 0 and collect the eight-byte seed.
+2. Send length-framed 16 or reconnect 18 with revision 243, subrevision 1,
+   client options, credentials or continuation material, username, viewport,
+   platform and archive information. Ordinary login carries checksums.
+   Beta splits them between initial and deferred writes. See the
+   [exact writer sequence](../evidence/browser-entry.md#checksum-and-allocation-cross-checks). Apply the session packet streams.
+3. Response 21 in 20 reads transfer delay and counts down before retry.
+   15 in 40 takes the reconnect payload path. 64 consumes an additional
+   length-prefixed payload. 23 allows one retry. 29 reads a length and
+   three strings. 69 waits on a challenge/result exchange. 61 checks the
+   DOB flag and also reaches response dispatch. Do not infer a successful
+   resubmission from a state assignment alone. The >2,000-cycle limit and
+   I/O exceptions permit a port retry then −3/−2. These are cycle checks.
+4. Response 2 normally requires the success length 37. The explicit fields
+   consume **34** bytes after length. Read preference flag and four bytes,
+   persist remembered-name choice, staff and player mod, slot, membership
+   and three longs. The following smart ISAAC opcode and unsigned length
+   are separate reads. Adding three padding bytes would displace that header.
+5. Once the first payload is complete, reset state (`uu.ai`), initialize
+   player slots (`db.fc`), choose camera focus (`aa.by`), read normal
+   rebuild (`ia.dk`). Reconnect uses the other slots call. Login success
+   alone provides neither a playable scene nor a Welcome decision.
+
+Response dispatch (`bx.az`) normally returns to 10/index 9. Exceptions
+include 3→3, 4/18/32→14, 12→34, 16→33, 55→8, 56/57→state 11,
+61/71→7, 72→32, 73→6 and 76→40. Distinguish timeout/no reply,
+already online 5, desktop update 6, full 7, offline 8, limit 9, session
+10, restriction 11/17/19/26/31/37/38/74, server 13/14/20/22–25/27,
+attempt 62/63/65/67 and 68's first reload. A text response does not
+establish that the local server can issue it.
+
+### Python_RS transport and presentation boundary
+
+1. OsrsClientApp.startLogin guards one connection. [sendLogin](../../web/network/serverConnection/login.js)
+   opens same-origin ws/wss /game. On protocol 1 and matching revision
+   welcome it sends login, username, password, NPC capability and mobile
+   hint. This transport welcome is unrelated to the game interface.
+   Clear the captured password on send/close. Error and login_error lead
+   to close. Browser cancellation closes this attempt.
+2. [authenticate and handle_browser](../../net/browser_server.py) wait
+   30 seconds for the first message, validate local name (1–20 permitted
+   characters with an alphanumeric) and printable password. [NativeClientR243.connect](../../net/native_client_r243.py)
+   checks CP1252, uses loopback with separate 10-second connection and
+   exchange waits and sends the compatible minimal login without the full
+   archive block. Offset 14 is a local presentation hint only.
+   [handle_game_login](../../net/game_login.py) rejects 18 with 10, checks
+   revision, account and slot and writes _login_ok before admission.
+   Bridge errors 3/5/6 have explicit text, others such as 7 use generic text.
+3. NativeClientR243.initial_position consumes [decode_login](../../net/rebuild.py)
+   for rebuild login (25). [PlayerLoginProcess._prepare](../../engine/process/player_login_process.py)
+   restores the player and initializes the build area, gameframe 161,
+   login packets including variables, plugin state, scripts 626/876 and
+   stats, saved settings including 876, then initial actor tick and Welcome
+   decision. The bridge waits for initial position and, for bound sessions,
+   validates slot/name and waits for login_ready (10-second waits).
+   This allows the first packet to arrive before preparation completes.
+4. login_ok supplies identity, current position, buildBase, optionChatVarp,
+   walking capability, sceneryVars and welcomeScreen. Concurrent relay_ticks
+   and relay_input follow. The first completion ends the pair. Finally cancel
+   and gather tasks, unbind per-client state and close native.
+5. handleGameMessage resets the session, applies inbound state, installs
+   NPC loaders, saves remembered choice, sets Welcome/mask and scenery
+   vars, then starts showPosition for an indexed square. Tick updates
+   continue while pending. A later position can trigger a deferred start.
+   State flow via [GameStateMachine](../../web/game/state/GameStateMachine.js)
+   includes 10 → 20 → 25 → 30. Enum entries 40/45/50 do not establish
+   live reconnect, hop or DOB implementation.
+
+### Order within send_login_packets
+
+After IF_OPENTOP, chat filters precede session_login subscribers, operation
+visibility, interaction modes, varp reset, forced clientcode values, quest
+values, overlays, grants and player_login subscribers. Flush changes before
+2498, camera reset, 828, 5141, 626 and 876. Stats and the later run and
+saved-setting synchronization must survive callback writes in order. The
+second 876 follows restored values. Removing one on the basis of matching
+script IDs would discard a distinct initialization boundary. Compare
+[interface restoration](webgl-interfaces.md#login-and-restoration) and
+[social delivery](browser-social.md) for their independent owners.
+
+## From the first rebuild to a drawable scene
+
+**E6–E8.** PlayerUpdateManager.initializePlayerSlots (`db.fc`) resets slots,
+imports bits, reads 30 bits for local plane/X/Y (2/14/14), stores one active
+index, then iterates slots 1–2047 excluding self, 18 bits each (2/8/8),
+and returns to byte position. At slot 1 this is 4,608 bytes, then six footer
+bytes. Client.readRebuildNormal (`ia.dk`) brackets the read with snapshot
+hooks, consumes short-add-LE, unsigned-short-add X, unsigned-short-add-LE Y.
+MapLoaderStateSnapshot.buildStaticRegions (`yd.bl`) iterates X outside Y
+over [(chunk−6)>>3,(chunk+6)>>3] inclusive per axis, packed (X<<8)+Y.
+The [reader replay](../evidence/browser-entry.md#independent-replays)
+shows why a fixed nine-square requirement would be wrong.
+
+1. Client.loadTopLevelMap (`nv.dr`) checks forced or changed centre, guards
+   concurrent loading, captures callbacks, snapshot, plane and expanded range.
+   Base per axis = (chunk−6)×8. Outside 30 apply the base and enter 25
+   before starting. In 30 preserve previous snapshot and plane, mark pending.
+   Root loading on the supplied path uses the injected RuneLiteMapLoader.
+2. start (`rl4.bf`) submits to the loader executor. run (`rl4.run`) calls
+   load (`rl4.rg`), sleeping 20 ms on a miss. Require archive 5 file 0
+   terrain and 1 locations where the group exists. Keep completed inputs.
+   Missing indexed data blocks. An absent group can reach missing-land
+   handling. areRegionObjectModelsLoaded (`rl4.zt`) scans incremental
+   smart object IDs and smart position deltas, checking interior or instance
+   definitions via ObjectComposition.needsModelFiles (`oa.os`), including
+   impostors under GPU flag 16. This gate concerns locations. It cannot
+   ensure that the player appearance and all NPC poses have arrived.
+3. Use separate candidate scene and arrays, root padding 40 each side,
+   active expansion in eight-tile chunks. Expanded neighbours outside the
+   normal set are best effort, requiring both files and models to use.
+   Decode ordinary terrain before scenery. Missing land can get edge fill
+   under the centre-Y threshold 800. Instances use template/rotation branches.
+4. decodeRegionTerrain (`rl4.to`) → decodeTerrainTile (`rl4.os`) consumes
+   unsigned short opcodes even for excluded tiles. Zero yields negative
+   noise ×8 with world offsets 932731/556238 or previous plane minus 240.
+   One reads explicit height (1 becomes 0), negative ×8 relative to zero or
+   the preceding plane. 2–49 read signed overlay id, shape (op−2)/4 and
+   orientation (op−2+rotation)&3. 50–81 set flags op−49. Higher values
+   set underlay op−81.
+5. decodeRegionObjects (`rl4.ru`) accumulates position delta−1, extracts
+   plane/X/Y, shape and orientation. addObject (`rl4.ds`) and placement
+   (`lk.as`) use footprint, height, static or dynamic models and collision.
+   Distinguish bridge-adjusted collision from render plane. buildScene
+   (`rl4.hn`) resolves floors, local lighting, blended underlay/overlay
+   colour and textures, tile surfaces, bridge links and occlusion, with
+   model lighting (−50,−10,−50). Reset temporary object model data and
+   entity caches. Preserve the [scene trace](webgl-scene.md) for deeper
+   placement, visibility and instancing distinctions.
+6. Select minimum level. A normal root prioritizes the one-region outer
+   ring around the ±6 chunk footprint. Compute zone bounds, extract heights
+   and flags. Child callbacks differ. Root builds map render tile data
+   (`client.ob`), posts PreMapLoad and invokes both loadScene signatures.
+   This prepares minimap inputs, not proof of a visible minimap. For GPU
+   1.13.10 compare GpuPlugin.java startup near 360, loadScene 1668, reuse
+   around 1942 and swapScene 2070. Resource staging, compatible zone reuse,
+   visibility, upload and draw have separate lifetimes. These are plugin
+   decisions, not a general Java client requirement.
+7. Client.processTopLevelMapLoader (`er.du`) can start a missing loader,
+   or on isDone detach the pending reference and apply plane, base and
+   completion. isDone alone does not distinguish exceptional completion.
+   Client.applyCompletedMapLoader (`client.dh`) transfers draw/roof/hover,
+   selection and camera terms, swaps scene, detaches old dynamics, installs
+   heights, flags and collision, reconciles pending spawns and ambient sound,
+   updates 104² current-plane piles, posts loaded and spawn events, clears
+   loading, swaps matching callbacks, queues completion (`client.nk()V`)
+   and refreshes dynamic varp state. A changed callback can force another load.
+8. Wait for child and root conditions before 30. Client.doCycleLoggedIn
+   (`client.in`) includes doNetworkCycle (`client.jh`) with pending map
+   handling, up to 100 packets or continuation of an active group, then
+   completed-load processing. Normal actor updates, interpolation, camera
+   follow, interface dispatch and draws can now contribute to a frame.
+   No universal guarantee of a fully posed actor on the first draw follows.
+
+### Browser construction and display
+
+[showPosition](../../web/game/OsrsClientApp.js) resolves the root position,
+updates an existing scene or owns one pending AbortController. Stale results
+are disposed. [WebGLOsrsRenderer](../../web/render/WebGLOsrsRenderer.js)
+delegates to [loadScene and drawScene](../../web/scene.js). With rendererAssets
+the normal cache path skips the synchronous centre fallback. The old export
+path can still read a required centre and refresh borders as neighbours arrive.
+[Startup resources](../../web/render/render/init/cache.js) provide WebGL2,
+draw backend, shader program, avatar geometry/buffer, texture array and samplers.
+takeSceneResources consumes that bundle once. Bind overlay, frame scheduler,
+camera, [MapManager](../../web/game/MapManager.js), local player, NPC poses,
+ground items, effects, projectiles, world entities and minimap providers.
+
+[readSquare and queueLoadMap](../../web/render/render/streaming2.js),
+[worker pool](../../web/game/worker/RenderDataWorkerPool.js) and
+[RenderDataWorker](../../web/game/worker/RenderDataWorker.js) deliver square
+jobs. Follow [SceneBuilder](../../web/rs/scene/SceneBuilder.js) and
+[SdMapDataLoader](../../web/render/loader/SdMapDataLoader.js) through terrain,
+locations, missing models, meshes, collision, material and minimap results.
+A missing model can set scene.missingModel then square.incomplete.
+buildCompletedSquare clears attempt.key on incomplete. Prohibiting reuse
+does not itself prohibit installation. A reachable visible omission still
+needs a controlled miss through the downstream install path.
+
+MapManager.isTargetGridReady checks every target. isTargetMapReady accepts
+known invalid IDs or requires source, mesh, near-detail suitability, current
+location revision and reuse eligibility. Commit target to active, resolve
+initialWindow and request draw. Instance readiness is separate.
+waitForInitialWorld races the current readiness promise against scene change
+and retries on replacement. enterWhenReady rechecks socket identity,
+scene and OPEN. A false result closes the socket. A successful result sets
+worldReady. Neither this test nor the target grid specifies a successful
+local player draw, correct face, NPC pose or working click.
+
+[Frame render](../../web/render/render/frame/render.js) calls host.draw
+before applying the ready streaming batch and queued uploads. Held frames
+still drain uploads. Subsequent frames can be necessary for the installed
+data to appear. The scene schedules ordinary and urgent NPC uploads, uploads
+materials in batches, advances effects and samples camera/bridge heights.
+Masks can cover the result after drawing. See [actors](webgl-actors.md)
+and [minimap and camera](minimap-camera.md). Plane, teleport, dynamic
+location, template and deck changes require their own invalidation checks.
+A browser equivalent of the native build-completion packet was not found
+on this route. The server's native acknowledgement handler has no proved
+entry-gating role. Do not invent an extra wait.
+
+## Welcome through the first interaction
+
+**E8–E9.** There is no distinct Welcome game state in the traced path.
+Client.processServerPackets (`client.jz`) receives top/sub changes, including
+bulk paths. WidgetDefinition.loadInterfaceInternal (`lm.gc`) and Widget.decodeIf3
+(`lw.aj`) supply definitions. Compare WidgetInteractionHandler open and
+on-load operations (`pb.ao/at/au`) and action dispatch (`dp.ax`, `lt.fh`).
+The client owns decoding, script execution, layout, input and drawing.
+A server selects eligibility, mounts and content. A stock live-service
+packet schedule cannot be deduced from the interface archive.
+
+| Boundary | Native path against this server | Browser path against this server |
+|---|---|---|
+| Eligibility | [welcome_screen](../../content/interfaces/welcome_screen.py) after actor tick. New accounts, mobile, preview, selected Wilderness areas and saved Fight Cave runs bypass. | Same decision supplied via login_ok. No second client decision. |
+| Installation | Transfer gameframe panes to 165 and mount 378 at 165:40. State 30 processing can dispatch after the initial build. | Root 378 replaces the gameframe. Tick relay and asynchronous widget preparation can progress during 25. updateWidgetsOverlay refuses presentation before worldReady. |
+| Content | 378:0 init 312, including 4729,1188 and key setup 2350. Text 6, Play 72 with label 77, hover 2810 and op 489, banner 76 via 1207. Check varps 261/1781, timer 4220 and sound 2266. | OsrsClient widget preparation, CS2 repository, open listeners, transmits, text and event grants. Packed script and VM checks cover a subset. No original pixel comparison yet. |
+| Visible | The viewport remains mounted behind the modal. Normal logged-in processing can continue. Exact covered pixels, camera steps and draw suppression remain unverified. | presentGame hides login and enters 30. The overlay is visible, worldImageMasked conceals scene output. Actor ticks and scheduled scene work can continue. Optional sparse prefetch remains gated. |
+| Input | [PlayerInputProcess](../../engine/process/player_input_process.py) blocks gameplay before plugin dispatch. Allow operational traffic, Play, Escape or banner op 1 and applicable native modal close. | Widget input is available. Walking/world actions are gated. Verify minimap, hotkeys, menus and stale mouse targets while masked. |
+| Dismissal | Close 165:40, restore the saved root and move current panes once. | Replay overlays, modal/grants and ranges. Wait for 161 with 162 at 161:96 and 163 at 161:93. Clear mask, request draw and focus canvas. Direct entry also checks mounts. |
+
+The browser can spend rendering work behind an opaque mask and can wait
+after the first terrain commit for interfaces. The evidence does not show
+that dropping either the initial world barrier or the chat barrier is safe.
+Preserve [shared Welcome behaviour](webgl-interfaces.md#login-and-restoration).
+First truly playable means the intended current scene, actor and interface
+are visible, focus and picking agree with that scene, a movement command
+works and no prior account input can execute.
+
+## Lifetime and ownership matrix
+
+| Boundary | Reference ownership | Browser ownership and reuse constraint |
+|---|---|---|
+| Start and title | Cache files, preferences, audio, registries, empty root and title assets. | Page, pool, cache generation, title DOM, persistent storage, client config and initial GL bundle. Reuse only on compatible generation, settings and context. |
+| Failure before login_ok | Login socket, response state, retry counter, title retained or re-entered. | sendLogin closes, closeSession checks identity and resets UI even before a scene exists. Browser name may remain. Never reuse secrets or an old connection. |
+| Success and construction | Reset client state, slots and focus, candidate loader owns scene until publication. | resetSession creates client and NPC state, clears widgets, assigns vars. Pending controller, workers and uploads can outlive a request. Validate owner at completion. |
+| Welcome | Server return root, modal, script listeners, live view. | Same scene under mask. widget manager, input, overlay and outstanding promises belong to this session. Preserve ticks and script order. |
+| Play | Primary view, live actors, transient effects, piles, camera and interface parents. | Meshes, animation poses, NPC bundles, effects, minimap floors and picks depend on scene/settings. Immutable cache bytes can outlive them. |
+| Walking and region change | Changed centre triggers replacement, old dynamics detached at apply. | MapManager target/active sets, revisions, held frame, invalidation and eviction. Reuse only compatible detail, borders, variables and materials. |
+| Plane change | Plane-dependent piles, bridge, render and visibility state. | scene.update resets NPC bundles, interactions and roofs on plane or world-entity change. Recheck camera height and minimap. |
+| Teleport | Rebuild or reposition depends on centre and force. | View jumps and replacement grids can race updates. Never accept prior picks or meshes on position alone. |
+| Instance entry and exit | Snapshot, template rotation, distinct child/root callbacks. | [Instance path](../../web/render/render/instance.js), instance readiness, template meshes and deck state. Invalidate placements even when source data is reused. |
+| Hop | 45 and World.setWorld. Membership and beta changes invalidate assumptions. | No verified live path. Never carry private UI, host, vars, entity IDs or stale membership products into a different world. |
+| Loss and reconnect | Client.handleConnectionLost (`xf.bg`), state 40 and separate reconnect payload or logout. | closeSession returns to title/form. A new login is a new session. Server rejects 18. |
+| Logout | Client.logOut (`iy.ay`) closes, Client.clearAllCaches (`lv.bf`) clears selected repositories, WorldViewManager.clear (`cr.on`) retains the cleared primary, WorldView.clear (`df.pf`) clears contents. Slots reset before 10. | closeSession clears camera, sound, minimap, widget/loc state, visible actors, contacts and mask, aborts pending work, disposes scene and clears frame. Page resources survive. Verify late script jobs and ownership of retained state. |
+| Subsequent login | No ordinary repeat of the entire archive bootstrap. Cleared products can decode again. | resetSession calls resetWidgetSession again. loadScene on hasLoadedScene calls pool.initCache without cacheFiles. Pool advances epochs, cancels poses and queued jobs. Worker closes sparse coordination and replaces state. Startup GL bundle has already been consumed and deleted with the prior scene. |
+| Shutdown | GameEngine.kill (`uu.ahq`) → Client.shutdown (`client.iv`), task closure and final hook. | Scene disposal removes resize callback, queues, maps, effects, buffers, textures, samplers and program. Pool termination, worker failure, startup disposal and page unload are distinct. Explicit loss/restoration and complete listener cleanup remain unverified. |
+
+### What clearing releases
+
+Client.clearAllCaches (`lv.bf`) explicitly resets NPC definitions, lit and
+unlit models, item definitions/models/sprites, hit splats and fonts, world
+map and entity icons, param, varp and DB caches, player compositions,
+animated data, chat head IDs, interface caches, texture provider, scripts
+and head icons. It clears archive **files** for animations and keyframes,
+skeletons, title, scripts, config, DB, defaults, fonts, widgets and metadata,
+effects, jingles, maps, tracks, models, patches, sprites, textures, samples
+and the three overview archives. This does not erase DAT2. Permanent model
+residency across accounts would require a separate justification.
+
+Client.shutdown (`client.iv`) writes dirty Varcs, stops mouse recording,
+closes packet output, releases input and PCM, closes JS5, waits for disk
+work, closes URL requester and cache files and shuts down token requests.
+By comparison resetWidgetSession stops the widget loop and writes Varcs.
+prepareLoginScreen subscribes to state changes and restarts the loop on
+return to title. A later reset cannot be assumed redundant merely because
+the previous close cleared widgets. Check timers and writes in between.
+
+## Discrepancy inventory
+
+This is the inventory established so far. Read each ID with its section
+above for the execution path, the [E-number and declarations](../evidence/browser-entry.md#control-flow-checks)
+for direct and injected evidence, and the [stage table](../plans/browser-entry.md#implementation-sequence)
+for dependencies, retirement, risk, acceptance and tests. High means a
+direct branch or bounded replay, medium indicates an inferred downstream
+effect, and open means the observation needed to decide is missing. Costs
+below are expectations only. Browser-specific requirement and intentional
+improvement are preservation decisions.
+
+| ID · stage | Classification · confidence | Revision → browser owner and difference | User effect and possible cost | Decision and unresolved check |
+|---|---|---|---|---|
+| A1 · S2 | Browser-specific requirement · high | E1 uu.run/Client.setUp → OsrsClientApp and OsrsClient tick loop, DOM, RAF and audio unlock | Tab suspension and gestures affect first sound and input | Preserve separate clocks. Check resume without duplicated listeners or bursts. |
+| A2 · S2 | Incorrect execution order · high | E2–3 an.av → runPhasedLoading uses cosmetic phases, title before config and delayed effects, CSS hides initial progress | Blank interval or misleading readiness, serial waits | Expose actual readiness and failure. Verify early progress before art and first input after prerequisites. |
+| A3 · S3 | Intentional improvement · high | E2 vu.ao/vv.rd → Caches and initCacheSystem use sparse versioned range persistence | Repeat title avoided the large range. Missing bytes still cost requests | Preserve conditional delivery. Check changed index, denial and fallback. |
+| A4 · S3 | Partially matching · high | E2 archive validation → loadCacheFilesAuto eager map extent | Cold transfer can delay unrelated title work | Separate validation need from range policy. Prove first demanded square and fallback before changing eagerness. |
+| A5 · S3 | Incorrect execution order · medium | E3 xg.ao/xo.al → prepareCache awaits overview work and a default avatar | Optional overview or model failure can hold the form | Verify dependency and first-use races before deferral. No guessed spawn. |
+| A6 · S3 | Partially matching · high | E3 cr.ao/df/eu → resetSession reserves state, drawScene creates root-dependent stores later | Extra post-login allocation possible, copying empty Java arrays would cost memory | Reuse only demonstrably independent state. Check camera and minimap first-use placement. |
+| A7 · S3 | Partially matching · high | E3 an.av/fk.at/ef.ao → loadFonts, initCacheDependent, initTextures and HeadingIndicators | Different font set, palette timing, heading models on demand and deferred material uploads can move work into play | Test brightness, glyphs, sprite availability and first heading. Do not prebuild every pose. |
+| A9 · S3 | Matching · high, bounded | E3 Rasterizer3D.buildPalette → ColorUtil.buildPalette matched all entries at three gamma settings | No CPU colour difference in these controls. Rebuilding unchanged palettes adds work | Keep current algorithm. Verify live brightness propagation separately. |
+| A8 · S2 | Unnecessarily duplicated · high | E1–2 client.id/uu.ahq → initCache and prepareClient both terminate on inner failure, earlier failures differ | Termination is guarded. Recovery and state presentation vary by failure site | Consolidate only overlapping finalization. Check manifest, setup and worker errors separately. |
+| T1 · S1 | Incorrect · high | E4 qx.ar/ex.ab → createLoginRenderer keyboard dispatch | Enter at title and Escape in form failed observed routes. No meaningful performance cost | Implement local routes without double submit or trapping assisted input. |
+| T2 · S4 | Missing · high | E4 gu.al/qx.ar → SHOW_CLIENT_LOGO false, loadTitleLogo default only | Absent identity and variant cue, unnecessary phase | Derive supported variant from configuration. Verify fallback assets. |
+| T3 · S4 | Partially matching · high | E4 qx.ar → assets, titleScene and style.css | Wide mirror exists. Box, button and mute geometry, cursor, text and clipping differ. Resize can repaint | Compare logical baselines, hit edges, motion and mute. Retire impossible selector after coverage. |
+| T4 · S4 | Missing · high | E4 ex.ab → LoginState and form only remember after success, no hide | Exposed username and stale remembered choice possible | Verify clearing and masking on form, connection and shared machines. Preserve local rules. |
+| T5 · S5 | Browser-specific requirement · high | E4 nv.av/lr.as → openForm handles local creation and ordinary sign-in | No account portal trip. Local validation differs | Retain local creation and autocomplete. Never redirect local credentials to external accounts. |
+| T6 · S5 | Missing · high | E4/E6 bx.az → LOGIN_ERRORS and show(form) flatten failures | No distinct retry, restriction or help presentation. Repeated attempts possible | Cover emitted codes first. Gate OTP, terms, recovery, migration, DOB and launcher paths on actual services. |
+| W1 · S6 | Missing · high | E5 wf.sv/wo.ac → main native provider only | No world control, loading, filters, flags, sorting, paging or tooltip | Bind only truthful configuration. Verify failure, empty list, keyboard and actual row states. |
+| W2 · S7 | Missing · high | E5 pp.aa/client.jz → fixed sendLogin, no selectable hop route | No host switch, warning, membership refresh or beta cycle | Require real routing and transfer first. Persistent selection open. |
+| L1 · S5 | Browser-specific requirement · high | E6 client.ie → sendLogin/authenticate/NativeClientR243.connect | Extra bridge and login_ready barrier, different checksum and timeout boundaries | Preserve packet and account compatibility. Verify slow, partial and stale socket paths. |
+| L2 · S7 | Missing · high | E6/E9 client.ie/xf.bg → closeSession and handle_game_login reject continuation | Disconnect requires a fresh build | Keep clean return. Require independently supported reconnect before exposing retry-as-resume. |
+| L3 · S8 | Matching · high, bounded | E6 db.fc/ia.dk → rebuild_r243 and decode_login | Injected readers recover the generated ordinary local coordinate and footer | Preserve this case. Other planes, active neighbours and partial packets require separate coverage. |
+| B1 · S8 | Unverified · medium | E7 rl4.zt → SdMapDataLoader and buildCompletedSquare can return an incomplete candidate | Possible transient missing scenery or later rebuild | Trace required versus optional misses to installation and pixels. Check non-cacheable output too. |
+| B2 · S8 | Partially matching · high | E7–8 rl4.rg/client.dh → MapManager, frame.render and enterWhenReady | Grid publication before following draw can precede visible poses | Require proof of local draw, mandatory NPCs and correct picks. Preserve incremental uploads. |
+| B3 · S8 | Partially matching · high | E7 group priority → startSparsePrefetchWhenSceneReady and streaming | Different order of adjacent and model work. First travel may encounter misses | Compare outer ring and optional expansion separately. Avoid delaying required jobs. |
+| B4 · S8 | Missing · medium | E8 client.nk()V → bridge lacks corresponding completion send | No established user impact. A new round trip could add delay | Verify actual server consumer before proposing any send. |
+| U1 · S9 | Partially matching · high | E8–9 pb.ao/at → updateWidgetsOverlay uses replacement 378 and scene mask | Different backdrop and mounting, hidden GPU work possible | Keep single eligibility decision. Verify draw, ticks and script order before skipping work. |
+| U2 · S9 | Unverified · open | E9 client.iw/dp.ax → presentation waits on worldReady then restoration waits on chat | Possible delayed reveal or input race, browser crashed in control | Capture both first interactive frames, dismissal and delayed mounts. Preserve guards until proved redundant. |
+| R1 · S10 | Incorrect · high on binding | E2/E9 vv.rd/cr.on → loadScene repeats pool.initCache without files | Worker loses previous sparse source. Subsequent HTTP and visible delay unquantified | Separate session jobs from valid cache bindings under scene 3A. |
+| R2 · S10 | Unnecessarily duplicated · high on call sequence | E9 client.iv/iy.ay → closeSession then resetSession both reset widgets, GL program and texture storage recreated on next scene | Repeated setup and possible expensive shader work | Audit which resets protect intervening callbacks. Prove compatible reuse and invalidation before deletion. |
+| R3 · S10 | Unverified · open | E9 uu.ahq/client.iv → worker stop retains failure, disposeStartup differs from scene disposal | Potential rejected future work or orphan resources on partial initialization | Trace replacement, page exit, context loss, deferred listeners and second account. No confirmed leak. |
+| R4 · S10 | Intentional improvement · high | E7–8 client scene build → start_server prepares static collision independently | Avoids per-login server world preparation | Preserve server, packed readers, optimized terrain, scenery, workers and collision. Verify unchanged launch and movement. |
